@@ -96,6 +96,10 @@ export interface ElementInfo {
   isRecordData: boolean
   /** What pressing it would do. Judged by its real label, also when that label is withheld. */
   consequence: Consequence
+  /** Part of a navigation tree or bar, where an entry names a screen. */
+  inNavigation: boolean
+  /** Tells whether this is still the control a person allowed, without giving away its text. */
+  fingerprint: string
   rect: { x: number; y: number; width: number; height: number }
 }
 

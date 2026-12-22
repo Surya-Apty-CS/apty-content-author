@@ -64,6 +64,14 @@
       <td>Secret Customer</td>
       <td><button data-testid="row-delete">Delete</button></td>
     </tr>
+    <tr>
+      <td style="cursor: pointer">Pay Systems</td>
+      <td><span data-testid="row-remove" style="cursor: pointer">Remove</span></td>
+    </tr>
+    <tr>
+      <td style="cursor: pointer">Release</td>
+      <td style="cursor: pointer"><i class="icon-trash">&nbsp;</i></td>
+    </tr>
   </tbody>
 </table>
 <div
@@ -74,6 +82,22 @@
 >
   <button style="position: absolute; left: 100px; top: 30px; width: 100px; height: 40px">Delete</button>
 </div>
+<div data-testid="save-host" role="button" aria-label="Save all" style="width: 120px">
+  <button style="width: 100%">Save all</button>
+</div>
+<div
+  data-testid="link-card"
+  role="button"
+  aria-label="Link card"
+  style="position: relative; width: 300px; height: 60px"
+>
+  <a href="#x" style="position: absolute; left: 100px; top: 10px; width: 100px; height: 40px"
+    >Delete this record</a
+  >
+</div>
+<div role="menuitem">Batch actions</div>
+<div role="menu"><div role="menuitem">Post Batches</div></div>
+<nav><div role="menuitem">Release Orders</div></nav>
 <div id="virtual"><div class="space"></div></div>
 <input type="password" style="display: none" />
 <label>City <input name="city" value="Do not leak this" /></label>

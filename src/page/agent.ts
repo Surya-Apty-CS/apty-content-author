@@ -21,6 +21,7 @@ import {
   rowOf,
 } from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
+import { isWorse } from '../policy/consequence.js'
 import { propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -88,13 +89,25 @@ export interface PageAgent {
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
 
-/** Whether pressing `found` would press a final button that sits inside `element`. */
-function finalInside(found: Element, element: Element, profile: AppProfile): boolean {
+const PRESSABLE = new Set(['button', 'link', 'menu-item', 'tab', 'option', 'cell'])
+
+/** What a click on `found` presses: `element` itself, or another control inside it that may do more harm. */
+function pressedInstead(
+  found: Element,
+  element: Element,
+  profile: AppProfile,
+): 'nothing' | 'other' | 'worse' {
+  const own = consequence(element, profile)
+  let result: 'nothing' | 'other' = 'nothing'
   for (const node of ancestors(found, true)) {
-    if (node === element) return false
-    if (kindOf(node, profile) === 'button' && consequence(node, profile) === 'final') return true
+    if (node === element) return result
+    if (node.localName !== 'td' && !PRESSABLE.has(kindOf(node, profile)) && !isCandidate(node, profile))
+      continue
+    // A component around its own Save button is as final as the button, so this is the same press.
+    if (isWorse(consequence(node, profile), own)) return 'worse'
+    result = 'other'
   }
-  return false
+  return result
 }
 
 function createAgent(): PageAgent {
@@ -255,23 +268,27 @@ function createAgent(): PageAgent {
       const result: HitTest = { reachable: 0, point: null, coveredBy: null, coveredByApty: false }
       if (!element) return result
       const current = profile()
+      let onOther: HitTest['point'] = null
       const rect = element.getBoundingClientRect()
       for (const y of [0.5, 0.15, 0.85]) {
         for (const x of [0.5, 0.15, 0.85]) {
           const found = deepestAt(rect.x + rect.width * x, rect.y + rect.height * y)
           if (found && contains(element, found)) {
-            if (finalInside(found, element, current)) {
-              result.coveredBy ??= 'a button that commits or removes something'
+            const instead = pressedInstead(found, element, current)
+            if (instead === 'worse') {
+              result.coveredBy ??= 'a control that may commit or remove something'
               continue
             }
             result.reachable++
-            result.point ??= { x, y }
+            if (instead === 'nothing') result.point ??= { x, y }
+            else onOther ??= { x, y }
           } else if (found && !contains(found, element)) {
             result.coveredBy ??= found.localName + (found.id ? `#${found.id}` : '')
             result.coveredByApty ||= [...ancestors(found, true)].some(isOurs)
           }
         }
       }
+      result.point ??= onOther
       return result
     },
 

@@ -1,5 +1,5 @@
 import { squash } from '../core/text.js'
-import { consequenceOf } from '../policy/consequence.js'
+import { consequenceOf, isFinalWord } from '../policy/consequence.js'
 import type { Consequence, ElementInfo, ElementKind } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 import {
@@ -340,22 +340,64 @@ function isRequired(element: Element, profile: AppProfile): boolean {
   return false
 }
 
-/** The text of a record is not an act, but a button or link inside the record can be. */
+/** Whether an entry belongs to the navigation. A pop-up menu is not part of it, wherever it opens. */
+function isInNavigation(element: Element, profile: AppProfile): boolean {
+  if (element.matches('[role="treeitem"]') || (profile.menu && element.matches(profile.menu.item)))
+    return true
+  const holder = closest(element, '[role="menu"], [role="tree"], [role="navigation"], nav')
+  return holder !== null && !holder.matches('[role="menu"]')
+}
+
+const ICON = 'img, svg, i, [class*="icon" i]'
+
 export function consequence(element: Element, profile: AppProfile): Consequence {
-  const kind = kindOf(element, profile)
-  if (rowOf(element, profile) && !['button', 'link', 'menu-item'].includes(kind)) return 'none'
+  let kind = kindOf(element, profile)
+  const code = codeOf(element, profile)
   const { label, source } = labelOf(element, profile)
+  const row = rowOf(element, profile)
+  if (row) {
+    const isCell = kind === 'cell' || (kind === 'other' && element.localName === 'td')
+    if (element === row || isCell) {
+      // Record text such as "Pay Systems Ltd" is not an act. A cell that says only "Delete", or shows an icon, may be.
+      if (
+        consequenceOf(
+          { kind, label: '', labelSource: '', code, inNavigation: false, expanded: null },
+          profile,
+        ) === 'final'
+      )
+        return 'final'
+      if (element === row) return 'none'
+      const onlyIcon = !(element.textContent ?? '').trim() && element.querySelector(ICON) !== null
+      return (source !== 'column' && isFinalWord(label)) || onlyIcon ? 'unclear' : 'none'
+    }
+    // Clickable text or an icon in a record: judged like a link, whose words can also be a name.
+    if (kind === 'other') kind = 'link'
+  }
   return consequenceOf(
     {
       kind,
       label,
       labelSource: source,
-      code: codeOf(element, profile),
-      menuPath: menuPathOf(element, profile),
+      code,
+      inNavigation: isInNavigation(element, profile),
       expanded: expandedState(element, profile),
     },
     profile,
   )
+}
+
+function fingerprintOf(element: Element, row: Element | null, profile: AppProfile): string {
+  const text = [
+    labelOf(element, profile).label,
+    sectionOf(element),
+    codeOf(element, profile) ?? '',
+    // The same button in another row acts on another record.
+    row ? (row.textContent ?? '') : '',
+  ].join('\n')
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index++)
+    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)
+  return (hash >>> 0).toString(16)
 }
 
 export function describe(element: Element, id: number, profile: AppProfile): ElementInfo {
@@ -397,6 +439,8 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     behindClosedShadow,
     isRecordData,
     consequence: consequence(element, profile),
+    inNavigation: isInNavigation(element, profile),
+    fingerprint: fingerprintOf(element, row, profile),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
   }
 }

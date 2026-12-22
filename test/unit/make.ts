@@ -24,6 +24,8 @@ export const info = (changes: Partial<ElementInfo> = {}): ElementInfo => ({
   behindClosedShadow: false,
   isRecordData: false,
   consequence: 'none',
+  inNavigation: false,
+  fingerprint: 'a',
   rect: { x: 0, y: 0, width: 10, height: 10 },
   ...changes,
 })

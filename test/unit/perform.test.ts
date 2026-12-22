@@ -31,7 +31,7 @@ function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 
 describe('acting on the application', () => {
   it('judges the element as it is now, not as it was when it was found', async () => {
     const { run, perform, step, target } = runWith({ label: 'Save' })
-    await expect(run.perform(step, target)).rejects.toThrow('commits or removes')
+    await expect(run.perform(step, target)).rejects.toThrow('was not pressed')
     expect(perform).not.toHaveBeenCalled()
   })
 
@@ -42,16 +42,26 @@ describe('acting on the application', () => {
     expect(() => run.assertInside(step)).toThrow('led out')
   })
 
-  it('acts on a doubtful control only after a person allowed it', async () => {
-    const unclear = { label: '', consequence: 'unclear' } as const
-    const { run, perform, step, target } = runWith(unclear)
-    await expect(run.perform(step, target)).rejects.toThrow('may commit')
-    expect(await run.permit(step, { ...target, info: info(unclear) })).toBe(true)
+  it('asks about a doubtful control once, and again when it is another one', async () => {
+    const now: Partial<ElementInfo> = { label: '', consequence: 'unclear' }
+    const { run, perform, step, target } = runWith(now)
     await run.perform(step, target)
-    expect(perform).toHaveBeenCalledOnce()
-    const refused = runWith(unclear, undefined, 'capture')
-    expect(await refused.run.permit(step, { ...target, info: info(unclear) })).toBe(false)
-    await expect(refused.run.perform(step, target)).rejects.toThrow('may commit')
+    await run.perform(step, target)
+    expect(perform).toHaveBeenCalledTimes(2)
+    expect(run.questions).toBe(1)
+    now.fingerprint = 'b'
+    await run.perform(step, target)
+    expect(run.questions).toBe(2)
+  })
+
+  it('leaves it alone when the person does not allow it', async () => {
+    const { run, perform, step, target } = runWith(
+      { label: '', consequence: 'unclear' },
+      undefined,
+      'capture',
+    )
+    await expect(run.perform(step, target)).rejects.toThrow('was not pressed')
+    expect(perform).not.toHaveBeenCalled()
   })
 })
 

@@ -50,9 +50,20 @@ const FINAL_PHRASES = [
 const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to back|release notes?)/g
 
 const FINAL = new Set(FINAL_WORDS)
+/** Names taken from around a control. They do not tell what it does. */
+const BORROWED = new Set(['nearby text', 'column'])
 const NAMES_A_PLACE = new Set(['menu-item', 'tab', 'link'])
 
-export type Pressable = Pick<ElementInfo, 'label' | 'labelSource' | 'kind' | 'code' | 'menuPath' | 'expanded'>
+export type Pressable = Pick<
+  ElementInfo,
+  'label' | 'labelSource' | 'kind' | 'code' | 'inNavigation' | 'expanded'
+>
+
+export const isFinalWord = (label: string): boolean =>
+  FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
+
+const SEVERITY: Record<Consequence, number> = { none: 0, unclear: 1, final: 2 }
+export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] > SEVERITY[b]
 
 /** What pressing something would do, as far as its label and code tell. */
 export function consequenceOf(info: Pressable, profile: AppProfile): Consequence {
@@ -60,7 +71,7 @@ export function consequenceOf(info: Pressable, profile: AppProfile): Consequence
   if (code && profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))) return 'final'
   if (FINAL_WORDS_CJK.some(word => info.label.includes(word))) return 'final'
   const label = normalise(info.label)
-  if (['button', 'link'].includes(info.kind) && !code && (!label || info.labelSource === 'nearby text')) {
+  if (['button', 'link'].includes(info.kind) && !code && (!label || BORROWED.has(info.labelSource))) {
     return 'unclear'
   }
   const rest = label.replace(HARMLESS, ' ')
@@ -69,7 +80,5 @@ export function consequenceOf(info: Pressable, profile: AppProfile): Consequence
   if (!says) return 'none'
   if (!NAMES_A_PLACE.has(info.kind) || FINAL.has(label)) return 'final'
   // "Post Batches" in the navigation tree is a screen. In a pop-up menu or a link it can be the act itself.
-  return info.kind === 'menu-item' && (info.menuPath.length > 0 || info.expanded !== null)
-    ? 'none'
-    : 'unclear'
+  return info.kind === 'menu-item' && (info.inNavigation || info.expanded !== null) ? 'none' : 'unclear'
 }

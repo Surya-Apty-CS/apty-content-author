@@ -37,21 +37,55 @@ it('distrusts a bare tag on a page', async () => {
   expect(await lastingProblems(app, inComponent, 'button')).toEqual([])
 })
 
-it('sees a final button in a list row and inside a card', async () => {
-  const app = await open(browser, `${apps.outer}/awkward`)
-  const items = await app.inventory()
-  const inRow = items.find(({ info }) => info.isRecordData && info.kind === 'button')!
-  expect(inRow.info.consequence).toBe('final')
-  expect(JSON.stringify(inRow.info)).not.toContain('Delete')
-  expect(
-    items.find(({ info }) => info.isRecordData && info.kind === 'cell')?.info.consequence ?? 'none',
-  ).toBe('none')
+describe('what pressing something would do', () => {
+  it('sees through withheld record labels, and takes record names for names', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    await app.page.locator('[data-testid="late"]').waitFor()
+    const records = (await app.inventory()).filter(({ info }) => info.isRecordData)
+    const of = async (selector: string) => {
+      const [frame] = app.page.frames()
+      const box = (await frame!.locator(selector).first().boundingBox())!
+      const at = ({ info }: Target) =>
+        info.tag !== 'tr' && Math.abs(info.rect.x - box.x) < 1 && Math.abs(info.rect.y - box.y) < 1
+      return records.find(at)?.info
+    }
+    expect(await of('[data-testid="row-delete"]')).toMatchObject({ kind: 'button', consequence: 'final' })
+    expect(await of('[data-testid="row-remove"]')).toMatchObject({ consequence: 'final' })
+    expect(await of('td:text-is("Pay Systems")')).toMatchObject({ consequence: 'none' })
+    expect(await of('td:text-is("Release")')).toMatchObject({ consequence: 'unclear' })
+    expect(await of('.icon-trash')).toMatchObject({ consequence: 'unclear' })
+    expect(JSON.stringify(records)).not.toMatch(/Delete|Remove|Pay Systems|Secret/)
+  })
 
-  const card = await named(app, 'Open card')
-  const { x, y } = await app.aim(card)
-  const { rect } = (await app.renew(card))!.info
-  const inside = x > rect.x + 100 && x < rect.x + 200 && y > rect.y + 30 && y < rect.y + 70
-  expect(inside).toBe(false)
+  it('does not click a row whose cells are all doubtful', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    await app.page.locator('[data-testid="late"]').waitFor()
+    const cell = app.page.locator('td:text-is("Release")')
+    const top = (await cell.boundingBox())!.y
+    const row = (await app.inventory()).find(
+      ({ info }) => info.tag === 'tr' && Math.abs(info.rect.y - top) < 2,
+    )!
+    const landed = await app.aim(row).catch((error: Error) => error)
+    expect(String(landed)).toContain('may commit or remove something')
+  })
+
+  it('tells an entry of a pop-up menu from one of the navigation', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    expect((await named(app, 'Post Batches')).info.consequence).toBe('unclear')
+    expect((await named(app, 'Release Orders')).info.consequence).toBe('none')
+  })
+
+  it('never lands on a worse control inside, and still reaches a component around its own button', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    for (const label of ['Open card', 'Link card']) {
+      const card = await named(app, label)
+      const { x } = await app.aim(card)
+      const { rect } = (await app.renew(card))!.info
+      expect(x < rect.x + 100 || x > rect.x + 200).toBe(true)
+    }
+    const items = (await app.inventory()).filter(({ info }) => info.label === 'Save all')
+    for (const item of items) expect((await app.aim(item)).reachable).toBeGreaterThan(0)
+  })
 })
 
 describe('an LN screen two frames deep on another site', () => {

@@ -65,6 +65,8 @@ const isRetriable = (error: unknown): error is Error =>
   isGone(error) ||
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
 
+const approvalOf = ({ info }: Target): string => [info.kind, info.consequence, info.fingerprint].join(' ')
+
 /** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
 export class RunState {
   readonly records = new Map<string, StepRecord>()
@@ -74,8 +76,8 @@ export class RunState {
   stored: StoredWorkflow | null = null
   waited = 0
   questions = 0
-  /** Steps a person allowed although the gate had doubts. */
-  private readonly approved = new Set<string>()
+  /** What a person allowed although the gate had doubts: for each step, this one control and doubt. */
+  private readonly approved = new Map<string, string>()
 
   constructor(readonly context: RunContext) {
     for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
@@ -144,7 +146,9 @@ export class RunState {
       pageUrl: app.page.url(),
       allowedHosts: config.application.allowedHosts,
     })
-    return verdict.kind === 'ask' && this.approved.has(step.id) ? { kind: 'allow' } : verdict
+    return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(target)
+      ? { kind: 'allow' }
+      : verdict
   }
 
   /** Whether a step may be carried out. Where the gate has doubts, a person decides. */
@@ -167,7 +171,7 @@ export class RunState {
       ],
     })
     if (answer === 'stop') throw new StoppedError()
-    if (answer === 'go') this.approved.add(step.id)
+    if (answer === 'go') this.approved.set(step.id, approvalOf(target))
     return answer === 'go'
   }
 
@@ -180,9 +184,8 @@ export class RunState {
     const live = await app.show(target)
     const info = await app.frames.call(live.frame, 'describe', live.info.id)
     if (!info) throw new AuthoringError(`"${step.label}" is no longer on the page.`)
-    const verdict = await this.judged(step, { frame: live.frame, info })
-    if (verdict.kind !== 'allow') {
-      throw new AuthoringError(verdict.reason, 'This tool does not do that by itself.')
+    if (!(await this.permit(step, { frame: live.frame, info }))) {
+      throw new AuthoringError(`"${step.label}" may commit or remove something, so it was not pressed.`)
     }
     await app.perform(live, step.action, step.sampleData)
   }

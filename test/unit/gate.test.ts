@@ -37,12 +37,12 @@ describe('consequenceOf', () => {
 
   it('takes a tree entry for a screen, and is not sure about pop-up menus, links and nameless buttons', () => {
     const entry = info({ label: 'Post Batches', kind: 'menu-item' })
-    expect(consequenceOf({ ...entry, menuPath: ['Finance'] }, generic)).toBe('none')
+    expect(consequenceOf({ ...entry, inNavigation: true }, generic)).toBe('none')
     expect(consequenceOf(entry, generic)).toBe('unclear')
     expect(consequenceOf({ ...entry, label: 'Delete' }, generic)).toBe('final')
     expect(consequenceOf(info({ label: 'Delete this record', kind: 'link' }), generic)).toBe('unclear')
     expect(consequenceOf(info({ label: '' }), generic)).toBe('unclear')
-    expect(consequenceOf(info({ label: 'Name', labelSource: 'nearby text' }), generic)).toBe('unclear')
+    expect(consequenceOf(info({ label: 'Action', labelSource: 'column' }), generic)).toBe('unclear')
   })
 })
 
