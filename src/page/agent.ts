@@ -10,7 +10,16 @@ import type {
 } from '../core/types.js'
 import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
 import type { AppProfile } from '../profiles/types.js'
-import { describe, expandedState, hasValue, isCandidate, isField, kindOf, rowOf } from './describe.js'
+import {
+  consequence,
+  describe,
+  expandedState,
+  hasValue,
+  isCandidate,
+  isField,
+  kindOf,
+  rowOf,
+} from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { propose, selectorProblems } from './selectors.js'
 import {
@@ -78,6 +87,15 @@ export interface PageAgent {
 
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
+
+/** Whether pressing `found` would press a final button that sits inside `element`. */
+function finalInside(found: Element, element: Element, profile: AppProfile): boolean {
+  for (const node of ancestors(found, true)) {
+    if (node === element) return false
+    if (kindOf(node, profile) === 'button' && consequence(node, profile) === 'final') return true
+  }
+  return false
+}
 
 function createAgent(): PageAgent {
   let settings: Settings = { profileId: null, overrides: {}, samples: [] }
@@ -236,11 +254,16 @@ function createAgent(): PageAgent {
       const element = elementOf(id)
       const result: HitTest = { reachable: 0, point: null, coveredBy: null, coveredByApty: false }
       if (!element) return result
+      const current = profile()
       const rect = element.getBoundingClientRect()
       for (const y of [0.5, 0.15, 0.85]) {
         for (const x of [0.5, 0.15, 0.85]) {
           const found = deepestAt(rect.x + rect.width * x, rect.y + rect.height * y)
           if (found && contains(element, found)) {
+            if (finalInside(found, element, current)) {
+              result.coveredBy ??= 'a button that commits or removes something'
+              continue
+            }
             result.reachable++
             result.point ??= { x, y }
           } else if (found && !contains(found, element)) {

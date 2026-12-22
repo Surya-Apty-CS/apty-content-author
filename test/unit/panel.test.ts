@@ -24,6 +24,13 @@ describe('panel', () => {
     ).toBe(403)
   })
 
+  it('can be opened once without its key', async () => {
+    panel = await startPanel()
+    expect(panel.openingUrl).not.toContain(new URL(panel.url).searchParams.get('key'))
+    expect((await fetch(panel.openingUrl)).status).toBe(200)
+    expect((await fetch(panel.openingUrl)).status).toBe(403)
+  })
+
   it('does not start a plan that is not ready', async () => {
     panel = await startPanel()
     const plan = { workflowName: 'W', questions: ['Which site?'], steps: [planStep()] }

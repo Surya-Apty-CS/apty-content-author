@@ -107,3 +107,11 @@ export function agrees<T>(ranked: readonly Ranked<T>[], picked: T): boolean {
   if (!first || first.item !== picked || first.score < 0.55) return false
   return !second || first.score - second.score >= 0.1
 }
+
+/** Whether an element found again later is still the control a step was made for. Record data has no label. */
+export const sameControl = (
+  info: Pick<ElementInfo, 'label' | 'kind' | 'isRecordData'>,
+  known: { label: string; kind: string } | null,
+): boolean =>
+  !known ||
+  (info.kind === known.kind && (info.isRecordData || normalise(info.label) === normalise(known.label)))

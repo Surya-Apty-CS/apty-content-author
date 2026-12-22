@@ -12,6 +12,8 @@ import {
   type StepState,
 } from '../core/types.js'
 import { isGone } from '../app/frames.js'
+import { hostAllowed, judge, type Verdict } from '../policy/gate.js'
+import { getProfile } from '../profiles/index.js'
 import type { StepSettings, StudioDriver } from '../studio/driver.js'
 import type { StoredWorkflow } from '../studio/stored.js'
 import type { Human, HumanQuestion } from './human.js'
@@ -72,6 +74,8 @@ export class RunState {
   stored: StoredWorkflow | null = null
   waited = 0
   questions = 0
+  /** Steps a person allowed although the gate had doubts. */
+  private readonly approved = new Set<string>()
 
   constructor(readonly context: RunContext) {
     for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
@@ -128,6 +132,68 @@ export class RunState {
       milliseconds,
     })
     return answer
+  }
+
+  private async judged(step: PlanStep, target: Target): Promise<Verdict> {
+    const { app, config } = this.context
+    const { profileId } = await app.frames.call(target.frame, 'summary')
+    const verdict = judge({
+      step,
+      info: target.info,
+      profile: getProfile(profileId, config.profiles),
+      pageUrl: app.page.url(),
+      allowedHosts: config.application.allowedHosts,
+    })
+    return verdict.kind === 'ask' && this.approved.has(step.id) ? { kind: 'allow' } : verdict
+  }
+
+  /** Whether a step may be carried out. Where the gate has doubts, a person decides. */
+  async permit(step: PlanStep, target: Target): Promise<boolean> {
+    const verdict = await this.judged(step, target)
+    if (verdict.kind === 'allow') return true
+    if (verdict.kind === 'refuse') throw new AuthoringError(verdict.reason)
+    if (verdict.kind === 'capture-only') {
+      this.note(step.id, `${verdict.reason} It is captured and never pressed.`)
+      return false
+    }
+    const answer = await this.ask({
+      stepId: step.id,
+      title: verdict.reason,
+      detail: 'Go ahead only if this is harmless on the test system.',
+      options: [
+        { id: 'go', label: 'Go ahead' },
+        { id: 'capture', label: 'Capture it without doing it' },
+        { id: 'stop', label: 'Stop the run' },
+      ],
+    })
+    if (answer === 'stop') throw new StoppedError()
+    if (answer === 'go') this.approved.add(step.id)
+    return answer === 'go'
+  }
+
+  /**
+   * The only way a run acts on the application. The gate judges the element as it is now, because a
+   * selector can lead to another one than it did when the step was captured.
+   */
+  async perform(step: PlanStep, target: Target): Promise<void> {
+    const { app } = this.context
+    const live = await app.show(target)
+    const info = await app.frames.call(live.frame, 'describe', live.info.id)
+    if (!info) throw new AuthoringError(`"${step.label}" is no longer on the page.`)
+    const verdict = await this.judged(step, { frame: live.frame, info })
+    if (verdict.kind !== 'allow') {
+      throw new AuthoringError(verdict.reason, 'This tool does not do that by itself.')
+    }
+    await app.perform(live, step.action, step.sampleData)
+  }
+
+  assertInside(step: PlanStep): void {
+    const { app, config } = this.context
+    if (hostAllowed(app.page.url(), config.application.allowedHosts)) return
+    throw new AuthoringError(
+      `"${step.label}" led out of the application.`,
+      'If that place belongs to it, add its host to "application.allowedHosts".',
+    )
   }
 
   /**

@@ -1,10 +1,11 @@
 import type { Target } from '../app/driver.js'
 import { prove } from '../checker/selection.js'
-import { normalise, squash } from '../core/text.js'
+import { squash } from '../core/text.js'
 import { AuthoringError, StoppedError, type CheckResult } from '../core/types.js'
 import { poll } from '../core/wait.js'
 import type { PreviewSign } from '../studio/driver.js'
 import type { RunState } from './state.js'
+import { sameControl } from './target.js'
 
 const NEXT: ReadonlySet<string> = new Set(['CLICK_NEXT'])
 
@@ -46,13 +47,11 @@ class Preview {
     const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
     if (!hit || !info) return { target: null, problem: 'Its element is not on the screen.' }
     const target = { frame: hit.frame, info }
-    const wanted = this.run.work.get(stepId)?.target.info
-    const known = record.target
-    const same =
-      info.isRecordData || wanted?.isRecordData || !known
-        ? true
-        : normalise(info.label) === normalise(known.label) && info.kind === known.kind
-    return { target, problem: same ? null : `The balloon is on "${info.label}", not on "${known!.label}".` }
+    const same = sameControl(info, record.target)
+    return {
+      target,
+      problem: same ? null : `The balloon is on "${info.label}", not on "${record.target!.label}".`,
+    }
   }
 
   async play(): Promise<Failure | null> {
@@ -122,11 +121,11 @@ class Preview {
     const step = ledger.plan.steps.find(({ id }) => id === stepId)!
     const record = this.run.record(stepId)
     try {
-      await app.perform(target, step.action, step.sampleData)
+      await this.run.perform(step, target)
       if (target.info.expanded === true && step.action === 'click') {
         // It was open already, and the click has just closed it.
         const now = await app.renew(target)
-        if (now && (await app.state(now)).expanded === false) await app.perform(now, 'click', null)
+        if (now && (await app.state(now)).expanded === false) await this.run.perform(step, now)
       }
     } catch (error) {
       if (!(error instanceof AuthoringError)) throw error
@@ -141,6 +140,7 @@ class Preview {
       await studio.pressPreviewButton(now.frame, isLast && now.hasDone ? 'done' : 'next')
     }
     app.takeSurprises()
+    this.run.assertInside(step)
   }
 
   private skipRest(from: number, why = 'The preview did not get this far.'): void {

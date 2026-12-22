@@ -23,6 +23,8 @@ export interface PanelState {
 
 export interface Panel extends Human {
   readonly url: string
+  /** Works once and briefly. A command line can be read by others on this computer, so the key stays off it. */
+  readonly openingUrl: string
   readonly listener: RunListener
   /** Aborted by the Stop button. */
   readonly signal: AbortSignal
@@ -42,6 +44,11 @@ const ASSETS: Record<string, [string, string]> = {
   '/panel.js': ['panel.js', 'text/javascript'],
   '/panel.css': ['panel.css', 'text/css'],
 }
+const same = (given: string | null, wanted: string | null): boolean => {
+  if (given === null || wanted === null) return false
+  const [a, b] = [Buffer.from(given), Buffer.from(wanted)]
+  return a.length === b.length && timingSafeEqual(a, b)
+}
 const asset = (name: string): Buffer => readFileSync(new URL(`assets/${name}`, import.meta.url))
 
 async function readBody(request: IncomingMessage): Promise<unknown> {
@@ -60,6 +67,10 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 /** The run panel. It listens on this computer only, and every request needs the key in its address. */
 export async function startPanel(): Promise<Panel> {
   const key = randomBytes(24).toString('hex')
+  let ticket: string | null = randomBytes(24).toString('hex')
+  const opening = ticket
+  const expiry = setTimeout(() => (ticket = null), 60_000)
+  expiry.unref()
   const stopper = new AbortController()
   const watchers = new Set<ServerResponse>()
   const state: PanelState = {
@@ -115,8 +126,9 @@ export async function startPanel(): Promise<Panel> {
     const { port } = server.address() as AddressInfo
     // A page of another site can reach this port, but not with this host name and this key.
     if (request.headers.host !== `127.0.0.1:${port}`) return false
-    const given = Buffer.from(url.searchParams.get('key') ?? '')
-    return given.length === key.length && timingSafeEqual(given, Buffer.from(key))
+    return url.pathname === '/open'
+      ? same(url.searchParams.get('ticket'), ticket)
+      : same(url.searchParams.get('key'), key)
   }
 
   const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -129,6 +141,10 @@ export async function startPanel(): Promise<Panel> {
     response.setHeader('cache-control', 'no-store')
     if (!allowed(request, url))
       return void response.writeHead(403).end('Open the panel with the full address shown in the terminal.')
+    if (url.pathname === '/open') {
+      ticket = null
+      return void response.writeHead(302, { location: `/?key=${key}` }).end()
+    }
     if (request.method === 'GET' && url.pathname === '/api/events') {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       response.write(`data: ${JSON.stringify(state)}\n\n`)
@@ -190,6 +206,7 @@ export async function startPanel(): Promise<Panel> {
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/?key=${key}`,
+    openingUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/open?ticket=${opening}`,
     signal: stopper.signal,
     listener: {
       phase: phase => change({ phase }),

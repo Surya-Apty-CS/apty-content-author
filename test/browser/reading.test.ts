@@ -37,6 +37,23 @@ it('distrusts a bare tag on a page', async () => {
   expect(await lastingProblems(app, inComponent, 'button')).toEqual([])
 })
 
+it('sees a final button in a list row and inside a card', async () => {
+  const app = await open(browser, `${apps.outer}/awkward`)
+  const items = await app.inventory()
+  const inRow = items.find(({ info }) => info.isRecordData && info.kind === 'button')!
+  expect(inRow.info.consequence).toBe('final')
+  expect(JSON.stringify(inRow.info)).not.toContain('Delete')
+  expect(
+    items.find(({ info }) => info.isRecordData && info.kind === 'cell')?.info.consequence ?? 'none',
+  ).toBe('none')
+
+  const card = await named(app, 'Open card')
+  const { x, y } = await app.aim(card)
+  const { rect } = (await app.renew(card))!.info
+  const inside = x > rect.x + 100 && x < rect.x + 200 && y > rect.y + 30 && y < rect.y + 70
+  expect(inside).toBe(false)
+})
+
 describe('an LN screen two frames deep on another site', () => {
   it('opens menus by path, survives new counters, and keeps list and form fields apart', async () => {
     const app = await open(browser, `${apps.outer}/portal`)

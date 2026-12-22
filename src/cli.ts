@@ -61,7 +61,7 @@ function openInBrowser(url: string): void {
 async function withPanel(open: boolean, work: (panel: Panel) => Promise<void>): Promise<void> {
   const panel = await startPanel()
   print(`Panel: ${panel.url}`)
-  if (open) openInBrowser(panel.url)
+  if (open) openInBrowser(panel.openingUrl)
   try {
     await work(panel)
   } catch (caught) {

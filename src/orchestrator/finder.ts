@@ -106,10 +106,13 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | nu
 /** For "open this record" the page compares the sample value itself, so no record text comes back. */
 async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
   if (step.kind !== 'row' && step.kind !== 'cell') return items
-  const rows = items.filter(
-    ({ info }) => info.kind === step.kind || (step.kind === 'cell' && info.isRecordData),
-  )
   const data = step.sampleData
+  // Without a value to look for, a button in a row is never what "open a record" means.
+  const rows = items.filter(
+    ({ info }) =>
+      info.kind === step.kind ||
+      (step.kind === 'cell' && info.isRecordData && (data || info.kind !== 'button')),
+  )
   const matching: Target[] = []
   for (const row of rows) {
     if (!data || (await app.frames.call(row.frame, 'valueMatches', row.info.id, data))) matching.push(row)

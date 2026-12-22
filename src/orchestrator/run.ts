@@ -12,6 +12,7 @@ import { DEFAULT_STUDIO_TIMING, StudioDriver } from '../studio/driver.js'
 import { Author } from './author.js'
 import type { Human } from './human.js'
 import { previewAll } from './preview.js'
+import { sameControl } from './target.js'
 import { outcomeOf, RunState, type RunListener } from './state.js'
 
 export interface RunOptions {
@@ -92,7 +93,7 @@ async function catchUp(run: RunState): Promise<number> {
     const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
     const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
     const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
-    if (!hit || !info) {
+    if (!hit || !info || !sameControl(info, record.target)) {
       const answer = await run.ask({
         stepId: step.id,
         title: `"${step.label}" is not on the screen`,
@@ -107,12 +108,14 @@ async function catchUp(run: RunState): Promise<number> {
     }
     if (!record.performed) continue
     if (info.expanded === true && step.action === 'click') continue
+    if (!(await run.permit(step, { frame: hit.frame, info }))) continue
     await run.attempt(
       step.id,
       `"${step.name}" could not be carried out`,
-      () => app.perform({ frame: hit.frame, info }, step.action, step.sampleData),
+      () => run.perform(step, { frame: hit.frame, info }),
       { byHand: true, retries: 0 },
     )
+    run.assertInside(step)
   }
   return steps.indexOf(saved.at(-1)!) + 1
 }

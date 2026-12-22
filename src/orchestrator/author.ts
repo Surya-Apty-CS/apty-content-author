@@ -1,15 +1,7 @@
 import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
 import type { PlanStep } from '../core/plan.js'
-import {
-  AuthoringError,
-  StoppedError,
-  type ActionKind,
-  type ElementInfo,
-  type WatchedEvents,
-} from '../core/types.js'
-import { hostAllowed, judge } from '../policy/gate.js'
-import { getProfile } from '../profiles/index.js'
+import { AuthoringError, type ActionKind, type ElementInfo, type WatchedEvents } from '../core/types.js'
 import type { Target } from '../app/driver.js'
 import { commit } from './commit.js'
 import { find } from './finder.js'
@@ -107,12 +99,12 @@ export class Author {
         ],
         note: 'Apty cannot show this step on this application. It was carried out and left out of the workflow.',
       })
-      const verdict = await this.permit(step, target)
+      const verdict = await run.permit(step, target)
       if (verdict) await this.act(step, target)
       return
     }
 
-    const permitted = await this.permit(step, target)
+    const permitted = await run.permit(step, target)
     const proof = await prove(app, target, config.profiles)
     const work: Work = {
       step,
@@ -142,37 +134,6 @@ export class Author {
     await this.actAndSettle(work, isLast)
   }
 
-  private async permit(step: PlanStep, target: Target): Promise<boolean> {
-    const { run } = this
-    const { app, config } = run.context
-    const { profileId } = await app.frames.call(target.frame, 'summary')
-    const verdict = judge({
-      step,
-      info: target.info,
-      profile: getProfile(profileId, config.profiles),
-      pageUrl: app.page.url(),
-      allowedHosts: config.application.allowedHosts,
-    })
-    if (verdict.kind === 'allow') return true
-    if (verdict.kind === 'refuse') throw new AuthoringError(verdict.reason)
-    if (verdict.kind === 'capture-only') {
-      run.note(step.id, `${verdict.reason} It is captured and never pressed.`)
-      return false
-    }
-    const answer = await run.ask({
-      stepId: step.id,
-      title: verdict.reason,
-      detail: 'Go ahead only if this is harmless on the test system.',
-      options: [
-        { id: 'go', label: 'Go ahead' },
-        { id: 'capture', label: 'Capture it without doing it' },
-        { id: 'stop', label: 'Stop the run' },
-      ],
-    })
-    if (answer === 'stop') throw new StoppedError()
-    return answer === 'go'
-  }
-
   private async capture(work: Work, before: PlanStep | null): Promise<void> {
     const { run } = this
     const { app, studio } = run.context
@@ -182,8 +143,7 @@ export class Author {
       if (!live && before && isPassing(work.target.info)) {
         // The menu closed. The step before opened it, and opening it again is harmless.
         const opener = run.work.get(before.id)
-        if (opener && !opener.captureOnly)
-          await app.perform(await app.show(opener.target), before.action, before.sampleData)
+        if (opener && !opener.captureOnly) await run.perform(before, opener.target)
         live = await app.renew(work.target)
       }
       if (!live) throw new AuthoringError(`"${work.step.label}" is no longer on the page.`)
@@ -202,7 +162,7 @@ export class Author {
     target: Target,
   ): Promise<{ events: WatchedEvents | null; performed: boolean }> {
     const { run } = this
-    const { app, studio, config } = run.context
+    const { app, studio } = run.context
     let events: WatchedEvents | null = null
     let performed = false
     const how = await run.attempt(
@@ -223,7 +183,7 @@ export class Author {
           return
         }
         await app.watch(live)
-        await app.perform(live, step.action, step.sampleData)
+        await run.perform(step, live)
         events = await app.events(live)
         performed = true
       },
@@ -243,12 +203,7 @@ export class Author {
         )
       }
     }
-    if (!hostAllowed(app.page.url(), config.application.allowedHosts)) {
-      throw new AuthoringError(
-        `"${step.label}" led out of the application.`,
-        'If that place belongs to it, add its host to "application.allowedHosts".',
-      )
-    }
+    run.assertInside(step)
     return { events, performed }
   }
 

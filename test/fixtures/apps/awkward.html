@@ -52,6 +52,28 @@
     <span></span><span><button>Plain</button></span>
   </div>
 </div>
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Name</th>
+      <th scope="col">Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Secret Customer</td>
+      <td><button data-testid="row-delete">Delete</button></td>
+    </tr>
+  </tbody>
+</table>
+<div
+  data-testid="card"
+  role="button"
+  aria-label="Open card"
+  style="position: relative; width: 300px; height: 100px"
+>
+  <button style="position: absolute; left: 100px; top: 30px; width: 100px; height: 40px">Delete</button>
+</div>
 <div id="virtual"><div class="space"></div></div>
 <input type="password" style="display: none" />
 <label>City <input name="city" value="Do not leak this" /></label>

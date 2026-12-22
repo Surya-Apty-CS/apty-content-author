@@ -66,6 +66,9 @@ export interface CheckResult {
 }
 
 /** One element of one frame, as the page agent reports it. Never carries a field's value. */
+/** `unclear` is for a person to decide. */
+export type Consequence = 'none' | 'unclear' | 'final'
+
 export interface ElementInfo {
   id: number
   tag: string
@@ -91,6 +94,8 @@ export interface ElementInfo {
   behindClosedShadow: boolean
   /** The label is record data (a list row or cell) and must not leave the computer. */
   isRecordData: boolean
+  /** What pressing it would do. Judged by its real label, also when that label is withheld. */
+  consequence: Consequence
   rect: { x: number; y: number; width: number; height: number }
 }
 

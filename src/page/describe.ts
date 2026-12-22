@@ -1,5 +1,6 @@
 import { squash } from '../core/text.js'
-import type { ElementInfo, ElementKind } from '../core/types.js'
+import { consequenceOf } from '../policy/consequence.js'
+import type { Consequence, ElementInfo, ElementKind } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 import {
   ancestors,
@@ -339,6 +340,24 @@ function isRequired(element: Element, profile: AppProfile): boolean {
   return false
 }
 
+/** The text of a record is not an act, but a button or link inside the record can be. */
+export function consequence(element: Element, profile: AppProfile): Consequence {
+  const kind = kindOf(element, profile)
+  if (rowOf(element, profile) && !['button', 'link', 'menu-item'].includes(kind)) return 'none'
+  const { label, source } = labelOf(element, profile)
+  return consequenceOf(
+    {
+      kind,
+      label,
+      labelSource: source,
+      code: codeOf(element, profile),
+      menuPath: menuPathOf(element, profile),
+      expanded: expandedState(element, profile),
+    },
+    profile,
+  )
+}
+
 export function describe(element: Element, id: number, profile: AppProfile): ElementInfo {
   const rect = element.getBoundingClientRect()
   const kind = kindOf(element, profile)
@@ -377,6 +396,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     shadowDepth,
     behindClosedShadow,
     isRecordData,
+    consequence: consequence(element, profile),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
   }
 }

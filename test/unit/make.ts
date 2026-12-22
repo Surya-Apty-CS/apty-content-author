@@ -23,6 +23,7 @@ export const info = (changes: Partial<ElementInfo> = {}): ElementInfo => ({
   shadowDepth: 0,
   behindClosedShadow: false,
   isRecordData: false,
+  consequence: 'none',
   rect: { x: 0, y: 0, width: 10, height: 10 },
   ...changes,
 })

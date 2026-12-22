@@ -62,7 +62,8 @@ if the labels support it too. What the application shows is passed to the AI as 
 
 ## Safety
 
-- Final actions are recognised by label in many languages and by command code, and never pressed.
+- Final actions are recognised by label in many languages and by command code, and never pressed. The label is read again
+  right before every action, also when resuming and in the preview. Buttons without a name and doubtful menu entries are asked about.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
 - The run stays on the allowed hosts and on systems marked as test systems.
 - Run records hide sample values, passwords and tokens. `procedure.txt` and `plan.json` hold your text as you wrote it.
