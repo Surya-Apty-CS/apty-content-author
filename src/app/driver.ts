@@ -10,7 +10,7 @@ import type {
 } from '../core/types.js'
 import { AuthoringError } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
-import type { ElementState, HitTest, Settings } from '../page/agent.js'
+import type { ElementState, HitTest, PressResult, Settings } from '../page/agent.js'
 import { getProfile } from '../profiles/index.js'
 import { frameDepth, frameLabel, FrameSet, isGone } from './frames.js'
 
@@ -352,8 +352,41 @@ export class AppDriver {
     }
   }
 
-  /** Carries out one step the way a person would. */
-  /** `check` sees the element as it is right before the action, and stops it by throwing. */
+  /**
+   * Presses something, and only that. Every frame is on guard meanwhile: the one with the element lets the
+   * press through if the element is still what `target` says, and the others let none through.
+   */
+  private async press({ frame, info }: Target, action: () => Promise<void>): Promise<void> {
+    const { fingerprint, consequence } = info
+    const inAll = <T>(work: (each: Frame) => Promise<T>): Promise<Array<T | null>> =>
+      Promise.all(
+        this.frames
+          .all()
+          .map(each => Promise.race([work(each).catch(() => null), sleep(1_000).then(() => null)])),
+      )
+    await inAll(each => (each === frame ? Promise.resolve() : this.frames.call(each, 'arm', null, null)))
+    await this.frames.call(frame, 'arm', info.id, { fingerprint, consequence })
+    const results = new Map<Frame, PressResult>()
+    try {
+      await action()
+    } finally {
+      await inAll(async each => results.set(each, await this.frames.call(each, 'disarm')))
+    }
+    if ([...results.values()].includes('blocked')) {
+      throw new AuthoringError(
+        `"${info.label}" changed right before it was pressed, so nothing was done.`,
+        'Try again.',
+      )
+    }
+    if (results.get(frame) === 'unseen') {
+      throw new AuthoringError(
+        `Something else took the press meant for "${info.label}".`,
+        'Look at the application before you go on: it may have done something.',
+      )
+    }
+  }
+
+  /** Carries out one step the way a person would. `check` sees the element as it is right before the action, and stops it by throwing. */
   async perform(
     wanted: Target,
     action: ActionKind,
@@ -376,38 +409,37 @@ export class AppDriver {
     const handle = await this.frames.handle(frame, info.id)
     if (!handle) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
     const { x, y } = await this.aim(target)
-    if (check) {
-      const now = await this.frames.call(frame, 'describe', info.id)
-      if (!now) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
-      await check({ frame, info: now })
-    }
+    const described = await this.frames.call(frame, 'describe', info.id)
+    if (!described) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
+    const now = { frame, info: described }
+    await check?.(now)
     const { mouse, keyboard } = this.page
 
     switch (action) {
       case 'click':
-        await mouse.click(x, y)
+        await this.press(now, () => mouse.click(x, y))
         break
       case 'right-click':
-        await mouse.click(x, y, { button: 'right' })
+        await this.press(now, () => mouse.click(x, y, { button: 'right' }))
         break
       case 'hover':
         await mouse.move(x, y)
         break
       case 'press-enter':
         await handle.focus()
-        await keyboard.press('Enter')
+        await this.press(now, () => keyboard.press('Enter'))
         break
       case 'check':
       case 'uncheck':
-        if (state.checked !== (action === 'check')) await mouse.click(x, y)
+        if (state.checked !== (action === 'check')) await this.press(now, () => mouse.click(x, y))
         break
       case 'type':
       case 'date':
       case 'lookup':
-        await this.enter(target, data ?? '', x, y)
+        await this.enter(now, data ?? '', x, y)
         break
       case 'select':
-        await this.choose(target, data ?? '', x, y)
+        await this.choose(now, data ?? '', x, y)
         break
     }
     await this.settle()
@@ -427,7 +459,7 @@ export class AppDriver {
     if (native) {
       await handle.fill(value, { timeout: this.timing.action })
     } else {
-      await this.page.mouse.click(x, y)
+      await this.press(target, () => this.page.mouse.click(x, y))
       await handle.focus()
       await this.page.keyboard.press('ControlOrMeta+A')
       await this.page.keyboard.press('Delete')
@@ -451,7 +483,7 @@ export class AppDriver {
         throw new AuthoringError(`"${target.info.label}" has no choice named "${value}".`)
       return
     }
-    await this.page.mouse.click(x, y)
+    await this.press(target, () => this.page.mouse.click(x, y))
     const option = await poll(
       async () => {
         const options = (await this.inventory()).filter(({ info }) =>
@@ -467,7 +499,7 @@ export class AppDriver {
       throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
     }
     const point = await this.aim(option)
-    await this.page.mouse.click(point.x, point.y)
+    await this.press(option, () => this.page.mouse.click(point.x, point.y))
   }
 
   /** Fields sometimes drop or rewrite what was typed, so the result is read back. */

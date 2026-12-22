@@ -3,6 +3,7 @@ import { consequenceOf, isFinalWord } from '../policy/consequence.js'
 import type { Consequence, ElementInfo, ElementKind } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 import {
+  shadowOf,
   ancestors,
   closest,
   isClosedHost,
@@ -386,33 +387,55 @@ export function consequence(element: Element, profile: AppProfile): Consequence 
   )
 }
 
-const ROW_KEYS = ['data-id', 'data-key', 'data-row-key', 'data-row-id', 'data-recordid', 'aria-rowindex']
+const ROW_KEYS = ['data-id', 'data-key', 'data-row-key', 'data-row-id', 'data-recordid']
+const CONTROL = 'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"]'
 
-/** All that tells one record from another: its text, what its fields hold, and its keys. */
-function contentOf(row: Element): string {
-  const parts = ROW_KEYS.map(name => row.getAttribute(name) ?? '')
-  const add = (node: Node): void => {
-    if (node instanceof Text) parts.push(node.data.trim())
-    if (node instanceof HTMLInputElement)
-      parts.push(['checkbox', 'radio'].includes(node.type) ? '' : node.value)
-    else if (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) parts.push(node.value)
-    if (node instanceof Element && node.shadowRoot) node.shadowRoot.childNodes.forEach(add)
-    node.childNodes.forEach(add)
+/** What tells one record from another: its keys, its text and what its fields hold. */
+function contentOf(row: Element): { all: string; ofRecord: string } {
+  const keys = ROW_KEYS.map(name => row.getAttribute(name) ?? '')
+  const all = [...keys]
+  const ofRecord = [...keys]
+  const add = (node: Node, inControl: boolean): void => {
+    let text = ''
+    if (node instanceof Text) text = node.data.trim()
+    else if (node instanceof HTMLInputElement)
+      text = ['checkbox', 'radio'].includes(node.type) ? '' : node.value
+    else if (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) text = node.value
+    if (text) {
+      all.push(text)
+      if (!inControl) ofRecord.push(text)
+    }
+    const within = inControl || (node instanceof Element && node.matches(CONTROL))
+    if (node instanceof Element) shadowOf(node)?.childNodes.forEach(child => add(child, within))
+    node.childNodes.forEach(child => add(child, within))
   }
-  add(row)
-  return parts.filter(Boolean).join('\n')
+  add(row, false)
+  return { all: all.join('\n'), ofRecord: ofRecord.join('') }
 }
 
-function fingerprintOf(element: Element, id: number, row: Element | null, profile: AppProfile): string {
-  const own = labelOf(element, profile).label
-  const content = row ? contentOf(row) : ''
+/** The element's own number when its row cannot be told from others, so that only this very element is meant. */
+function rowIdentity(row: Element, id: number, act: Consequence): string {
+  const { all, ofRecord } = contentOf(row)
+  // Only doubtful controls are ever approved, and comparing rows is too slow to do for every element.
+  if (act !== 'unclear') return all
+  const twin = [...(row.parentElement?.children ?? [])].some(
+    other => other !== row && other.localName === row.localName && contentOf(other).all === all,
+  )
+  return ofRecord === '' || twin ? `${all}\n${id}` : all
+}
+
+function fingerprintOf(
+  element: Element,
+  id: number,
+  row: Element | null,
+  act: Consequence,
+  profile: AppProfile,
+): string {
   const text = [
-    own,
+    labelOf(element, profile).label,
     sectionOf(element),
     codeOf(element, profile) ?? '',
-    content,
-    // In a row that shows nothing of its own, only this very element can be meant.
-    row && content.replaceAll(own, '').trim() === '' ? String(id) : '',
+    row ? rowIdentity(row, id, act) : '',
   ].join('\n')
   let hash = 0x811c9dc5
   for (let index = 0; index < text.length; index++)
@@ -423,6 +446,7 @@ function fingerprintOf(element: Element, id: number, row: Element | null, profil
 export function describe(element: Element, id: number, profile: AppProfile): ElementInfo {
   const rect = element.getBoundingClientRect()
   const kind = kindOf(element, profile)
+  const act = consequence(element, profile)
   const row = rowOf(element, profile)
   const found = labelOf(element, profile)
   const holdsRecord = row !== null && !isField(element) && !['checkbox', 'radio'].includes(kind)
@@ -458,9 +482,9 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     shadowDepth,
     behindClosedShadow,
     isRecordData,
-    consequence: consequence(element, profile),
+    consequence: act,
     inNavigation: isInNavigation(element, profile),
-    fingerprint: fingerprintOf(element, id, row, profile),
+    fingerprint: fingerprintOf(element, id, row, act, profile),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
   }
 }

@@ -8,7 +8,7 @@ import type {
   StoredSelection,
   WatchedEvents,
 } from '../core/types.js'
-import { isWorse } from '../policy/consequence.js'
+import { BORROWED, isWorse } from '../policy/consequence.js'
 import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
 import type { AppProfile } from '../profiles/types.js'
 import {
@@ -86,7 +86,28 @@ export interface PageAgent {
   scrollIntoView(id: number): void
   frameMatches(element: Element, selector: string): boolean
   frameSelector(element: Element): string
+  /** Lets the next press through only if it lands on this element, unchanged. `null` lets none through. */
+  arm(id: number | null, expected: Pick<ElementInfo, 'fingerprint' | 'consequence'> | null): void
+  disarm(): PressResult
 }
+
+/** `unseen`: no press arrived in this frame. `null`: the page is a new one and knows of no guard. */
+export type PressResult = 'passed' | 'blocked' | 'unseen' | null
+
+const PRESS_EVENTS = [
+  'pointerdown',
+  'mousedown',
+  'pointerup',
+  'mouseup',
+  'click',
+  'auxclick',
+  'contextmenu',
+  'keydown',
+  'keypress',
+  'keyup',
+]
+/** A guard that nobody takes down again must not lock a person out. */
+const GUARD_LIFETIME = 5_000
 
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
@@ -97,9 +118,22 @@ const PRESSABLE = new Set(['button', 'link', 'menu-item', 'tab', 'option', 'cell
 function isSameControl(inner: Element, outer: Element, profile: AppProfile): boolean {
   if (codeOf(inner, profile) !== codeOf(outer, profile)) return false
   if (isWorse(consequence(inner, profile), consequence(outer, profile))) return false
-  const [a, b] = [inner, outer].map(element => normalise(labelOf(element, profile).label))
-  if (a !== b) return false
-  if (a) return true
+  const nameOf = (element: Element): string => {
+    const { label, source } = labelOf(element, profile)
+    return BORROWED.has(source) ? '' : normalise(label)
+  }
+  const name = nameOf(inner)
+  if (name !== nameOf(outer)) return false
+  let rivals = 0
+  const count = (node: Element): void => {
+    if (node !== inner && !contains(inner, node) && !contains(node, inner)) {
+      if (PRESSABLE.has(kindOf(node, profile)) && (!name || nameOf(node) === name)) rivals++
+    }
+    for (const child of [...node.children, ...(shadowOf(node)?.children ?? [])]) count(child)
+  }
+  count(outer)
+  if (rivals > 0) return false
+  if (name) return true
   // Without names, only a control that fills most of the other one can be the same.
   const [small, large] = [inner, outer].map(element => element.getBoundingClientRect())
   return small!.width * small!.height > (large!.width * large!.height) / 2
@@ -180,6 +214,43 @@ function createAgent(): PageAgent {
     }
   }
 
+  let guard: {
+    element: Element | null
+    expected: Parameters<PageAgent['arm']>[1]
+    until: number
+    result: PressResult
+  } | null = null
+
+  const mayPress = (event: Event): boolean => {
+    const { element, expected } = guard!
+    if (!element?.isConnected || !expected) return false
+    const current = profile()
+    let found: Element | null
+    if (event instanceof MouseEvent) found = deepestAt(event.clientX, event.clientY)
+    else {
+      found = document.activeElement
+      for (let inner = found; inner; inner = shadowOf(inner)?.activeElement ?? null) found = inner
+    }
+    if (!found || !contains(element, found)) return false
+    if (pressedInstead(found, element, current) === 'doubtful') return false
+    const now = describe(element, idOf(element), current)
+    return now.fingerprint === expected.fingerprint && now.consequence === expected.consequence
+  }
+
+  // Judged inside the event, before the application hears of it, so nothing can change in between.
+  const onPress = (event: Event): void => {
+    if (!guard || !event.isTrusted) return
+    if (performance.now() > guard.until) {
+      guard = null
+      return
+    }
+    guard.result ??= mayPress(event) ? 'passed' : 'blocked'
+    if (guard.result === 'passed') return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  for (const type of PRESS_EVENTS) window.addEventListener(type, onPress, { capture: true, passive: false })
+
   const heading = (current: AppProfile): string => {
     const found = queryDeep(current.headings, true)
     return found && !rowOf(found, current) ? visibleText(found, { limit: 100 }) : ''
@@ -198,6 +269,17 @@ function createAgent(): PageAgent {
   }
 
   return {
+    arm(id, expected) {
+      const element = id === null ? null : elementOf(id)
+      guard = { element, expected, until: performance.now() + GUARD_LIFETIME, result: null }
+    },
+
+    disarm() {
+      const result = guard && (guard.result ?? 'unseen')
+      guard = null
+      return result
+    },
+
     configure(next) {
       settings = next
       detected = null
@@ -247,7 +329,7 @@ function createAgent(): PageAgent {
 
     describe(id) {
       const element = elementOf(id)
-      return element ? describe(element, id, profile()) : null
+      return element?.isConnected ? describe(element, id, profile()) : null
     },
     element: elementOf,
     idOf,

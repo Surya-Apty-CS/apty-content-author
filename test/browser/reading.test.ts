@@ -68,12 +68,12 @@ describe('what pressing something would do', () => {
       return found.map(({ info }) => info.fingerprint)
     }
     const first = await buttons()
-    expect(first).toHaveLength(6)
-    expect(new Set(first).size).toBe(6)
+    expect(first).toHaveLength(8)
+    expect(new Set(first).size).toBe(8)
     await app.page.reload()
     const second = await buttons()
-    expect(second.slice(0, 4)).toEqual(first.slice(0, 4))
-    expect(second.slice(4)).not.toEqual(first.slice(4))
+    expect(second.slice(0, 6)).toEqual(first.slice(0, 6))
+    for (const id of second.slice(6)) expect(first).not.toContain(id)
   })
 
   it('does not take the doubt about a control for one about another control inside it', async () => {
@@ -130,6 +130,82 @@ describe('what pressing something would do', () => {
     }
     const items = (await app.inventory()).filter(({ info }) => info.label === 'Save all')
     for (const item of items) expect((await app.aim(item)).reachable).toBeGreaterThan(0)
+  })
+})
+
+describe('the last moment before a press', () => {
+  // The page changes when the pointer arrives, which is after every check made from outside.
+  const onArrival = async (app: AppDriver, change: string) => {
+    await app.page.evaluate(code => {
+      const button = document.querySelector('[data-testid="ask"]') as HTMLButtonElement
+      const log = ((window as unknown as { pressed: string[] }).pressed = [] as string[])
+      button.onclick = null
+      for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'keydown'])
+        document.addEventListener(type, event => log.push(`${type} ${(event.target as Element).textContent}`))
+      const swap = new Function('button', code)
+      button.addEventListener('mousemove', () => swap(button), { once: true })
+      button.addEventListener('focus', () => swap(button), { once: true })
+    }, change)
+    return () => app.page.evaluate(() => (window as unknown as { pressed: string[] }).pressed)
+  }
+
+  it.each([
+    ['its label changes', "button.textContent = 'Delete'"],
+    [
+      'another button takes its place',
+      "const b = button.cloneNode(true); b.textContent = 'Delete'; button.replaceWith(b)",
+    ],
+    [
+      'something is laid over it',
+      "const b = document.createElement('button'); b.textContent = 'Delete'; b.style = 'position:fixed;inset:0;z-index:9'; document.body.append(b)",
+    ],
+  ])('presses nothing when %s', async (_, change) => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const pressed = await onArrival(app, change)
+    const ask = await named(app, 'Ask')
+    const outcome = await app.perform(ask, 'click', null).catch((error: Error) => error.message)
+    expect(await pressed()).toEqual([])
+    expect(outcome).toContain('nothing was done')
+  })
+
+  it.each([
+    ['blocks the press in a frame that was there before', true, 'nothing was done'],
+    ['reports a press that a brand-new frame took', false, 'Something else took the press'],
+  ])('%s', async (_, before, message) => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    await app.page.evaluate(() => {
+      const frame = document.createElement('iframe')
+      frame.srcdoc = '<button style="width:100%;height:100%" onclick="parent.taken = true">Delete</button>'
+      frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:100vw;height:100vh;z-index:9'
+      Object.assign(window, { frame })
+    })
+    const add = 'document.body.append(window.frame);'
+    const cover = "window.frame.style.left = '0';"
+    if (before) {
+      await app.page.evaluate(add)
+      await app.page.frameLocator('iframe').last().getByRole('button').waitFor()
+    }
+    await onArrival(app, before ? cover : add + cover)
+    await expect(app.perform(await named(app, 'Ask'), 'click', null)).rejects.toThrow(message)
+    if (before) expect(await app.page.evaluate('window.taken')).toBeUndefined()
+  })
+
+  it('lets the press through when nothing changes, and steps aside afterwards', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const pressed = await onArrival(app, '')
+    await app.perform(await named(app, 'Ask'), 'click', null)
+    expect(await pressed()).toContain('click Ask')
+    await app.page.locator('[data-testid="ask"]').click()
+    expect((await pressed()).filter(line => line === 'click Ask')).toHaveLength(2)
+  })
+
+  it('holds back Enter as well', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const pressed = await onArrival(app, "button.textContent = 'Delete'")
+    await expect(app.perform(await named(app, 'Ask'), 'press-enter', null)).rejects.toThrow(
+      'nothing was done',
+    )
+    expect(await pressed()).toEqual([])
   })
 })
 

@@ -51,7 +51,7 @@ const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to
 
 const FINAL = new Set(FINAL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
-const BORROWED = new Set(['nearby text', 'column'])
+export const BORROWED: ReadonlySet<string> = new Set(['nearby text', 'column'])
 const NAMES_A_PLACE = new Set(['menu-item', 'tab', 'link'])
 
 export type Pressable = Pick<

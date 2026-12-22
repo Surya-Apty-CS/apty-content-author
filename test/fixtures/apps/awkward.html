@@ -130,6 +130,14 @@
       <td><button class="do"></button></td>
     </tr>
     <tr>
+      <td><span class="closed-host" data-text="five"></span></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
+      <td><span class="closed-host" data-text="six"></span></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
       <td></td>
       <td><button class="do"></button></td>
     </tr>
@@ -156,6 +164,8 @@
 <button data-testid="window" onclick="window.open('about:blank')">Window</button>
 <a data-testid="anchor-1700000000001" id="u-1700000000001">x</a>
 <script>
+  for (const host of document.querySelectorAll('.closed-host'))
+    host.attachShadow({ mode: 'closed' }).textContent = host.dataset.text
   for (const host of document.querySelectorAll('.host'))
     host.attachShadow({ mode: 'open' }).textContent = host.dataset.text
   document.getElementById('closed').attachShadow({ mode: 'closed' }).innerHTML =

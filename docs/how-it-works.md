@@ -64,6 +64,8 @@ if the labels support it too. What the application shows is passed to the AI as 
 
 - Final actions are recognised by label in many languages and by command code, and never pressed. The label is read again
   right before every action, also when resuming and in the preview. Buttons without a name and doubtful menu entries are asked about.
+- The page itself judges each press inside the event, before the application hears of it. If the control changed or
+  something else is in its place, the press is held back. A frame created in that very instant can still take it, which is reported.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
 - The run stays on the allowed hosts and on systems marked as test systems.
 - Run records hide sample values, passwords and tokens. `procedure.txt` and `plan.json` hold your text as you wrote it.
