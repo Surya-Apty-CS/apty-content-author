@@ -98,7 +98,7 @@ export interface ElementInfo {
   consequence: Consequence
   /** Part of a navigation tree or bar, where an entry names a screen. */
   inNavigation: boolean
-  /** Tells whether this is still the control a person allowed, without giving away its text. */
+  /** Tells whether this is still the control a person allowed, without giving away its text. Empty in lists. */
   fingerprint: string
   rect: { x: number; y: number; width: number; height: number }
 }

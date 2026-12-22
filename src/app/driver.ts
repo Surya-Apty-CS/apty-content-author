@@ -352,6 +352,13 @@ export class AppDriver {
     }
   }
 
+  /** The element as it is now, with what is needed to know it again. */
+  private async exactly({ frame, info }: Target): Promise<Target> {
+    const described = await this.frames.call(frame, 'describe', info.id)
+    if (!described) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
+    return { frame, info: described }
+  }
+
   /**
    * Presses something, and only that. Every frame is on guard meanwhile: the one with the element lets the
    * press through if the element is still what `target` says, and the others let none through.
@@ -376,6 +383,12 @@ export class AppDriver {
       throw new AuthoringError(
         `"${info.label}" changed right before it was pressed, so nothing was done.`,
         'Try again.',
+      )
+    }
+    if ([...results.values()].includes('interrupted')) {
+      throw new AuthoringError(
+        `"${info.label}" changed while it was being pressed, so the press was cut short.`,
+        'Look at the application before you go on: it may have done something.',
       )
     }
     if (results.get(frame) === 'unseen') {
@@ -409,9 +422,7 @@ export class AppDriver {
     const handle = await this.frames.handle(frame, info.id)
     if (!handle) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
     const { x, y } = await this.aim(target)
-    const described = await this.frames.call(frame, 'describe', info.id)
-    if (!described) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
-    const now = { frame, info: described }
+    const now = await this.exactly(target)
     await check?.(now)
     const { mouse, keyboard } = this.page
 
@@ -499,7 +510,7 @@ export class AppDriver {
       throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
     }
     const point = await this.aim(option)
-    await this.press(option, () => this.page.mouse.click(point.x, point.y))
+    await this.press(await this.exactly(option), () => this.page.mouse.click(point.x, point.y))
   }
 
   /** Fields sometimes drop or rewrite what was typed, so the result is read back. */

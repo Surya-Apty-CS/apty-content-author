@@ -65,8 +65,6 @@ const isRetriable = (error: unknown): error is Error =>
   isGone(error) ||
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
 
-const approvalOf = ({ info }: Target): string => [info.kind, info.consequence, info.fingerprint].join(' ')
-
 /** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
 export class RunState {
   readonly records = new Map<string, StepRecord>()
@@ -136,6 +134,12 @@ export class RunState {
     return answer
   }
 
+  private async approvalOf({ frame, info }: Target): Promise<string> {
+    const exact = await this.context.app.frames.call(frame, 'describe', info.id)
+    if (!exact) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
+    return [exact.kind, exact.consequence, exact.fingerprint].join(' ')
+  }
+
   private async judged(step: PlanStep, target: Target): Promise<Verdict> {
     const { app, config } = this.context
     const { profileId } = await app.frames.call(target.frame, 'summary')
@@ -146,7 +150,7 @@ export class RunState {
       pageUrl: app.page.url(),
       allowedHosts: config.application.allowedHosts,
     })
-    return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(target)
+    return verdict.kind === 'ask' && this.approved.get(step.id) === (await this.approvalOf(target))
       ? { kind: 'allow' }
       : verdict
   }
@@ -160,6 +164,8 @@ export class RunState {
       this.note(step.id, `${verdict.reason} It is captured and never pressed.`)
       return false
     }
+    // Taken before the question: the answer is about what the person was asked.
+    const about = await this.approvalOf(target)
     const answer = await this.ask({
       stepId: step.id,
       title: verdict.reason,
@@ -171,7 +177,7 @@ export class RunState {
       ],
     })
     if (answer === 'stop') throw new StoppedError()
-    if (answer === 'go') this.approved.set(step.id, approvalOf(target))
+    if (answer === 'go') this.approved.set(step.id, about)
     return answer === 'go'
   }
 

@@ -15,6 +15,7 @@ import {
   codeOf,
   consequence,
   describe,
+  describeExactly,
   expandedState,
   hasValue,
   isCandidate,
@@ -91,8 +92,8 @@ export interface PageAgent {
   disarm(): PressResult
 }
 
-/** `unseen`: no press arrived in this frame. `null`: the page is a new one and knows of no guard. */
-export type PressResult = 'passed' | 'blocked' | 'unseen' | null
+/** `interrupted`: it began well and was then held back. `unseen`: no press arrived in this frame. `null`: the page is a new one and knows of no guard. */
+export type PressResult = 'passed' | 'blocked' | 'interrupted' | 'unseen' | null
 
 const PRESS_EVENTS = [
   'pointerdown',
@@ -106,7 +107,7 @@ const PRESS_EVENTS = [
   'keypress',
   'keyup',
 ]
-/** A guard that nobody takes down again must not lock a person out. */
+/** A press that arrives later than this was not the one that was judged. */
 const GUARD_LIFETIME = 5_000
 
 const KEY = Symbol.for('apty-content-author')
@@ -218,33 +219,63 @@ function createAgent(): PageAgent {
     element: Element | null
     expected: Parameters<PageAgent['arm']>[1]
     until: number
+    isOver: boolean
     result: PressResult
   } | null = null
 
-  const mayPress = (event: Event): boolean => {
-    const { element, expected } = guard!
-    if (!element?.isConnected || !expected) return false
-    const current = profile()
-    let found: Element | null
-    if (event instanceof MouseEvent) found = deepestAt(event.clientX, event.clientY)
-    else {
-      found = document.activeElement
-      for (let inner = found; inner; inner = shadowOf(inner)?.activeElement ?? null) found = inner
+  const landing = (event: Event): Element | null => {
+    const [target] = event.composedPath()
+    // The click after Enter has no place, and one after a move goes to what both places share.
+    if (
+      event instanceof MouseEvent &&
+      (event.type !== 'click' || (target instanceof Element && isClosedHost(target)))
+    ) {
+      return deepestAt(event.clientX, event.clientY)
     }
-    if (!found || !contains(element, found)) return false
+    if (event instanceof MouseEvent) return target instanceof Element ? target : null
+    let found = document.activeElement
+    for (let inner = found; inner; inner = shadowOf(inner)?.activeElement ?? null) found = inner
+    return found
+  }
+
+  const mayBegin = (event: Event): boolean => {
+    const { element, expected } = guard!
+    const found = landing(event)
+    if (!element?.isConnected || !expected || !found || !contains(element, found)) return false
+    const current = profile()
     if (pressedInstead(found, element, current) === 'doubtful') return false
-    const now = describe(element, idOf(element), current)
+    const now = describeExactly(element, idOf(element), current)
     return now.fingerprint === expected.fingerprint && now.consequence === expected.consequence
+  }
+
+  /** Many controls act on the first event and are gone by the next. Only landing on something doubtful is wrong. */
+  const mayGoOn = (event: Event): boolean => {
+    const { element, expected } = guard!
+    const found = landing(event)
+    if (!found) return true
+    const current = profile()
+    if (element && contains(element, found)) {
+      return (
+        consequence(element, current) === expected?.consequence &&
+        pressedInstead(found, element, current) !== 'doubtful'
+      )
+    }
+    for (const node of ancestors(found, true)) {
+      if (PRESSABLE.has(kindOf(node, current)) || isCandidate(node, current)) {
+        if (consequence(node, current) !== 'none') return false
+      }
+    }
+    return true
   }
 
   // Judged inside the event, before the application hears of it, so nothing can change in between.
   const onPress = (event: Event): void => {
-    if (!guard || !event.isTrusted) return
-    if (performance.now() > guard.until) {
-      guard = null
-      return
-    }
-    guard.result ??= mayPress(event) ? 'passed' : 'blocked'
+    if (!guard || guard.isOver || !event.isTrusted) return
+    const isLate = performance.now() > guard.until
+    if (guard.result === null) guard.result = !isLate && mayBegin(event) ? 'passed' : 'blocked'
+    else if (guard.result === 'passed' && (isLate || !mayGoOn(event))) guard.result = 'interrupted'
+    // A guard nobody took down costs a person one press, and then steps aside.
+    if (isLate && ['click', 'auxclick', 'contextmenu', 'keyup'].includes(event.type)) guard.isOver = true
     if (guard.result === 'passed') return
     event.preventDefault()
     event.stopImmediatePropagation()
@@ -271,7 +302,7 @@ function createAgent(): PageAgent {
   return {
     arm(id, expected) {
       const element = id === null ? null : elementOf(id)
-      guard = { element, expected, until: performance.now() + GUARD_LIFETIME, result: null }
+      guard = { element, expected, until: performance.now() + GUARD_LIFETIME, isOver: false, result: null }
     },
 
     disarm() {
@@ -329,7 +360,7 @@ function createAgent(): PageAgent {
 
     describe(id) {
       const element = elementOf(id)
-      return element?.isConnected ? describe(element, id, profile()) : null
+      return element?.isConnected ? describeExactly(element, id, profile()) : null
     },
     element: elementOf,
     idOf,

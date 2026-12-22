@@ -65,7 +65,11 @@ describe('what pressing something would do', () => {
       const found = (await app.inventory()).filter(
         ({ info }) => info.tag === 'button' && info.rect.y >= top.y && info.rect.y < top.y + top.height,
       )
-      return found.map(({ info }) => info.fingerprint)
+      return Promise.all(
+        found.map(
+          async ({ frame, info }) => (await app.frames.call(frame, 'describe', info.id))!.fingerprint,
+        ),
+      )
     }
     const first = await buttons()
     expect(first).toHaveLength(8)
@@ -197,6 +201,61 @@ describe('the last moment before a press', () => {
     expect(await pressed()).toContain('click Ask')
     await app.page.locator('[data-testid="ask"]').click()
     expect((await pressed()).filter(line => line === 'click Ask')).toHaveLength(2)
+  })
+
+  it('cuts a press short when a final button appears under it halfway', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const pressed = await onArrival(app, '')
+    await app.page.evaluate(() => {
+      const button = document.querySelector('[data-testid="ask"]')!
+      button.addEventListener('mousedown', () => (button.textContent = 'Delete'))
+    })
+    await expect(app.perform(await named(app, 'Ask'), 'click', null)).rejects.toThrow('cut short')
+    expect((await pressed()).filter(line => /mouseup|click/.test(line))).toEqual([])
+  })
+
+  it('accepts a control that acts on the first event and is gone by the next', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    await onArrival(app, '')
+    await app.page.evaluate(() => {
+      const button = document.querySelector('[data-testid="ask"]')!
+      button.addEventListener('mousedown', () => button.remove())
+    })
+    await app.perform(await named(app, 'Ask'), 'click', null)
+    expect(await app.page.locator('[data-testid="ask"]').count()).toBe(0)
+  })
+
+  it('holds back a press that comes too late, once', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const pressed = await onArrival(app, '')
+    const ask = await named(app, 'Ask')
+    const exact = (await app.frames.call(ask.frame, 'describe', ask.info.id))!
+    await app.frames.call(ask.frame, 'arm', ask.info.id, exact)
+    await app.page.waitForTimeout(5_200)
+    await app.page.locator('[data-testid="ask"]').click()
+    expect(await pressed()).toEqual([])
+    await app.page.locator('[data-testid="ask"]').click()
+    expect(await pressed()).toContain('click Ask')
+  })
+
+  it('knows a field or an odd control in a row that shows nothing else only as itself', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const marks = async (selector: string) => {
+      await app.page.locator('[data-testid="late"]').waitFor()
+      const box = (await app.page.locator(selector).boundingBox())!
+      const found = (await app.inventory()).find(
+        ({ info }) =>
+          info.tag !== 'tr' &&
+          info.tag !== 'td' &&
+          Math.abs(info.rect.x - box.x) < 1 &&
+          Math.abs(info.rect.y - box.y) < 1,
+      )!
+      return (await app.frames.call(found.frame, 'describe', found.info.id))!.fingerprint
+    }
+    const before = [await marks('#lone-a input'), await marks('#lone-b span')]
+    await app.page.reload()
+    expect(await marks('#lone-a input')).not.toBe(before[0])
+    expect(await marks('#lone-b span')).not.toBe(before[1])
   })
 
   it('holds back Enter as well', async () => {
