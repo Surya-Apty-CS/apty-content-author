@@ -386,13 +386,33 @@ export function consequence(element: Element, profile: AppProfile): Consequence 
   )
 }
 
-function fingerprintOf(element: Element, row: Element | null, profile: AppProfile): string {
+const ROW_KEYS = ['data-id', 'data-key', 'data-row-key', 'data-row-id', 'data-recordid', 'aria-rowindex']
+
+/** All that tells one record from another: its text, what its fields hold, and its keys. */
+function contentOf(row: Element): string {
+  const parts = ROW_KEYS.map(name => row.getAttribute(name) ?? '')
+  const add = (node: Node): void => {
+    if (node instanceof Text) parts.push(node.data.trim())
+    if (node instanceof HTMLInputElement)
+      parts.push(['checkbox', 'radio'].includes(node.type) ? '' : node.value)
+    else if (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) parts.push(node.value)
+    if (node instanceof Element && node.shadowRoot) node.shadowRoot.childNodes.forEach(add)
+    node.childNodes.forEach(add)
+  }
+  add(row)
+  return parts.filter(Boolean).join('\n')
+}
+
+function fingerprintOf(element: Element, id: number, row: Element | null, profile: AppProfile): string {
+  const own = labelOf(element, profile).label
+  const content = row ? contentOf(row) : ''
   const text = [
-    labelOf(element, profile).label,
+    own,
     sectionOf(element),
     codeOf(element, profile) ?? '',
-    // The same button in another row acts on another record.
-    row ? (row.textContent ?? '') : '',
+    content,
+    // In a row that shows nothing of its own, only this very element can be meant.
+    row && content.replaceAll(own, '').trim() === '' ? String(id) : '',
   ].join('\n')
   let hash = 0x811c9dc5
   for (let index = 0; index < text.length; index++)
@@ -440,7 +460,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     isRecordData,
     consequence: consequence(element, profile),
     inNavigation: isInNavigation(element, profile),
-    fingerprint: fingerprintOf(element, row, profile),
+    fingerprint: fingerprintOf(element, id, row, profile),
     rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
   }
 }

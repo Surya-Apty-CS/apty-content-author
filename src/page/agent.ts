@@ -8,9 +8,11 @@ import type {
   StoredSelection,
   WatchedEvents,
 } from '../core/types.js'
+import { isWorse } from '../policy/consequence.js'
 import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
 import type { AppProfile } from '../profiles/types.js'
 import {
+  codeOf,
   consequence,
   describe,
   expandedState,
@@ -18,10 +20,10 @@ import {
   isCandidate,
   isField,
   kindOf,
+  labelOf,
   rowOf,
 } from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
-import { isWorse } from '../policy/consequence.js'
 import { propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -91,21 +93,33 @@ type Host = typeof globalThis & { [KEY]?: PageAgent }
 
 const PRESSABLE = new Set(['button', 'link', 'menu-item', 'tab', 'option', 'cell'])
 
-/** What a click on `found` presses: `element` itself, or another control inside it that may do more harm. */
+/** A component and the button it is built around: one control for a person, two elements in the page. */
+function isSameControl(inner: Element, outer: Element, profile: AppProfile): boolean {
+  if (codeOf(inner, profile) !== codeOf(outer, profile)) return false
+  if (isWorse(consequence(inner, profile), consequence(outer, profile))) return false
+  const [a, b] = [inner, outer].map(element => normalise(labelOf(element, profile).label))
+  if (a !== b) return false
+  if (a) return true
+  // Without names, only a control that fills most of the other one can be the same.
+  const [small, large] = [inner, outer].map(element => element.getBoundingClientRect())
+  return small!.width * small!.height > (large!.width * large!.height) / 2
+}
+
+/** What a click on `found` presses: `element` itself, or another control inside it. */
 function pressedInstead(
   found: Element,
   element: Element,
   profile: AppProfile,
-): 'nothing' | 'other' | 'worse' {
-  const own = consequence(element, profile)
-  let result: 'nothing' | 'other' = 'nothing'
+): 'nothing' | 'harmless' | 'doubtful' {
+  let result: 'nothing' | 'harmless' = 'nothing'
   for (const node of ancestors(found, true)) {
     if (node === element) return result
     if (node.localName !== 'td' && !PRESSABLE.has(kindOf(node, profile)) && !isCandidate(node, profile))
       continue
-    // A component around its own Save button is as final as the button, so this is the same press.
-    if (isWorse(consequence(node, profile), own)) return 'worse'
-    result = 'other'
+    if (isSameControl(node, element, profile)) continue
+    // The gate and the person judged `element`, so nothing they did not see may be pressed in its place.
+    if (consequence(node, profile) !== 'none') return 'doubtful'
+    result = 'harmless'
   }
   return result
 }
@@ -275,7 +289,7 @@ function createAgent(): PageAgent {
           const found = deepestAt(rect.x + rect.width * x, rect.y + rect.height * y)
           if (found && contains(element, found)) {
             const instead = pressedInstead(found, element, current)
-            if (instead === 'worse') {
+            if (instead === 'doubtful') {
               result.coveredBy ??= 'a control that may commit or remove something'
               continue
             }

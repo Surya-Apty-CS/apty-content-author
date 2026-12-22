@@ -57,6 +57,51 @@ describe('what pressing something would do', () => {
     expect(JSON.stringify(records)).not.toMatch(/Delete|Remove|Pay Systems|Secret/)
   })
 
+  it('tells the same button in different rows apart, by fields, shadow roots or the element itself', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const buttons = async () => {
+      await app.page.locator('[data-testid="late"]').waitFor()
+      const top = (await app.page.locator('#fields tbody').boundingBox())!
+      const found = (await app.inventory()).filter(
+        ({ info }) => info.tag === 'button' && info.rect.y >= top.y && info.rect.y < top.y + top.height,
+      )
+      return found.map(({ info }) => info.fingerprint)
+    }
+    const first = await buttons()
+    expect(first).toHaveLength(6)
+    expect(new Set(first).size).toBe(6)
+    await app.page.reload()
+    const second = await buttons()
+    expect(second.slice(0, 4)).toEqual(first.slice(0, 4))
+    expect(second.slice(4)).not.toEqual(first.slice(4))
+  })
+
+  it('does not take the doubt about a control for one about another control inside it', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    await app.page.locator('[data-testid="late"]').waitFor()
+    const box = (await app.page.locator('[data-testid="vague"]').boundingBox())!
+    const vague = await named(app, 'Release and print')
+    expect(vague.info.consequence).toBe('unclear')
+    const { x } = await app.aim(vague)
+    expect(x < box.x + 100 || x > box.x + 200).toBe(true)
+  })
+
+  it('checks the element last, and does nothing when the check fails', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const ask = await named(app, 'Ask')
+    const seen: string[] = []
+    await app.page
+      .locator('[data-testid="ask"]')
+      .evaluate(node => node.addEventListener('mouseenter', () => node.remove()))
+    const refuse = async ({ info }: Target) => {
+      seen.push(info.label)
+      throw new Error('refused')
+    }
+    await expect(app.perform(ask, 'click', null, refuse)).rejects.toThrow('refused')
+    expect(seen).toEqual(['Ask'])
+    expect(await app.page.locator('[data-testid="ask"]').count()).toBe(1)
+  })
+
   it('does not click a row whose cells are all doubtful', async () => {
     const app = await open(browser, `${apps.outer}/awkward`)
     await app.page.locator('[data-testid="late"]').waitFor()

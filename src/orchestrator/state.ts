@@ -187,7 +187,12 @@ export class RunState {
     if (!(await this.permit(step, { frame: live.frame, info }))) {
       throw new AuthoringError(`"${step.label}" may commit or remove something, so it was not pressed.`)
     }
-    await app.perform(live, step.action, step.sampleData)
+    // A person can take a while to answer, and the page can redraw in the meantime.
+    await app.perform(live, step.action, step.sampleData, async now => {
+      if ((await this.judged(step, now)).kind !== 'allow') {
+        throw new AuthoringError(`"${step.label}" changed before it could be pressed.`, 'Try again.')
+      }
+    })
   }
 
   assertInside(step: PlanStep): void {

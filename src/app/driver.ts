@@ -353,7 +353,13 @@ export class AppDriver {
   }
 
   /** Carries out one step the way a person would. */
-  async perform(wanted: Target, action: ActionKind, data: string | null): Promise<void> {
+  /** `check` sees the element as it is right before the action, and stops it by throwing. */
+  async perform(
+    wanted: Target,
+    action: ActionKind,
+    data: string | null,
+    check?: (target: Target) => Promise<void>,
+  ): Promise<void> {
     const target = await this.show(wanted)
     const { info, frame } = target
     const state = await this.state(target)
@@ -370,6 +376,11 @@ export class AppDriver {
     const handle = await this.frames.handle(frame, info.id)
     if (!handle) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
     const { x, y } = await this.aim(target)
+    if (check) {
+      const now = await this.frames.call(frame, 'describe', info.id)
+      if (!now) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
+      await check({ frame, info: now })
+    }
     const { mouse, keyboard } = this.page
 
     switch (action) {

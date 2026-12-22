@@ -95,6 +95,50 @@
     >Delete this record</a
   >
 </div>
+<div
+  data-testid="vague"
+  role="menuitem"
+  aria-label="Release and print"
+  style="position: relative; width: 300px; height: 60px"
+>
+  <a href="#y" style="position: absolute; left: 100px; top: 0; width: 100px; height: 60px"
+    >Delete this record</a
+  >
+</div>
+<table id="fields">
+  <thead>
+    <tr>
+      <th scope="col">Value</th>
+      <th scope="col">Do</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><input value="one" /></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
+      <td><input value="two" /></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
+      <td><span class="host" data-text="three"></span></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
+      <td><span class="host" data-text="four"></span></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td><button class="do"></button></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td><button class="do"></button></td>
+    </tr>
+  </tbody>
+</table>
 <div role="menuitem">Batch actions</div>
 <div role="menu"><div role="menuitem">Post Batches</div></div>
 <nav><div role="menuitem">Release Orders</div></nav>
@@ -112,6 +156,8 @@
 <button data-testid="window" onclick="window.open('about:blank')">Window</button>
 <a data-testid="anchor-1700000000001" id="u-1700000000001">x</a>
 <script>
+  for (const host of document.querySelectorAll('.host'))
+    host.attachShadow({ mode: 'open' }).textContent = host.dataset.text
   document.getElementById('closed').attachShadow({ mode: 'closed' }).innerHTML =
     '<button data-testid="in-closed">Inside closed</button>'
   setTimeout(() => {

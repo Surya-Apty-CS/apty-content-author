@@ -7,7 +7,14 @@ import { info, planStep } from './make.js'
 
 /** A run whose page describes the element as `now`, whatever it was when it was found. */
 function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 'go') {
-  const perform = vi.fn(async () => undefined)
+  const pressed = vi.fn()
+  /** Like the driver: checks the element once more, then acts. `beforePress` is what the page does meanwhile. */
+  const page = { beforePress: (): void => undefined }
+  const perform = async (_t: unknown, _a: unknown, _d: unknown, check: (target: Target) => Promise<void>) => {
+    page.beforePress()
+    await check({ frame: null as never, info: info(now) })
+    pressed()
+  }
   const step = planStep()
   const app = {
     page: { url: () => url },
@@ -25,7 +32,13 @@ function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 
     human: { ask: async () => answer, tell: () => undefined },
     signal: new AbortController().signal,
   } as unknown as RunContext)
-  return { run, perform, step, target: { frame: null as never, info: info({ label: 'Edit' }) } }
+  return {
+    run,
+    page,
+    perform: pressed,
+    step,
+    target: { frame: null as never, info: info({ label: 'Edit' }) },
+  }
 }
 
 describe('acting on the application', () => {
@@ -52,6 +65,16 @@ describe('acting on the application', () => {
     now.fingerprint = 'b'
     await run.perform(step, target)
     expect(run.questions).toBe(2)
+  })
+
+  it('does not press what the page put in its place after the approval', async () => {
+    const now: Partial<ElementInfo> = { label: '', consequence: 'unclear' }
+    const { run, page, perform, step, target } = runWith(now)
+    page.beforePress = () => void (now.fingerprint = 'another record')
+    await expect(run.perform(step, target)).rejects.toThrow('changed before it could be pressed')
+    page.beforePress = () => Object.assign(now, { label: 'Delete', consequence: 'final' })
+    await expect(run.perform(step, target)).rejects.toThrow('changed before it could be pressed')
+    expect(perform).not.toHaveBeenCalled()
   })
 
   it('leaves it alone when the person does not allow it', async () => {
