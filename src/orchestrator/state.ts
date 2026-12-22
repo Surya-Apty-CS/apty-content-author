@@ -1,0 +1,183 @@
+import type { Assistant } from '../ai/assistant.js'
+import type { AppDriver, Target } from '../app/driver.js'
+import type { Proof } from '../checker/selection.js'
+import type { Config } from '../core/config.js'
+import type { Ledger, StepRecord } from '../core/ledger.js'
+import type { PlanStep } from '../core/plan.js'
+import {
+  AuthoringError,
+  StoppedError,
+  type CheckResult,
+  type Outcome,
+  type StepState,
+} from '../core/types.js'
+import { isGone } from '../app/frames.js'
+import type { StepSettings, StudioDriver } from '../studio/driver.js'
+import type { StoredWorkflow } from '../studio/stored.js'
+import type { Human, HumanQuestion } from './human.js'
+
+/** A captured step while it is being worked on. */
+export interface Work {
+  step: PlanStep
+  target: Target
+  /** Our own selector, shown to work while the element was on the screen. */
+  proof: Proof | null
+  settings: StepSettings
+  captureOnly: boolean
+}
+
+export interface RunListener {
+  step(record: StepRecord): void
+  phase(text: string): void
+}
+
+export interface RunContext {
+  config: Config
+  ledger: Ledger
+  studio: StudioDriver
+  app: AppDriver
+  assistant: Assistant | null
+  human: Human
+  signal: AbortSignal
+  listener: RunListener
+}
+
+export const freshRecord = (stepId: string): StepRecord => ({
+  stepId,
+  order: null,
+  state: 'planned',
+  outcome: null,
+  target: null,
+  selection: null,
+  trigger: null,
+  performed: false,
+  checks: [],
+  repairs: [],
+  retries: 0,
+  questions: 0,
+  note: null,
+})
+
+const isRetriable = (error: unknown): error is Error =>
+  error instanceof AuthoringError ||
+  isGone(error) ||
+  (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
+
+/** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
+export class RunState {
+  readonly records = new Map<string, StepRecord>()
+  readonly work = new Map<string, Work>()
+  /** Step IDs in Studio's order. */
+  readonly captured: string[] = []
+  stored: StoredWorkflow | null = null
+  waited = 0
+  questions = 0
+
+  constructor(readonly context: RunContext) {
+    for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
+  }
+
+  record(stepId: string): StepRecord {
+    return this.records.get(stepId)!
+  }
+
+  update(stepId: string, changes: Partial<StepRecord>): StepRecord {
+    const record = this.record(stepId)
+    Object.assign(record, changes)
+    this.context.ledger.write({ type: 'step', record })
+    this.context.listener.step(record)
+    return record
+  }
+
+  move(stepId: string, state: StepState): void {
+    this.update(stepId, { state })
+  }
+
+  /** Puts new results in place of older ones with the same name. */
+  check(stepId: string, results: readonly CheckResult[]): void {
+    const names = new Set(results.map(({ name }) => name))
+    const kept = this.record(stepId).checks.filter(({ name }) => !names.has(name))
+    this.update(stepId, { checks: [...kept, ...results] })
+  }
+
+  repaired(stepId: string, what: string): void {
+    this.update(stepId, { repairs: [...this.record(stepId).repairs, what] })
+  }
+
+  note(stepId: string | null, text: string): void {
+    this.context.ledger.write({ type: 'note', stepId, text })
+    if (stepId) {
+      const before = this.record(stepId).note
+      this.update(stepId, { note: before ? `${before} ${text}` : text })
+    } else this.context.human.tell(text)
+  }
+
+  async ask(question: HumanQuestion): Promise<string> {
+    const started = Date.now()
+    this.questions++
+    if (question.stepId) this.record(question.stepId).questions++
+    const answer = await this.context.human.ask(question, this.context.signal)
+    const milliseconds = Date.now() - started
+    this.waited += milliseconds
+    const label = question.options.find(({ id }) => id === answer)?.label ?? answer
+    this.context.ledger.write({
+      type: 'question',
+      stepId: question.stepId,
+      title: question.title,
+      answer: label,
+      milliseconds,
+    })
+    return answer
+  }
+
+  /**
+   * Tries something, tries again when it fails, and then asks. `done` means the person did it by hand.
+   */
+  async attempt(
+    stepId: string,
+    what: string,
+    action: () => Promise<void>,
+    { byHand = false, retries = 2 } = {},
+  ): Promise<'ok' | 'done'> {
+    for (let failures = 0; ;) {
+      try {
+        await action()
+        return 'ok'
+      } catch (error) {
+        if (this.context.signal.aborted) throw new StoppedError()
+        if (!isRetriable(error) || this.context.app.page.isClosed()) throw error
+        failures++
+        this.record(stepId).retries++
+        if (failures <= retries) {
+          await this.context.app.settle(5_000)
+          continue
+        }
+        const advice = error instanceof AuthoringError ? error.advice : undefined
+        const answer = await this.ask({
+          stepId,
+          title: what,
+          detail: [error.message.split('\n')[0], advice].filter(Boolean).join(' '),
+          options: [
+            { id: 'retry', label: 'Try again' },
+            ...(byHand ? [{ id: 'done', label: 'I did it by hand' }] : []),
+            { id: 'stop', label: 'Stop the run' },
+          ],
+        })
+        if (answer === 'done') return 'done'
+        if (answer !== 'retry') throw new StoppedError()
+        failures = 0
+      }
+    }
+  }
+}
+
+/** A step is only called passed when nothing about it failed and nothing is left to look at. */
+export function outcomeOf(record: StepRecord, captureOnly: boolean): Outcome {
+  if (record.state === 'blocked' || record.order === null) return 'NEEDS YOU'
+  if (record.checks.some(({ status }) => status === 'fail')) return 'NEEDS YOU'
+  const preview = record.checks.find(({ name }) => name === 'preview')
+  if (preview?.status !== 'pass') return 'NEEDS YOU'
+  const trigger = record.checks.find(({ name }) => name === 'trigger')
+  if (trigger?.status === 'not-tested' && !captureOnly) return 'NEEDS YOU'
+  return record.repairs.length > 0 ? 'REPAIRED' : 'PASSED'
+}

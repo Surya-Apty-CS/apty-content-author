@@ -1,0 +1,109 @@
+import type { PlanStep } from '../core/plan.js'
+import { normalise, similarity } from '../core/text.js'
+import type { ActionKind, ElementInfo, ElementKind } from '../core/types.js'
+
+const FIELDS: ElementKind[] = ['text', 'lookup', 'date', 'combobox', 'filter']
+
+const FITS: Record<ActionKind, ReadonlySet<ElementKind> | null> = {
+  type: new Set(FIELDS),
+  date: new Set(['date', 'text', 'filter']),
+  lookup: new Set(['lookup', 'text', 'combobox']),
+  select: new Set(['select', 'combobox', 'lookup']),
+  check: new Set(['checkbox', 'radio']),
+  uncheck: new Set(['checkbox']),
+  'press-enter': new Set([...FIELDS, 'button', 'link']),
+  click: null,
+  hover: null,
+  'right-click': null,
+}
+
+export interface Ranked<T> {
+  item: T
+  info: ElementInfo
+  score: number
+  exact: boolean
+}
+
+export const fits = (action: ActionKind, info: ElementInfo): boolean => {
+  if (action === 'click' && FIELDS.includes(info.kind)) return false
+  return FITS[action]?.has(info.kind) ?? true
+}
+
+const samePath = (wanted: string[], found: string[]): boolean => {
+  const tail = found.slice(-wanted.length)
+  return (
+    tail.length === wanted.length &&
+    wanted.every((part, index) => normalise(part) === normalise(tail[index]!))
+  )
+}
+
+const isFilter = (step: PlanStep): boolean =>
+  step.kind === 'filter' || /\bfilter\b/i.test(`${step.label} ${step.section ?? ''}`)
+
+/** Orders what is on the screen by how well it fits a step. Uses no AI. */
+export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) => ElementInfo): Ranked<T>[] {
+  const wantsFilter = isFilter(step)
+  const wantsRecord = step.kind === 'row' || step.kind === 'cell'
+  const label = wantsFilter ? step.label.replace(/\bfilter\b/i, '') : step.label
+  const ranked: Ranked<T>[] = []
+  for (const item of items) {
+    const info = infoOf(item)
+    if (!info.rendered || !fits(step.action, info)) continue
+    // A list's filter box and a form's field often carry the same name, and are never interchangeable.
+    if ((info.kind === 'filter') !== wantsFilter) continue
+    if (info.isRecordData && !wantsRecord) continue
+    const found = info.kind === 'filter' ? info.label.replace(/\bfilter\b/i, '') : info.label
+    const match = info.code && normalise(info.code) === normalise(step.label) ? 1 : similarity(label, found)
+    if (match === 0) continue
+    let score = match
+    let exact = match === 1
+    if (step.menuPath.length > 0) {
+      if (info.menuPath.length > 0 && !samePath(step.menuPath, info.menuPath)) continue
+      if (info.kind !== 'menu-item') score -= 0.15
+    }
+    if (step.section) {
+      const place = Math.max(
+        similarity(step.section, info.section),
+        ...info.section.split(' in ').map(part => similarity(step.section!, part)),
+      )
+      score += place * 0.2 - 0.1
+      if (place < 0.6) exact = false
+    }
+    if (step.kind && step.kind !== info.kind) score -= 0.05
+    if (!info.enabled) score -= 0.02
+    ranked.push({ item, info, score, exact })
+  }
+  return ranked.sort((a, b) => b.score - a.score)
+}
+
+export type Decision<T> =
+  | { kind: 'certain'; item: T }
+  /** Several fit exactly. Only a person can say which one is meant. */
+  | { kind: 'twins'; items: T[] }
+  | { kind: 'unsure'; items: T[] }
+  | { kind: 'nothing' }
+
+export const MAX_CANDIDATES = 40
+
+/** Certain only when a single element carries exactly the label the plan asks for. */
+export function decide<T>(ranked: readonly Ranked<T>[]): Decision<T> {
+  let exact = ranked.filter(entry => entry.exact)
+  const best = exact[0]
+  if (exact.length > 1 && best) {
+    // The kind the plan names settles it, if it singles one out.
+    const clear = exact.filter(entry => best.score - entry.score < 0.04)
+    if (clear.length === 1) exact = clear
+  }
+  if (exact.length === 1) return { kind: 'certain', item: exact[0]!.item }
+  if (exact.length > 1) return { kind: 'twins', items: exact.map(({ item }) => item) }
+  if (ranked.length > 0)
+    return { kind: 'unsure', items: ranked.slice(0, MAX_CANDIDATES).map(({ item }) => item) }
+  return { kind: 'nothing' }
+}
+
+/** Whether the AI's pick is also what the labels alone point to. If not, a person decides. */
+export function agrees<T>(ranked: readonly Ranked<T>[], picked: T): boolean {
+  const [first, second] = ranked
+  if (!first || first.item !== picked || first.score < 0.55) return false
+  return !second || first.score - second.score >= 0.1
+}

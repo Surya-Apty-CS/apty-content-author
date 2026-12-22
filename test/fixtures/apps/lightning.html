@@ -1,0 +1,56 @@
+<!doctype html>
+<title>New Account</title>
+<body class="slds-scope">
+  <one-app-nav-bar></one-app-nav-bar>
+  <h1>New Account</h1>
+  <record-form></record-form>
+  <div id="old" style="display: none"><record-form></record-form></div>
+  <script>
+    let n = Math.floor(Math.random() * 900) + 100
+    customElements.define(
+      'lightning-field',
+      class extends HTMLElement {
+        connectedCallback() {
+          if (this.shadowRoot) return
+          const id = `input-${n++}`
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            `<div class="slds-form-element"><label for="${id}">${this.getAttribute('label')}</label><input id="${id}" name="${this.getAttribute('field')}"></div>`
+        }
+      },
+    )
+    customElements.define(
+      'lightning-pick',
+      class extends HTMLElement {
+        connectedCallback() {
+          if (this.shadowRoot) return
+          const root = this.attachShadow({ mode: 'open' })
+          root.innerHTML = `<label id="l">${this.getAttribute('label')}</label>
+        <button role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="l" name="${this.getAttribute('field')}">--None--</button>
+        <div role="listbox" hidden>${['Hot', 'Warm', 'Cold'].map(o => `<div role="option">${o}</div>`).join('')}</div>`
+          const [button, list] = [root.querySelector('button'), root.querySelector('[role=listbox]')]
+          button.onclick = () => {
+            list.hidden = !list.hidden
+            button.setAttribute('aria-expanded', String(!list.hidden))
+          }
+          list.onclick = e => {
+            button.textContent = e.target.textContent
+            list.hidden = true
+            button.setAttribute('aria-expanded', 'false')
+          }
+        }
+      },
+    )
+    customElements.define(
+      'record-form',
+      class extends HTMLElement {
+        connectedCallback() {
+          if (this.shadowRoot) return
+          this.attachShadow({ mode: 'open' }).innerHTML = `<section aria-label="Account Information">
+        <lightning-field label="Account Name" field="Name"></lightning-field>
+        <lightning-pick label="Rating" field="Rating"></lightning-pick></section>
+        <button name="SaveEdit">Save</button>`
+        }
+      },
+    )
+  </script>
+</body>

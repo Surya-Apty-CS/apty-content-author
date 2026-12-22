@@ -1,0 +1,512 @@
+import type { Dialog, Download, Frame, Page } from 'playwright'
+import { normalise, similarity } from '../core/text.js'
+import type {
+  ActionKind,
+  ElementInfo,
+  FrameSummary,
+  LookupResult,
+  StoredSelection,
+  WatchedEvents,
+} from '../core/types.js'
+import { AuthoringError } from '../core/types.js'
+import { poll, sleep } from '../core/wait.js'
+import type { ElementState, HitTest, Settings } from '../page/agent.js'
+import { getProfile } from '../profiles/index.js'
+import { frameDepth, frameLabel, FrameSet, isGone } from './frames.js'
+
+export interface Target {
+  frame: Frame
+  info: ElementInfo
+}
+
+export interface Screen {
+  frames: Array<{ frame: Frame; summary: FrameSummary }>
+  /** The deepest shown frame with the most on it: where the application's own content is. */
+  main: { frame: Frame; summary: FrameSummary }
+}
+
+export interface Surprise {
+  kind: 'message' | 'download' | 'new-window' | 'closed'
+  detail: string
+}
+
+export interface StoredLookup {
+  frames: number
+  hits: Array<{ frame: Frame; result: LookupResult }>
+}
+
+export interface Timing {
+  /** How long a screen may take to finish loading. */
+  settle: number
+  /** How long nothing may change before the screen counts as ready. */
+  quiet: number
+  action: number
+}
+
+export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_000 }
+
+export class AppDriver {
+  readonly frames: FrameSet
+  private surprises: Surprise[] = []
+  private readonly expectedPages = new WeakSet<Page>()
+
+  constructor(
+    readonly page: Page,
+    private settings: Settings,
+    private readonly timing: Timing,
+    private readonly signal: AbortSignal,
+  ) {
+    this.frames = new FrameSet(page, settings)
+  }
+
+  async start(): Promise<void> {
+    this.page.on('dialog', dialog => void this.onDialog(dialog))
+    this.page.on('download', download => void this.onDownload(download))
+    this.page.on('popup', popup => {
+      if (!this.expectedPages.has(popup)) {
+        this.surprises.push({ kind: 'new-window', detail: 'The application opened a second window.' })
+      }
+    })
+    this.page.on('close', () =>
+      this.surprises.push({ kind: 'closed', detail: 'The application tab was closed.' }),
+    )
+    await this.frames.install()
+  }
+
+  async configure(settings: Settings): Promise<void> {
+    this.settings = settings
+    await this.frames.configure(settings)
+  }
+
+  private async onDialog(dialog: Dialog): Promise<void> {
+    if (dialog.type() === 'beforeunload') {
+      await dialog.accept().catch(() => undefined)
+      return
+    }
+    this.surprises.push({ kind: 'message', detail: `The application showed a ${dialog.type()} message.` })
+    await dialog.dismiss().catch(() => undefined)
+  }
+
+  private async onDownload(download: Download): Promise<void> {
+    this.surprises.push({ kind: 'download', detail: 'The step started a download, which was cancelled.' })
+    await download.cancel().catch(() => undefined)
+  }
+
+  takeSurprises(): Surprise[] {
+    const taken = this.surprises
+    this.surprises = []
+    return taken
+  }
+
+  async goto(url: string): Promise<void> {
+    await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: this.timing.settle })
+    await this.settle()
+  }
+
+  async screen(): Promise<Screen> {
+    const frames: Screen['frames'] = []
+    for (const frame of this.frames.all()) {
+      try {
+        if (!(await this.frames.isShown(frame))) continue
+        frames.push({ frame, summary: await this.frames.call(frame, 'summary') })
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+    }
+    if (frames.length === 0) throw new AuthoringError('The application page is empty or was closed.')
+    const weight = ({ frame, summary }: Screen['main']) =>
+      summary.signature.length + (summary.profileId === 'generic' ? 0 : 5) + frameDepth(frame)
+    return { frames, main: frames.reduce((best, next) => (weight(next) > weight(best) ? next : best)) }
+  }
+
+  /**
+   * Waits until every shown frame has stopped changing and shows no loading sign. Pages that never fall
+   * silent (clocks, live feeds) are accepted at the end of the wait, unless a loading sign is still up.
+   */
+  async settle(timeout = this.timing.settle): Promise<{ ready: boolean; busy: boolean }> {
+    const deadline = Date.now() + timeout
+    const noisyAfter = Date.now() + Math.min(timeout, Math.max(6_000, this.timing.quiet * 8))
+    let busy = false
+    while (Date.now() < deadline) {
+      if (this.signal.aborted) await sleep(0, this.signal)
+      try {
+        busy = false
+        let quiet = true
+        for (const frame of this.frames.all()) {
+          if (!(await this.frames.isShown(frame))) continue
+          if ((await this.frames.call(frame, 'quietFor')) < this.timing.quiet) quiet = false
+          busy ||= (await this.frames.call(frame, 'summary')).busy
+        }
+        if (!busy && (quiet || Date.now() > noisyAfter)) return { ready: true, busy: false }
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+      await sleep(80, this.signal)
+    }
+    return { ready: false, busy }
+  }
+
+  async inventory(): Promise<Target[]> {
+    const found: Target[] = []
+    for (const frame of this.frames.all()) {
+      try {
+        if (!(await this.frames.isShown(frame))) continue
+        const items = await this.frames.call(frame, 'inventory')
+        found.push(...items.map(info => ({ frame, info })))
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+    }
+    return found
+  }
+
+  /**
+   * Looks for something with this label, scrolling lists that only draw the rows in view. Everything seen on
+   * the way is returned, so that the caller chooses from the whole list and not from its last page.
+   */
+  async inventoryWith(label: string, { scroll = true, timeout = 0 } = {}): Promise<Target[]> {
+    const looksRight = (target: Target) =>
+      similarity(label, target.info.label) >= 0.6 || normalise(target.info.code ?? '') === normalise(label)
+    const inPlace = await poll(
+      async () => {
+        const items = await this.inventory()
+        return items.some(looksRight) ? items : null
+      },
+      { timeout, interval: 250, signal: this.signal },
+    )
+    if (inPlace) return inPlace
+    const seen = await this.inventory()
+    if (!scroll) return seen
+    await this.scrollLists('start')
+    for (let page = 0; page < 25; page++) {
+      await sleep(120, this.signal)
+      const items = await this.inventory()
+      if (items.some(looksRight)) return items
+      if (!(await this.scrollLists('next'))) break
+    }
+    await this.scrollLists('start')
+    return seen
+  }
+
+  private async scrollLists(direction: 'start' | 'next'): Promise<boolean> {
+    let moved = false
+    for (const frame of this.frames.all()) {
+      const did = await this.frames.call(frame, 'scrollList', direction).catch((error: unknown) => {
+        if (isGone(error)) return false
+        throw error
+      })
+      moved ||= did
+    }
+    return moved
+  }
+
+  state(target: Target): Promise<ElementState> {
+    return this.frames.call(target.frame, 'state', target.info.id)
+  }
+
+  async refresh(target: Target): Promise<Target | null> {
+    if (target.frame.isDetached()) return null
+    const info = await this.frames.call(target.frame, 'describe', target.info.id)
+    return info ? { frame: target.frame, info } : null
+  }
+
+  proposals(target: Target) {
+    return this.frames.call(target.frame, 'propose', target.info.id)
+  }
+
+  problems(target: { frame: Frame }, selector: string) {
+    return this.frames.call(target.frame, 'problems', selector)
+  }
+
+  /** The element in the form Studio stores it, with our own steadiest selector. */
+  async selectionFor(target: Target, selector: string): Promise<StoredSelection> {
+    const { screenToken } = await this.frames.call(target.frame, 'summary')
+    return {
+      method: 'ELEMENT_PICKER',
+      selector,
+      framePath: await this.frames.path(target.frame),
+      shadowHosts: await this.frames.call(target.frame, 'hostPath', target.info.id),
+      screenToken: target.info.kind === 'menu-item' ? null : screenToken,
+    }
+  }
+
+  /** Finds a stored element as Apty would: in every shown frame its path leads to. */
+  async lookUp(selection: StoredSelection): Promise<StoredLookup> {
+    const frames = await this.frames.matching(selection.framePath)
+    const hits: StoredLookup['hits'] = []
+    let shown = 0
+    for (const frame of frames) {
+      try {
+        if (!(await this.frames.isShown(frame))) continue
+        shown++
+        hits.push({ frame, result: await this.frames.call(frame, 'lookUp', selection) })
+      } catch (error) {
+        if (!isGone(error)) throw error
+      }
+    }
+    return { frames: shown, hits }
+  }
+
+  /**
+   * The same element after the page redrew it, or null. Only a single twin with the same label, kind, place
+   * and code counts as the same.
+   */
+  async renew(target: Target): Promise<Target | null> {
+    if (!target.frame.isDetached()) {
+      const state = await this.state(target).catch((error: unknown) => {
+        if (isGone(error)) return null
+        throw error
+      })
+      if (state?.connected) return target
+    }
+    const key = ({ info }: Target) =>
+      JSON.stringify([info.label, info.kind, info.section, info.menuPath, info.code])
+    const twins = (await this.inventory()).filter(other => key(other) === key(target))
+    return twins.length === 1 ? twins[0]! : null
+  }
+
+  /** Scrolls an element into view and waits for lists that redraw their rows on the way. */
+  async show(target: Target): Promise<Target> {
+    let current = target
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.frames.call(current.frame, 'scrollIntoView', current.info.id)
+      await sleep(80, this.signal)
+      const renewed = await this.renew(current)
+      if (!renewed) throw new AuthoringError(`"${target.info.label}" is no longer on the page.`)
+      if (renewed.info.id === current.info.id && renewed.frame === current.frame) return current
+      current = renewed
+    }
+    return current
+  }
+
+  /** Brings an element into view and finds a point that really reaches it, through every frame around it. */
+  async aim(target: Target): Promise<HitTest & { x: number; y: number }> {
+    const { frame, info } = target
+    await this.frames.call(frame, 'scrollIntoView', info.id)
+    for (let outer: Frame | null = frame; outer?.parentFrame(); outer = outer.parentFrame()) {
+      const element = await outer.frameElement()
+      await element.scrollIntoViewIfNeeded({ timeout: this.timing.action }).catch(() => undefined)
+    }
+    const handle = await this.frames.handle(frame, info.id)
+    let previous = await handle?.boundingBox()
+    const steady = await poll(
+      async () => {
+        await sleep(60, this.signal)
+        const box = (await handle?.boundingBox()) ?? null
+        const same = box && previous && Math.abs(box.x - previous.x) < 1 && Math.abs(box.y - previous.y) < 1
+        previous = box
+        return same ? box : null
+      },
+      { timeout: 3_000, interval: 60, signal: this.signal },
+    )
+    if (!steady) throw new AuthoringError(`"${info.label}" has no steady place on the screen.`)
+    const hit = await this.frames.call(frame, 'hit', info.id)
+    if (!hit.point) {
+      throw new AuthoringError(
+        `"${info.label}" is covered by ${hit.coveredBy ?? 'something else'}.`,
+        'Close what covers it, then try again.',
+      )
+    }
+    const x = steady.x + steady.width * hit.point.x
+    const y = steady.y + steady.height * hit.point.y
+    await this.assertFramesReach(frame, x, y, info.label)
+    return { ...hit, x, y }
+  }
+
+  /** Something in an outer frame can cover the whole inner frame, which the inner frame cannot see. */
+  private async assertFramesReach(frame: Frame, x: number, y: number, label: string): Promise<void> {
+    for (let current: Frame | null = frame; current?.parentFrame(); current = current.parentFrame()) {
+      const element = await current.frameElement()
+      const box = await element.boundingBox()
+      const parentBox = current.parentFrame()!.parentFrame()
+        ? await (await current.parentFrame()!.frameElement()).boundingBox()
+        : { x: 0, y: 0 }
+      if (!box || !parentBox) continue
+      const covered = await element.evaluate(
+        (node, point) => {
+          let found = document.elementFromPoint(point.x, point.y)
+          while (found?.shadowRoot) {
+            const inner: Element | null = found.shadowRoot.elementFromPoint(point.x, point.y)
+            if (!inner || inner === found) break
+            found = inner
+          }
+          return found === null || found === node ? null : found.localName
+        },
+        { x: x - parentBox.x, y: y - parentBox.y },
+      )
+      if (covered) throw new AuthoringError(`"${label}" is behind a ${covered} on the page around it.`)
+    }
+  }
+
+  watch(target: Target): Promise<void> {
+    return this.frames.call(target.frame, 'watch', target.info.id)
+  }
+
+  /** Null when the element's frame went away with the action, taking its counts along. */
+  async events(target: Target): Promise<WatchedEvents | null> {
+    try {
+      return await this.frames.call(target.frame, 'events', target.info.id)
+    } catch (error) {
+      if (isGone(error)) return null
+      throw error
+    }
+  }
+
+  /** Carries out one step the way a person would. */
+  async perform(wanted: Target, action: ActionKind, data: string | null): Promise<void> {
+    const target = await this.show(wanted)
+    const { info, frame } = target
+    const state = await this.state(target)
+    const enabled = await poll(async () => (await this.state(target)).enabled, {
+      timeout: 5_000,
+      signal: this.signal,
+    })
+    if (!enabled) {
+      throw new AuthoringError(
+        `"${info.label}" is greyed out.`,
+        'An earlier step may be missing, or this user may not have the right to use it.',
+      )
+    }
+    const handle = await this.frames.handle(frame, info.id)
+    if (!handle) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
+    const { x, y } = await this.aim(target)
+    const { mouse, keyboard } = this.page
+
+    switch (action) {
+      case 'click':
+        await mouse.click(x, y)
+        break
+      case 'right-click':
+        await mouse.click(x, y, { button: 'right' })
+        break
+      case 'hover':
+        await mouse.move(x, y)
+        break
+      case 'press-enter':
+        await handle.focus()
+        await keyboard.press('Enter')
+        break
+      case 'check':
+      case 'uncheck':
+        if (state.checked !== (action === 'check')) await mouse.click(x, y)
+        break
+      case 'type':
+      case 'date':
+      case 'lookup':
+        await this.enter(target, data ?? '', x, y)
+        break
+      case 'select':
+        await this.choose(target, data ?? '', x, y)
+        break
+    }
+    await this.settle()
+    await this.confirm(target, action, data)
+  }
+
+  private async enter(target: Target, value: string, x: number, y: number): Promise<void> {
+    const { info, frame } = target
+    if (info.readOnly) {
+      throw new AuthoringError(
+        `"${info.label}" cannot be typed in.`,
+        'It may need its lookup button instead.',
+      )
+    }
+    const handle = (await this.frames.handle(frame, info.id))!
+    const native = info.type === 'date' || info.type === 'time' || info.type === 'month'
+    if (native) {
+      await handle.fill(value, { timeout: this.timing.action })
+    } else {
+      await this.page.mouse.click(x, y)
+      await handle.focus()
+      await this.page.keyboard.press('ControlOrMeta+A')
+      await this.page.keyboard.press('Delete')
+      const { dataEntry } = getProfile(
+        (await this.frames.call(frame, 'summary')).profileId,
+        this.settings.overrides,
+      )
+      if (dataEntry === 'type') await this.page.keyboard.type(value, { delay: 25 })
+      else await this.page.keyboard.insertText(value)
+    }
+    await this.page.keyboard.press('Tab')
+  }
+
+  private async choose(target: Target, value: string, x: number, y: number): Promise<void> {
+    const handle = (await this.frames.handle(target.frame, target.info.id))!
+    if (target.info.tag === 'select') {
+      const chosen = await handle
+        .selectOption({ label: value }, { timeout: this.timing.action })
+        .catch(() => [])
+      if (chosen.length === 0)
+        throw new AuthoringError(`"${target.info.label}" has no choice named "${value}".`)
+      return
+    }
+    await this.page.mouse.click(x, y)
+    const option = await poll(
+      async () => {
+        const options = (await this.inventory()).filter(({ info }) =>
+          ['option', 'menu-item'].includes(info.kind),
+        )
+        const exact = options.filter(({ info }) => normalise(info.label) === normalise(value))
+        return exact.length === 1 ? exact[0] : null
+      },
+      { timeout: 5_000, interval: 200, signal: this.signal },
+    )
+    if (!option) {
+      await this.page.keyboard.press('Escape')
+      throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
+    }
+    const point = await this.aim(option)
+    await this.page.mouse.click(point.x, point.y)
+  }
+
+  /** Fields sometimes drop or rewrite what was typed, so the result is read back. */
+  private async confirm(target: Target, action: ActionKind, data: string | null): Promise<void> {
+    if (!['type', 'date', 'lookup', 'select', 'check', 'uncheck'].includes(action)) return
+    try {
+      const state = await this.state(target)
+      if (!state.connected) return
+      if (action === 'check' || action === 'uncheck') {
+        if (state.checked !== null && state.checked !== (action === 'check')) {
+          throw new AuthoringError(`"${target.info.label}" did not change.`)
+        }
+        return
+      }
+      const matches = await poll(
+        () => this.frames.call(target.frame, 'valueMatches', target.info.id, data ?? ''),
+        {
+          timeout: 3_000,
+          signal: this.signal,
+        },
+      )
+      if (!matches) {
+        throw new AuthoringError(
+          `"${target.info.label}" did not keep the sample value.`,
+          'The application may have rejected or reformatted it.',
+        )
+      }
+    } catch (error) {
+      if (!isGone(error)) throw error
+    }
+  }
+
+  /** Moves the pointer away so that hover styles do not end up in a check. */
+  async restPointer(): Promise<void> {
+    await this.page.mouse.move(1, 1)
+    await sleep(80, this.signal)
+  }
+
+  label(frame: Frame): string {
+    return frameLabel(frame)
+  }
+}
+
+/** How alike two screens are, from 0 to 1. Record names and numbers do not count. */
+export function sameScreen(a: Screen, b: Screen): number {
+  if (a.main.summary.screenToken !== b.main.summary.screenToken) return 0
+  if (a.main.summary.heading !== b.main.summary.heading) return 0.3
+  const left = new Set(a.frames.flatMap(({ summary }) => summary.signature))
+  const right = new Set(b.frames.flatMap(({ summary }) => summary.signature))
+  const shared = [...left].filter(item => right.has(item)).length
+  const all = new Set([...left, ...right]).size
+  return all === 0 ? 1 : shared / all
+}

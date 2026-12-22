@@ -1,0 +1,93 @@
+<!doctype html>
+<title>Awkward cases</title>
+<style>
+  #twins .off {
+    display: none;
+  }
+  #cover {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    background: #fff;
+  }
+  #covered {
+    position: relative;
+    width: 200px;
+    height: 40px;
+  }
+  #virtual {
+    height: 200px;
+    overflow: auto;
+    width: 300px;
+    border: 1px solid;
+  }
+  #virtual .space {
+    position: relative;
+    height: 12000px;
+  }
+  #virtual button {
+    position: absolute;
+    height: 28px;
+    left: 0;
+  }
+</style>
+<h1>Awkward cases</h1>
+<div id="twins">
+  <div class="off"><button id="go">Continue</button></div>
+  <div><button id="go">Continue</button></div>
+</div>
+<div id="closed"></div>
+<div id="covered">
+  <button data-testid="hidden-by-cover">Covered</button>
+  <div id="cover"></div>
+</div>
+<section aria-label="Billing"><button name="edit-billing">Edit</button></section>
+<section aria-label="Shipping"><button name="edit-shipping">Edit</button></section>
+<button data-testid="later" disabled>Later</button>
+<div id="slot"></div>
+<div id="anon">
+  <div>
+    <span></span><span><button>Plain</button></span>
+  </div>
+</div>
+<div id="virtual"><div class="space"></div></div>
+<input type="password" style="display: none" />
+<label>City <input name="city" value="Do not leak this" /></label>
+<label>Upper <input name="upper" oninput="this.value = ''" /></label>
+<div role="tree">
+  <div role="treeitem" aria-level="1" aria-expanded="true">Setup</div>
+  <div role="treeitem" aria-level="2">Users</div>
+  <div role="treeitem" aria-level="1" aria-expanded="true">Audit</div>
+  <div role="treeitem" aria-level="2">Users</div>
+</div>
+<button data-testid="ask" onclick="confirm('Sure?')">Ask</button>
+<button data-testid="window" onclick="window.open('about:blank')">Window</button>
+<a data-testid="anchor-1700000000001" id="u-1700000000001">x</a>
+<script>
+  document.getElementById('closed').attachShadow({ mode: 'closed' }).innerHTML =
+    '<button data-testid="in-closed">Inside closed</button>'
+  setTimeout(() => {
+    document.querySelector('[data-testid=later]').disabled = false
+  }, 700)
+  setTimeout(() => {
+    document.getElementById('slot').innerHTML = '<button data-testid="late">Late arrival</button>'
+  }, 900)
+  const list = document.getElementById('virtual'),
+    space = list.firstElementChild
+  const draw = () => {
+    const first = Math.floor(list.scrollTop / 30)
+    space.replaceChildren(
+      ...Array.from({ length: 9 }, (_, i) => {
+        const b = document.createElement('button')
+        b.style.top = `${(first + i) * 30}px`
+        b.textContent = `Item ${first + i} choice`
+        b.dataset.testid = `item-${first + i}`
+        return b
+      }),
+    )
+  }
+  list.onscroll = draw
+  draw()
+</script>

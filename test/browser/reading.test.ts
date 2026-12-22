@@ -1,0 +1,176 @@
+import type { Browser } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { AppDriver, Target } from '../../src/app/driver.js'
+import { lastingProblems } from '../../src/checker/selection.js'
+import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
+import { launch, named, open } from './open.js'
+
+let browser: Browser
+let apps: FixtureApps
+beforeAll(async () => {
+  ;[browser, apps] = await Promise.all([launch(), startFixtureApps()])
+})
+afterAll(async () => {
+  await browser.close()
+  await apps.close()
+})
+
+/** Our own best selector, stored and then looked up the way Apty would. */
+async function roundTrip(app: AppDriver, target: Target) {
+  const [best] = await app.proposals(target)
+  const selection = await app.selectionFor(target, best!.selector)
+  const { frames, hits } = await app.lookUp(selection)
+  return {
+    best: best!,
+    selection,
+    frames,
+    hit: hits[0]!.result,
+    problems: await app.problems(target, best!.selector),
+  }
+}
+
+it('distrusts a bare tag on a page', async () => {
+  const app = await open(browser, `${apps.outer}/awkward`)
+  const plain = await named(app, 'Plain')
+  expect(await lastingProblems(app, plain, 'button')).toHaveLength(1)
+  const inComponent = { ...plain, info: { ...plain.info, shadowDepth: 1 } }
+  expect(await lastingProblems(app, inComponent, 'button')).toEqual([])
+})
+
+describe('an LN screen two frames deep on another site', () => {
+  it('opens menus by path, survives new counters, and keeps list and form fields apart', async () => {
+    const app = await open(browser, `${apps.outer}/portal`)
+    const screen = await app.screen()
+    expect(screen.main.summary.profileId).toBe('infor-ln')
+    expect(screen.frames.map(({ summary }) => summary.profileId)).toContain('infor-portal')
+
+    await app.perform(await named(app, 'Common'), 'click', null)
+    await app.perform(await named(app, 'Sales'), 'click', null)
+    const folders = (await app.inventory()).filter(({ info }) => info.label === 'Master Data')
+    expect(folders.map(({ info }) => info.menuPath)).toEqual([['Common'], ['Sales']])
+    expect(folders[0]!.info.expanded).toBe(false)
+
+    const folder = await roundTrip(app, folders[0]!)
+    expect(folder.best.selector).toBe('[id="node-mtccom00000003"]')
+    expect(folder.problems).toEqual([])
+    expect(folder.selection.framePath).toHaveLength(2)
+    expect(folder.hit).toMatchObject({ matches: 1, chosenId: folders[0]!.info.id })
+
+    await app.perform(folders[0]!, 'click', null)
+    await app.perform(await named(app, 'Business Partners'), 'click', null)
+    expect((await app.screen()).main.summary).toMatchObject({
+      screenToken: 'tccom4100s000',
+      heading: 'Business Partners',
+    })
+
+    const filter = await roundTrip(app, await named(app, 'Name filter'))
+    expect(filter.best.selector).toBe('[id*="-tccom100.nama"][id$="-filter-value"]')
+
+    const cells = (await app.inventory()).filter(({ info }) => info.kind === 'cell')
+    expect(JSON.stringify(cells)).not.toContain('Example Bikes')
+
+    await app.perform(await named(app, 'New'), 'click', null)
+    const name = await named(app, 'Name', 'text')
+    expect(name.info).toMatchObject({ required: true, code: 'tccom100.nama' })
+    const field = await roundTrip(app, name)
+    expect(field.best.selector).toBe('input[id*="-tccom100.nama"]:not([id*="-grid-"])')
+    expect(field.hit).toMatchObject({ chosenId: name.info.id, chosenRendered: true })
+    expect(field.problems).toEqual([])
+
+    await app.perform(name, 'type', 'Example Bikes')
+    expect((await app.state(name)).hasValue).toBe(true)
+    expect(await app.problems(name, '#tccom4100s000-tccom100\\.nama-n4')).not.toEqual([])
+    expect(await app.problems(name, '.TreeItem.hover')).toEqual([
+      { part: '.hover', problem: 'describes a passing state' },
+    ])
+  })
+})
+
+describe('an athena screen: framesets, another site, and a form in a shadow root', () => {
+  it('finds, fills and looks up fields through all of it', async () => {
+    const app = await open(browser, `${apps.outer}/athena`)
+    const last = await named(app, 'Last name')
+    expect(last.info).toMatchObject({ shadowDepth: 1, required: true, section: 'Contact details' })
+    const { selection, hit } = await roundTrip(app, last)
+    expect(selection.framePath).toEqual(['[name="GlobalWrapper"]', '[name="frameContent"]'])
+    expect(selection.shadowHosts).toEqual(['[id="micro"]'])
+    expect(selection.selector).toBe('[name="lastname"]')
+    expect(hit).toMatchObject({ matches: 1, chosenId: last.info.id, shadowHostMissing: false })
+
+    await app.perform(last, 'type', 'Example')
+    await app.perform(await named(app, 'No email address'), 'check', null)
+    await app.perform(await named(app, 'Department'), 'select', 'Main Office')
+
+    const record = (await app.inventory()).filter(({ info }) => info.isRecordData)
+    expect(record.map(({ info }) => info.label)).toContain('Patient')
+    expect(JSON.stringify(record)).not.toContain('Pat Example')
+  })
+})
+
+describe('a Lightning screen: nested shadow roots, changing IDs, a hidden copy', () => {
+  it('reaches nested fields and custom dropdowns', async () => {
+    const app = await open(browser, `${apps.inner}/lightning`)
+    const name = await named(app, 'Account Name')
+    expect(name.info.shadowDepth).toBe(2)
+    const { selection, hit, problems } = await roundTrip(app, name)
+    expect(selection.shadowHosts).toHaveLength(2)
+    expect(hit.chosenId).toBe(name.info.id)
+    expect(problems).toEqual([])
+
+    const wrongHost = await app.lookUp({ ...selection, shadowHosts: ['missing-host', 'x'] })
+    expect(wrongHost.hits[0]!.result.shadowHostMissing).toBe(true)
+
+    await app.perform(await named(app, 'Rating'), 'select', 'Warm')
+  })
+})
+
+describe('awkward cases', () => {
+  it('reports each one instead of guessing', async () => {
+    const app = await open(browser, `${apps.inner}/awkward`)
+    const twin = await named(app, 'Continue')
+    const { hit } = await roundTrip(app, twin)
+    expect(hit).toMatchObject({ rendered: 1, chosenId: twin.info.id })
+
+    const closed = await named(app, 'Inside closed')
+    expect(closed.info.behindClosedShadow).toBe(true)
+    expect((await roundTrip(app, closed)).hit.chosenId).toBeNull()
+
+    await expect(app.perform(await named(app, 'Covered'), 'click', null)).rejects.toThrow(
+      'covered by div#cover',
+    )
+    await expect(app.perform(await named(app, 'Upper'), 'type', 'Example')).rejects.toThrow('did not keep')
+
+    const edits = (await app.inventory()).filter(({ info }) => info.label === 'Edit')
+    expect(edits.map(({ info }) => info.section)).toEqual(['Billing', 'Shipping'])
+
+    const users = (await app.inventory()).filter(({ info }) => info.label === 'Users')
+    expect(users.map(({ info }) => info.menuPath)).toEqual([['Setup'], ['Audit']])
+
+    const plain = await roundTrip(app, await named(app, 'Plain'))
+    expect(plain.problems).toEqual([])
+
+    expect(JSON.stringify(await app.inventory())).not.toContain('Do not leak this')
+    expect((await app.screen()).main.summary.passwordField).toBe(false)
+  })
+
+  it('scrolls a list that only draws the rows in view', async () => {
+    const app = await open(browser, `${apps.inner}/awkward`)
+    const item = await named(app, 'Item 60 choice')
+    await app.perform(item, 'click', null)
+  })
+
+  it('notes messages and new windows', async () => {
+    const app = await open(browser, `${apps.inner}/awkward`)
+    await app.perform(await named(app, 'Ask'), 'click', null)
+    await app.perform(await named(app, 'Window'), 'click', null)
+    expect(app.takeSurprises().map(({ kind }) => kind)).toEqual(['message', 'new-window'])
+  })
+
+  it('counts the events that reached an element', async () => {
+    const app = await open(browser, `${apps.inner}/awkward`)
+    const city = await named(app, 'City')
+    await app.watch(city)
+    await app.perform(city, 'type', 'Example')
+    expect(await app.events(city)).toMatchObject({ mousedown: 1, change: 1 })
+  })
+})

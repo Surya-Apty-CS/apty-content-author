@@ -1,0 +1,51 @@
+<!doctype html>
+<title>Registration</title>
+<style>
+  table.data td {
+    padding: 4px;
+  }
+</style>
+<h1>Patient Registration</h1>
+<table>
+  <tr>
+    <td>Department</td>
+    <td>
+      <select name="DEPARTMENT">
+        <option></option>
+        <option>Main Office</option>
+        <option>North Clinic</option>
+      </select>
+    </td>
+  </tr>
+</table>
+<div id="micro"></div>
+<table class="data">
+  <thead>
+    <tr>
+      <th>Patient</th>
+      <th>Visit</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><a href="#p">Pat Example</a></td>
+      <td>Today</td>
+    </tr>
+  </tbody>
+</table>
+<script>
+  const root = document.getElementById('micro').attachShadow({ mode: 'open' })
+  const uid = () => 'mui-' + Math.floor(Math.random() * 99999)
+  const ids = [uid(), uid()]
+  root.innerHTML = `<style>.fe_c_field{margin:8px;display:block}</style>
+    <section aria-label="Contact details">
+      <label class="fe_c_field" for="${ids[0]}">Last name</label><input id="${ids[0]}" name="lastname" required>
+      <label class="fe_c_field" for="${ids[1]}">Email</label><input id="${ids[1]}" name="email">
+      <div role="checkbox" tabindex="0" aria-checked="false" aria-label="No email address">[ ]</div>
+      <button type="button" class="fe_c_button">Save</button>
+    </section>`
+  const box = root.querySelector('[role=checkbox]')
+  box.onclick = () => box.setAttribute('aria-checked', String(box.getAttribute('aria-checked') !== 'true'))
+  window.saved = 0
+  root.querySelector('button').onclick = () => window.saved++
+</script>

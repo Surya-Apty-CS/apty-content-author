@@ -1,0 +1,163 @@
+/** Reads across shadow boundaries: what the user sees, not what `querySelectorAll` sees. */
+
+export type Root = Document | ShadowRoot
+
+const closedRoots = new WeakMap<Element, ShadowRoot>()
+const rootListeners = new Set<(root: ShadowRoot) => void>()
+
+export const onShadowRoot = (listener: (root: ShadowRoot) => void): void => {
+  rootListeners.add(listener)
+}
+
+/** Remembers closed roots as they are made. The application gets exactly what it asked for. */
+export function rememberClosedRoots(): void {
+  const original = Element.prototype.attachShadow
+  Element.prototype.attachShadow = function attachShadow(this: Element, init: ShadowRootInit): ShadowRoot {
+    const root = original.call(this, init)
+    if (init.mode === 'closed') closedRoots.set(this, root)
+    for (const listener of rootListeners) listener(root)
+    return root
+  }
+}
+
+export const shadowOf = (element: Element): ShadowRoot | null =>
+  element.shadowRoot ?? closedRoots.get(element) ?? null
+
+export const isClosedHost = (element: Element): boolean => !element.shadowRoot && closedRoots.has(element)
+
+/** The element around this one on screen: its slot, its parent, or the host of its shadow root. */
+export function parentOf(element: Element): Element | null {
+  const slot = element.assignedSlot
+  if (slot) return slot
+  if (element.parentElement) return element.parentElement
+  const root = element.getRootNode()
+  return root instanceof ShadowRoot ? root.host : null
+}
+
+export function* ancestors(element: Element, includeSelf = false): Generator<Element> {
+  let current: Element | null = includeSelf ? element : parentOf(element)
+  while (current) {
+    yield current
+    current = parentOf(current)
+  }
+}
+
+export function contains(outer: Element, inner: Element | null): boolean {
+  for (let current = inner; current; current = parentOf(current)) if (current === outer) return true
+  return false
+}
+
+export function closest(element: Element, selector: string): Element | null {
+  for (const candidate of ancestors(element, true)) if (candidate.matches(selector)) return candidate
+  return null
+}
+
+export const isOurs = (element: Element): boolean => element.localName.startsWith('apty-')
+
+const NOT_CONTENT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'META', 'LINK'])
+
+export interface WalkResult {
+  visited: number
+  shadowRoots: number
+  closedRoots: number
+  truncated: boolean
+}
+
+/** Every element of the page and of every shadow root, in document order. */
+export function walk(root: Root, visit: (element: Element) => void, limit = 40_000): WalkResult {
+  const result: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
+  const enter = (scope: Root): void => {
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT, node =>
+      NOT_CONTENT.has((node as Element).tagName) || isOurs(node as Element)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+    )
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (++result.visited > limit) {
+        result.truncated = true
+        return
+      }
+      const element = node as Element
+      visit(element)
+      const shadow = shadowOf(element)
+      if (shadow) {
+        result.shadowRoots++
+        if (isClosedHost(element)) result.closedRoots++
+        enter(shadow)
+        if (result.truncated) return
+      }
+    }
+  }
+  enter(root)
+  return result
+}
+
+/** Searches every root, open or closed. */
+export function queryDeep(selectors: readonly string[], onlyRendered = false): Element | null {
+  if (selectors.length === 0) return null
+  const search = (root: Root): Element | null => {
+    for (const selector of selectors) {
+      for (const found of safeQuery(root, selector)) {
+        if (!isOurs(found) && (!onlyRendered || isRendered(found))) return found
+      }
+    }
+    for (const host of root.querySelectorAll('*')) {
+      const shadow = shadowOf(host)
+      const found = shadow && !isOurs(host) ? search(shadow) : null
+      if (found) return found
+    }
+    return null
+  }
+  return search(document)
+}
+
+export function safeQuery(root: Document | ShadowRoot | Element, selector: string): Element[] {
+  try {
+    return [...root.querySelectorAll(selector)]
+  } catch {
+    return []
+  }
+}
+
+/** Apty's own test for "on screen": styles only, so a covered or scrolled-away element still counts. */
+export const isRendered = (element: Element): boolean =>
+  typeof element.checkVisibility === 'function'
+    ? element.checkVisibility({
+        visibilityProperty: true,
+        checkVisibilityCSS: true,
+      } as CheckVisibilityOptions)
+    : element.getClientRects().length > 0
+
+const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]'
+
+export interface TextOptions {
+  skip?: (element: Element) => boolean
+  limit?: number
+}
+
+/** The text a user reads in an element, following slots. What people typed or chose is left out. */
+export function visibleText(element: Element, { skip, limit = 400 }: TextOptions = {}): string {
+  const parts: string[] = []
+  let length = 0
+  const read = (node: Node): void => {
+    if (length > limit) return
+    if (node instanceof Text) {
+      parts.push(node.data)
+      length += node.data.length
+      return
+    }
+    if (!(node instanceof Element)) return
+    if (NOT_CONTENT.has(node.tagName) || node.matches(FIELD) || (node !== element && skip?.(node))) return
+    if (node !== element && !isRendered(node) && node.localName !== 'slot') return
+    parts.push(' ')
+    const shadow = shadowOf(node)
+    if (shadow) shadow.childNodes.forEach(read)
+    else if (node instanceof HTMLSlotElement) {
+      const assigned = node.assignedNodes()
+      ;(assigned.length > 0 ? assigned : [...node.childNodes]).forEach(read)
+    } else node.childNodes.forEach(read)
+    parts.push(' ')
+  }
+  read(element)
+  return parts.join('').replace(/\s+/g, ' ').trim().slice(0, limit)
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+runs/
+.browser/
+author.config.json
+.env
+*.log
+studio-5/

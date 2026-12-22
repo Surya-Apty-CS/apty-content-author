@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Stand-in Studio</title>
+    <style>
+      body {
+        font: 13px sans-serif;
+        margin: 8px;
+      }
+      [data-qa$='step-node'] {
+        border: 1px solid #999;
+        padding: 6px;
+        margin: 2px 0;
+        width: 260px;
+      }
+      [aria-pressed='true'] {
+        background: #bdf;
+      }
+      dialog,
+      [role='listbox'],
+      .menu {
+        border: 1px solid #333;
+        padding: 4px;
+        background: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="root"></main>
+    <script src="popup.js"></script>
+  </body>
+</html>

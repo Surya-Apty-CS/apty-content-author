@@ -1,0 +1,97 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
+interface Draft {
+  id: string
+  locales: Array<{ name: string }>
+  steps: unknown[]
+}
+
+const file = (name: string): string => readFileSync(new URL(name, import.meta.url), 'utf8')
+
+export interface FixtureApps {
+  /** `127.0.0.1`: another site than `inner`, so its frames run in a separate process. */
+  outer: string
+  /** `localhost` */
+  inner: string
+  drafts: Map<string, Draft>
+  /** Publish requests that reached the server. */
+  publishes(): number
+  close(): Promise<void>
+}
+
+/** Serves the made-up applications. Nothing in them comes from a real system. */
+export async function startFixtureApps(): Promise<FixtureApps> {
+  const drafts = new Map<string, Draft>()
+  let publishes = 0
+  let visits = 0
+
+  const studioApi = async (request: IncomingMessage, path: string): Promise<unknown> => {
+    let body = ''
+    for await (const chunk of request) body += String(chunk)
+    if (path.endsWith('/publish')) return (publishes++, {})
+    if (path.endsWith('/content/items'))
+      return [...drafts.values()].map(({ id, locales }) => ({ id, name: locales[0]?.name }))
+    const id = /\/workflow\/([\w-]+)$/.exec(path)?.[1] ?? randomUUID()
+    if (request.method !== 'GET') drafts.set(id, { ...(JSON.parse(body) as Draft), id })
+    return drafts.get(id) ?? null
+  }
+
+  const server: Server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    if (url.pathname.startsWith('/dap/')) {
+      response.setHeader('access-control-allow-origin', '*')
+      response.setHeader('access-control-allow-headers', '*')
+      response.setHeader('access-control-allow-methods', '*')
+      if (request.method === 'OPTIONS') return void response.writeHead(204).end()
+      void studioApi(request, url.pathname).then(answer => {
+        response.writeHead(request.method === 'POST' ? 201 : 200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(answer))
+      })
+      return
+    }
+    const { port } = server.address() as AddressInfo
+    const session = Math.random().toString(36).slice(2)
+    const pages: Record<string, () => string> = {
+      '/portal':
+        () => `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:560px}</style>
+        <portal-root></portal-root>
+        <iframe name="ln_app" id="frame-${session}" title="LN" src="http://localhost:${port}/ln-shell?inforSessionId=${session}"></iframe>
+        <iframe name="hidden_app" style="display:none" src="http://localhost:${port}/ln-shell?old=1"></iframe>
+        <script>
+          customElements.define('ids-button', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<button><slot></slot></button>' } })
+          customElements.define('portal-root', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<h1>Infor OS Portal</h1><ids-button data-automation-id="apps"><span class="audible">Applications</span></ids-button>' } })
+        </script>`,
+      '/ln-shell':
+        () => `<!doctype html><title>LN shell</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:98%}</style>
+        <iframe name="servlet" src="/ln?${url.searchParams}"></iframe>`,
+      '/ln': () => file('ln.html'),
+      '/athena': () =>
+        `<!doctype html><title>athenaOne</title><frameset rows="60,*"><frame name="GlobalNav" src="/athena-nav"><frame name="GlobalWrapper" src="/athena-wrapper"></frameset>`,
+      '/athena-nav': () =>
+        '<!doctype html><title>nav</title><nav aria-label="Main"><a href="#r">Patients</a></nav>',
+      '/athena-wrapper': () =>
+        `<!doctype html><frameset cols="*"><frame name="frameContent" src="http://localhost:${port}/athena-form"></frameset>`,
+      '/athena-form': () => file('athena-form.html'),
+      '/lightning': () => file('lightning.html'),
+      '/awkward': () => file('awkward.html'),
+      // The button's ID is another one after the second visit, as after a release.
+      '/changing': () =>
+        `<!doctype html><title>Changing</title><h1>Changing</h1><button id="${++visits > 2 ? 'beta' : 'alpha'}" name="go">Go on</button>`,
+    }
+    const page = pages[url.pathname]
+    response.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' })
+    response.end(page?.() ?? 'not found')
+  })
+  await new Promise<void>(resolve => server.listen(0, resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    outer: `http://127.0.0.1:${port}`,
+    inner: `http://localhost:${port}`,
+    drafts,
+    publishes: () => publishes,
+    close: () => new Promise(resolve => (server.closeAllConnections(), server.close(() => resolve()))),
+  }
+}

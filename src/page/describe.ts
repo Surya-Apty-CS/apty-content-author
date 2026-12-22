@@ -1,0 +1,382 @@
+import { squash } from '../core/text.js'
+import type { ElementInfo, ElementKind } from '../core/types.js'
+import type { AppProfile } from '../profiles/types.js'
+import {
+  ancestors,
+  closest,
+  isClosedHost,
+  isRendered,
+  parentOf,
+  safeQuery,
+  visibleText,
+  type Root,
+} from './tree.js'
+
+const ROLE_KINDS: Record<string, ElementKind> = {
+  button: 'button',
+  link: 'link',
+  menuitem: 'menu-item',
+  menuitemcheckbox: 'menu-item',
+  menuitemradio: 'menu-item',
+  treeitem: 'menu-item',
+  tab: 'tab',
+  textbox: 'text',
+  searchbox: 'text',
+  spinbutton: 'text',
+  combobox: 'combobox',
+  listbox: 'combobox',
+  checkbox: 'checkbox',
+  switch: 'checkbox',
+  radio: 'radio',
+  option: 'option',
+  row: 'row',
+  gridcell: 'cell',
+}
+
+const BUTTON_INPUTS = new Set(['button', 'submit', 'reset', 'image'])
+const DATE_INPUTS = new Set(['date', 'datetime-local', 'month', 'time', 'week'])
+const DATE_HINT =
+  '.datepicker, .hasDatepicker, ids-date-picker, [aria-haspopup="dialog"][data-date], .date-picker'
+const LOOKUP_HINT =
+  '.lookup, .lookup-wrapper, ids-lookup, [aria-haspopup="grid"], lightning-lookup, .LookupField'
+const ROW = '[role="row"], tr'
+
+const INTERACTIVE =
+  'a[href], button, input:not([type="hidden"]), select, textarea, summary, [contenteditable=""], [contenteditable="true"], ' +
+  Object.keys(ROLE_KINDS)
+    .filter(role => !['listbox', 'row', 'gridcell'].includes(role))
+    .map(role => `[role="${role}"]`)
+    .join(', ') +
+  ', [onclick], [tabindex="0"][aria-label], label[for] > img'
+
+export const isField = (element: Element): boolean =>
+  element.matches('input, select, textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]')
+
+export function kindOf(element: Element, profile: AppProfile): ElementKind {
+  for (const rule of profile.kindRules) if (element.matches(rule.match)) return rule.kind
+  const role = element.getAttribute('role')?.trim().split(/\s+/)[0] ?? ''
+  if (element instanceof HTMLSelectElement) return 'select'
+  if (element instanceof HTMLInputElement) {
+    const type = element.type.toLowerCase()
+    if (BUTTON_INPUTS.has(type)) return 'button'
+    if (type === 'checkbox') return 'checkbox'
+    if (type === 'radio') return 'radio'
+    if (DATE_INPUTS.has(type) || closest(element, DATE_HINT)) return 'date'
+    if (role === 'combobox' || element.getAttribute('aria-haspopup') === 'listbox') return 'combobox'
+    return closest(element, LOOKUP_HINT) ? 'lookup' : 'text'
+  }
+  const byRole = ROLE_KINDS[role]
+  if (byRole) return byRole
+  if (
+    element instanceof HTMLTextAreaElement ||
+    element.matches('[contenteditable=""], [contenteditable="true"]')
+  ) {
+    return 'text'
+  }
+  if (element.matches('a[href]')) return 'link'
+  if (element.matches('button, summary, [onclick], [tabindex="0"]')) return 'button'
+  return 'other'
+}
+
+/** Worth offering as a target. Containers and plain text are left out. */
+export function isCandidate(element: Element, profile: AppProfile): boolean {
+  if (element.matches(INTERACTIVE)) return true
+  if (profile.kindRules.some(rule => element.matches(rule.match))) return true
+  if (rowOf(element, profile) === element) return true
+  if (!(element instanceof HTMLElement) || element.childElementCount > 3) return false
+  const ownText = [...element.childNodes].some(node => node instanceof Text && node.data.trim().length > 0)
+  if (!ownText && !element.matches('img, svg, i, [class*="icon" i]')) return false
+  if (getComputedStyle(element).cursor !== 'pointer') return false
+  for (const outer of ancestors(element)) {
+    if (outer.matches(INTERACTIVE)) return false
+    if (outer === document.body) break
+  }
+  const parent = parentOf(element)
+  return !parent || getComputedStyle(parent).cursor !== 'pointer' || rowOf(element, profile) !== null
+}
+
+/** The list row an element sits in, when that row is a record rather than a heading. */
+export function rowOf(element: Element, profile: AppProfile): Element | null {
+  for (const selector of profile.recordRows) {
+    const row = closest(element, selector)
+    if (row) return row
+  }
+  const row = closest(element, ROW)
+  if (!row || row.querySelector(':scope > th[scope="col"], :scope > [role="columnheader"]')) return null
+  if (closest(row, 'thead')) return null
+  const table = closest(row, 'table, [role="grid"], [role="treegrid"], [role="table"]')
+  if (!table) return null
+  const hasHeader = table.querySelector('thead th, tr > th, [role="columnheader"]') !== null
+  return hasHeader && !closest(row, '[role="presentation"]') ? row : null
+}
+
+function columnOf(element: Element): string {
+  const cell = closest(element, 'td, [role="gridcell"], [role="cell"]')
+  const table = cell && closest(cell, 'table, [role="grid"], [role="treegrid"], [role="table"]')
+  if (!cell || !table) return ''
+  const label = cell.getAttribute('data-label') ?? ''
+  if (label) return squash(label)
+  const index =
+    Number(cell.getAttribute('aria-colindex')) || [...(cell.parentElement?.children ?? [])].indexOf(cell) + 1
+  const headers = safeQuery(table, 'thead tr:last-child > *, [role="columnheader"]')
+  const header =
+    headers.find(item => Number(item.getAttribute('aria-colindex')) === index) ?? headers[index - 1]
+  return header ? visibleText(header, { limit: 80 }) : ''
+}
+
+const byIds = (element: Element, attribute: string): string => {
+  const root = element.getRootNode() as Root
+  return (element.getAttribute(attribute) ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(id => root.getElementById(id) ?? document.getElementById(id))
+    .map(found => (found ? found.getAttribute('aria-label') || visibleText(found, { limit: 120 }) : ''))
+    .filter(Boolean)
+    .join(' ')
+}
+
+function nearbyText(element: Element): string {
+  const cell = closest(element, 'td')
+  const before = cell?.previousElementSibling
+  if (before && !before.querySelector('input, select, textarea')) {
+    const text = visibleText(before, { limit: 80 })
+    if (text) return text
+  }
+  let current: Element | null = element
+  for (let level = 0; current && level < 4; level++) {
+    for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+      if (sibling.querySelector('input, select, textarea') || isField(sibling)) return ''
+      const text = isRendered(sibling) ? visibleText(sibling, { limit: 80 }) : ''
+      if (text) return text
+    }
+    current = parentOf(current)
+  }
+  return ''
+}
+
+const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title', 'alt']
+
+export function labelOf(element: Element, profile: AppProfile): { label: string; source: string } {
+  const answers: Array<[string, () => string]> = [
+    ['aria-labelledby', () => byIds(element, 'aria-labelledby')],
+    ['aria-label', () => element.getAttribute('aria-label') ?? ''],
+    [
+      'label',
+      () => {
+        const labels = (element as HTMLInputElement).labels
+        return labels ? [...labels].map(label => visibleText(label, { limit: 120 })).join(' ') : ''
+      },
+    ],
+    [
+      'button value',
+      () => (element instanceof HTMLInputElement && BUTTON_INPUTS.has(element.type) ? element.value : ''),
+    ],
+    [
+      'text',
+      () =>
+        isField(element)
+          ? ''
+          : visibleText(element, {
+              limit: 120,
+              skip: inner => profile.menu !== null && inner.matches(profile.menu.item + ', [role="group"]'),
+            }),
+    ],
+    [
+      'component',
+      () => {
+        let root = element.getRootNode()
+        for (let depth = 0; root instanceof ShadowRoot && depth < 4; depth++) {
+          const { host } = root
+          for (const attribute of HOST_LABELS) {
+            const value = host.getAttribute(attribute)
+            if (value) return value
+          }
+          root = host.getRootNode()
+        }
+        return ''
+      },
+    ],
+    ['title', () => element.getAttribute('title') ?? ''],
+    [
+      'picture text',
+      () => element.getAttribute('alt') ?? element.querySelector('img[alt]')?.getAttribute('alt') ?? '',
+    ],
+    ['placeholder', () => element.getAttribute('placeholder') ?? ''],
+    ['column', () => columnOf(element)],
+    ['nearby text', () => (isField(element) ? nearbyText(element) : '')],
+  ]
+  for (const [source, read] of answers) {
+    const label = squash(read()).replace(/[\s*:]+$/, '')
+    if (label) return { label, source }
+  }
+  return { label: '', source: 'none' }
+}
+
+const SECTION =
+  'fieldset, [role="group"], [role="region"], [role="dialog"], [role="alertdialog"], [role="tabpanel"], [role="toolbar"], [role="navigation"], nav, section, form, article, aside, dialog, table, [role="grid"], .panel, .card, .group-box, .GroupBox, .WindowBase'
+
+/** The named group around an element, for telling equal labels apart. */
+export function sectionOf(element: Element): string {
+  const parts: string[] = []
+  for (const outer of ancestors(element)) {
+    if (!outer.matches(SECTION)) continue
+    const legend = outer.querySelector(':scope > legend, :scope > caption')
+    const heading =
+      outer.querySelector(
+        ':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > header',
+      ) ??
+      outer.querySelector(
+        ':scope > * > h1, :scope > * > h2, :scope > * > h3, :scope > * > h4, :scope > .title',
+      )
+    const name =
+      byIds(outer, 'aria-labelledby') ||
+      outer.getAttribute('aria-label') ||
+      (legend ? visibleText(legend, { limit: 80 }) : '') ||
+      (heading ? visibleText(heading, { limit: 80 }) : '')
+    const text = squash(name)
+    if (text && !parts.includes(text)) parts.push(text)
+    if (parts.length === 2) break
+  }
+  return parts.join(' in ')
+}
+
+/** Labels of the folders above a menu item, outermost first. */
+export function menuPathOf(element: Element, profile: AppProfile): string[] {
+  const item = profile.menu?.item ?? '[role="treeitem"], [role="menuitem"]'
+  if (!element.matches(item)) return []
+  const path: string[] = []
+  const add = (parent: Element): void => {
+    const { label } = labelOf(parent, profile)
+    if (label) path.unshift(label)
+  }
+
+  const level = Number(element.getAttribute('aria-level'))
+  if (level > 1) {
+    const tree = closest(element, '[role="tree"]') ?? element.parentElement
+    const items = tree ? safeQuery(tree, item) : []
+    let wanted = level - 1
+    for (let index = items.indexOf(element) - 1; index >= 0 && wanted > 0; index--) {
+      const candidate = items[index]!
+      if (Number(candidate.getAttribute('aria-level')) === wanted) {
+        add(candidate)
+        wanted--
+      }
+    }
+    return path
+  }
+
+  for (const outer of ancestors(element)) {
+    if (outer.matches(item)) {
+      add(outer)
+      continue
+    }
+    const before = outer.previousElementSibling
+    if (before?.matches(item) && before.parentElement === outer.parentElement) add(before)
+  }
+  return path
+}
+
+export function codeOf(element: Element, profile: AppProfile): string | null {
+  for (const rule of profile.codes) {
+    if (!element.matches(rule.match)) continue
+    const found = new RegExp(rule.pattern, 'i').exec(element.getAttribute(rule.attribute) ?? '')
+    if (found?.[1]) return found[1]
+  }
+  return null
+}
+
+const flag = (element: Element, attribute: string): boolean | null => {
+  const value = element.getAttribute(attribute)
+  return value === null ? null : value === 'true'
+}
+
+export function expandedState(element: Element, profile: AppProfile): boolean | null {
+  const aria = flag(element, 'aria-expanded')
+  if (aria !== null) return aria
+  if (element instanceof HTMLDetailsElement || element.localName === 'summary') {
+    return (closest(element, 'details') as HTMLDetailsElement | null)?.open ?? null
+  }
+  const menu = profile.menu
+  if (!menu || !element.matches(menu.item)) return null
+  const has = (selector: string | null) =>
+    selector !== null && (element.matches(selector) || element.querySelector(selector) !== null)
+  if (has(menu.openWhen)) return true
+  return has(menu.closedWhen) ? false : null
+}
+
+function selectedState(element: Element): boolean | null {
+  if (element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type))
+    return element.checked
+  return flag(element, 'aria-checked') ?? flag(element, 'aria-selected') ?? flag(element, 'aria-pressed')
+}
+
+export function hasValue(element: Element): boolean {
+  if (element instanceof HTMLInputElement) {
+    return !['checkbox', 'radio'].includes(element.type) && element.value.trim() !== ''
+  }
+  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)
+    return element.value.trim() !== ''
+  return (
+    element.matches('[contenteditable=""], [contenteditable="true"]') &&
+    (element.textContent ?? '').trim() !== ''
+  )
+}
+
+const isEnabled = (element: Element): boolean =>
+  !element.matches(':disabled') &&
+  closest(element, '[aria-disabled="true"], [inert], fieldset:disabled') === null
+
+function isRequired(element: Element, profile: AppProfile): boolean {
+  if (element.matches(':required, [aria-required="true"]')) return true
+  if (!isField(element)) return false
+  let holder: Element | null = element.parentElement
+  for (let level = 0; holder && level < 3; level++, holder = holder.parentElement) {
+    if (holder.querySelectorAll('input, select, textarea').length > 1) return false
+    const field = holder
+    if (profile.requiredMarkers.some(selector => field.matches(selector) || field.querySelector(selector)))
+      return true
+  }
+  return false
+}
+
+export function describe(element: Element, id: number, profile: AppProfile): ElementInfo {
+  const rect = element.getBoundingClientRect()
+  const kind = kindOf(element, profile)
+  const row = rowOf(element, profile)
+  const found = labelOf(element, profile)
+  const holdsRecord = row !== null && !isField(element) && !['checkbox', 'radio'].includes(kind)
+  const ownControl =
+    row !== null && element !== row && element.matches('button, [role="button"]') && found.source !== 'text'
+  const isRecordData = holdsRecord && !ownControl
+  const column = isRecordData ? columnOf(element) : ''
+  let shadowDepth = 0
+  let behindClosedShadow = false
+  for (let root = element.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+    shadowDepth++
+    behindClosedShadow ||= isClosedHost(root.host)
+  }
+  return {
+    id,
+    tag: element.localName,
+    type: element instanceof HTMLInputElement ? element.type : '',
+    role: element.getAttribute('role') ?? '',
+    kind,
+    label: isRecordData ? (element === row ? 'a row of the list' : column) : found.label,
+    labelSource: isRecordData ? 'list column (contents withheld)' : found.source,
+    section: sectionOf(element),
+    menuPath: menuPathOf(element, profile),
+    code: codeOf(element, profile),
+    rendered: isRendered(element),
+    inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth,
+    enabled: isEnabled(element),
+    readOnly: element.matches(':read-only') && isField(element) && !(element instanceof HTMLSelectElement),
+    required: isRequired(element, profile),
+    expanded: expandedState(element, profile),
+    selected: selectedState(element),
+    hasValue: hasValue(element),
+    shadowDepth,
+    behindClosedShadow,
+    isRecordData,
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+  }
+}

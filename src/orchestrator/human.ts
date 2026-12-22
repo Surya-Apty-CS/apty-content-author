@@ -1,0 +1,23 @@
+export interface Option {
+  id: string
+  label: string
+}
+
+export interface HumanQuestion {
+  stepId: string | null
+  title: string
+  detail: string
+  options: Option[]
+}
+
+/** The consultant, whether they sit at the panel or at the terminal. */
+export interface Human {
+  ask(question: HumanQuestion, signal: AbortSignal): Promise<string>
+  tell(text: string): void
+}
+
+/** For runs nobody watches: every question ends the run instead of being guessed at. */
+export const nobody: Human = {
+  ask: async ({ options }) => options.find(({ id }) => id === 'stop')?.id ?? options.at(-1)!.id,
+  tell: () => undefined,
+}

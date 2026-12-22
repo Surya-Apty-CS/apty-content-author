@@ -1,0 +1,174 @@
+export type ActionKind =
+  | 'click'
+  | 'type'
+  | 'select'
+  | 'check'
+  | 'uncheck'
+  | 'date'
+  | 'lookup'
+  | 'press-enter'
+  | 'hover'
+  | 'right-click'
+
+export type ElementKind =
+  | 'button'
+  | 'link'
+  | 'menu-item'
+  | 'tab'
+  | 'text'
+  | 'lookup'
+  | 'date'
+  | 'select'
+  | 'combobox'
+  | 'checkbox'
+  | 'radio'
+  | 'option'
+  | 'row'
+  | 'cell'
+  | 'filter'
+  | 'other'
+
+/** What Apty waits for before it shows the next step. */
+export type Trigger =
+  'CLICK_NEXT' | 'CLICK_ELEMENT' | 'CHANGE_ELEMENT' | 'MOUSEOVER_ELEMENT' | 'MOUSE_RIGHT_CLICK'
+
+export const STEP_STATES = [
+  'planned',
+  'target-found',
+  'captured',
+  'configured',
+  'verified',
+  'saved',
+  'previewed',
+  'blocked',
+] as const
+export type StepState = (typeof STEP_STATES)[number]
+
+export type Outcome = 'PASSED' | 'REPAIRED' | 'NEEDS YOU'
+
+export const CHECK_NAMES = [
+  'meaning',
+  'identity',
+  'only-one',
+  'right-place',
+  'lasting',
+  'trigger',
+  'saved',
+  'preview',
+] as const
+export type CheckName = (typeof CHECK_NAMES)[number]
+export type CheckStatus = 'pass' | 'caution' | 'fail' | 'not-tested'
+
+export interface CheckResult {
+  name: CheckName
+  status: CheckStatus
+  detail: string
+}
+
+/** One element of one frame, as the page agent reports it. Never carries a field's value. */
+export interface ElementInfo {
+  id: number
+  tag: string
+  type: string
+  role: string
+  kind: ElementKind
+  label: string
+  /** Where the label came from, so a guess (a nearby text) can be told from a real label. */
+  labelSource: string
+  section: string
+  menuPath: string[]
+  code: string | null
+  rendered: boolean
+  inViewport: boolean
+  enabled: boolean
+  readOnly: boolean
+  required: boolean
+  expanded: boolean | null
+  selected: boolean | null
+  hasValue: boolean
+  shadowDepth: number
+  /** An ancestor shadow root is closed, which Apty's own lookup cannot enter. */
+  behindClosedShadow: boolean
+  /** The label is record data (a list row or cell) and must not leave the computer. */
+  isRecordData: boolean
+  rect: { x: number; y: number; width: number; height: number }
+}
+
+export interface FrameSummary {
+  profileId: string
+  screenToken: string | null
+  heading: string
+  title: string
+  busy: boolean
+  overlayOpen: boolean
+  passwordField: boolean
+  shadowRoots: number
+  closedShadowRoots: number
+  elementsSeen: number
+  truncated: boolean
+  canvasOnly: boolean
+  /** What is on the screen, without record data, for telling screens apart. */
+  signature: string[]
+}
+
+export interface SelectorProposal {
+  selector: string
+  reason: string
+  /** Position in the layout is part of the selector, so it can move. */
+  positional: boolean
+}
+
+export interface SelectorProblem {
+  part: string
+  problem: string
+}
+
+/** The same fields Studio stores for a step's element. */
+export interface StoredSelection {
+  method: 'ELEMENT_PICKER' | 'CSS' | 'XPATH' | 'JQUERY_SELECTION' | 'CUSTOM_SCRIPT' | (string & {})
+  selector: string
+  framePath: string[]
+  shadowHosts: string[]
+  screenToken: string | null
+}
+
+export interface LookupResult {
+  /** Why nothing can be looked up here, or null. */
+  problem: string | null
+  matches: number
+  rendered: number
+  /** The element Apty would attach to. */
+  chosenId: number | null
+  chosenRendered: boolean
+  /** A shadow host was missing, so the search fell back to the whole page. */
+  shadowHostMissing: boolean
+  onCapturedScreen: boolean
+}
+
+export interface WatchedEvents {
+  mousedown: number
+  click: number
+  change: number
+  input: number
+  mouseover: number
+  contextmenu: number
+  enterOrSpace: number
+}
+
+export class AuthoringError extends Error {
+  constructor(
+    message: string,
+    /** What a person can do about it. */
+    readonly advice?: string,
+  ) {
+    super(message)
+    this.name = 'AuthoringError'
+  }
+}
+
+export class StoppedError extends Error {
+  constructor() {
+    super('The run was stopped.')
+    this.name = 'StoppedError'
+  }
+}

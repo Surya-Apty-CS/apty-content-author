@@ -1,0 +1,376 @@
+import { normalise, squash } from '../core/text.js'
+import type {
+  ElementInfo,
+  FrameSummary,
+  LookupResult,
+  SelectorProblem,
+  SelectorProposal,
+  StoredSelection,
+  WatchedEvents,
+} from '../core/types.js'
+import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
+import type { AppProfile } from '../profiles/types.js'
+import { describe, expandedState, hasValue, isCandidate, isField, kindOf, rowOf } from './describe.js'
+import { lookUp, screenTokenOf } from './lookup.js'
+import { propose, selectorProblems } from './selectors.js'
+import {
+  ancestors,
+  contains,
+  isClosedHost,
+  isOurs,
+  isRendered,
+  onShadowRoot,
+  queryDeep,
+  rememberClosedRoots,
+  shadowOf,
+  visibleText,
+  walk,
+  type WalkResult,
+} from './tree.js'
+
+export interface HitTest {
+  /** Of nine points spread over the element, how many reach it. Apty shows its balloon from six. */
+  reachable: number
+  /** A reachable point, as a fraction of the element's box. */
+  point: { x: number; y: number } | null
+  coveredBy: string | null
+  coveredByApty: boolean
+}
+
+export interface ElementState {
+  connected: boolean
+  rendered: boolean
+  enabled: boolean
+  expanded: boolean | null
+  checked: boolean | null
+  hasValue: boolean
+  focused: boolean
+}
+
+export interface Settings {
+  profileId: string | null
+  overrides: ProfileOverrides
+  samples: string[]
+}
+
+export interface PageAgent {
+  configure(settings: Settings): void
+  summary(): FrameSummary
+  inventory(): ElementInfo[]
+  describe(id: number): ElementInfo | null
+  element(id: number): Element | null
+  idOf(element: Element): number
+  state(id: number): ElementState
+  hit(id: number): HitTest
+  propose(id: number): SelectorProposal[]
+  problems(selector: string): SelectorProblem[]
+  hostPath(id: number): string[]
+  lookUp(selection: StoredSelection): LookupResult
+  watch(id: number): void
+  events(id: number): WatchedEvents
+  valueMatches(id: number, expected: string): boolean
+  quietFor(): number
+  scrollList(direction: 'start' | 'next'): boolean
+  scrollIntoView(id: number): void
+  frameMatches(element: Element, selector: string): boolean
+  frameSelector(element: Element): string
+}
+
+const KEY = Symbol.for('apty-content-author')
+type Host = typeof globalThis & { [KEY]?: PageAgent }
+
+function createAgent(): PageAgent {
+  let settings: Settings = { profileId: null, overrides: {}, samples: [] }
+  // A reloaded frame must not hand out the numbers of the page before it.
+  let nextId = Math.floor(Math.random() * 2 ** 31) * 1_000 + 1
+  const ids = new WeakMap<Element, number>()
+  const elements = new Map<number, WeakRef<Element>>()
+  const watched = new Map<number, WatchedEvents>()
+  let lastChange = performance.now()
+  let lastWalk: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
+
+  const observer = new MutationObserver(records => {
+    if (records.some(record => !(record.target instanceof Element && isOurs(record.target)))) {
+      lastChange = performance.now()
+    }
+  })
+  const observe = (root: Node): void =>
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'hidden', 'disabled', 'aria-busy', 'aria-hidden', 'aria-expanded'],
+    })
+  observe(document)
+  onShadowRoot(observe)
+
+  const idOf = (element: Element): number => {
+    const known = ids.get(element)
+    if (known !== undefined) return known
+    const id = nextId++
+    ids.set(element, id)
+    elements.set(id, new WeakRef(element))
+    return id
+  }
+  const elementOf = (id: number): Element | null => elements.get(id)?.deref() ?? null
+
+  let detected: AppProfile | null = null
+  const profile = (): AppProfile => {
+    if (detected && detected.id !== 'generic') return detected
+    const marked = PROFILES.find(candidate => queryDeep(candidate.markers) !== null)
+    const wanted = settings.profileId ? getProfile(settings.profileId) : null
+    // The chosen application describes the frame that holds it; the shell around it keeps its own rules.
+    const found = marked ?? (wanted && !wanted.id.startsWith('infor-') ? wanted : getProfile('generic'))
+    detected = getProfile(found.id, settings.overrides)
+    return detected
+  }
+
+  const deepestAt = (x: number, y: number): Element | null => {
+    let found = document.elementFromPoint(x, y)
+    for (;;) {
+      const shadow = found ? shadowOf(found) : null
+      const inner: Element | null = shadow ? shadow.elementFromPoint(x, y) : null
+      if (!inner || inner === found) return found
+      found = inner
+    }
+  }
+
+  const heading = (current: AppProfile): string => {
+    const found = queryDeep(current.headings, true)
+    return found && !rowOf(found, current) ? visibleText(found, { limit: 100 }) : ''
+  }
+
+  const scrollers = (): Element[] => {
+    const found: Element[] = []
+    walk(document, element => {
+      if (element.scrollHeight <= element.clientHeight + 20 || element.clientHeight < 40) return
+      const { overflowY } = getComputedStyle(element)
+      if ((overflowY === 'auto' || overflowY === 'scroll') && isRendered(element)) found.push(element)
+    })
+    const page = document.scrollingElement
+    if (page && page.scrollHeight > page.clientHeight + 20 && !found.includes(page)) found.push(page)
+    return found
+  }
+
+  return {
+    configure(next) {
+      settings = next
+      detected = null
+    },
+
+    summary() {
+      const current = profile()
+      const signature = new Set<string>()
+      let interactive = 0
+      let canvases = 0
+      lastWalk = walk(document, element => {
+        if (element.localName === 'canvas' && element.clientWidth > 400 && element.clientHeight > 300)
+          canvases++
+        if (!isCandidate(element, current) || !isRendered(element)) return
+        interactive++
+        if (signature.size >= 150 || rowOf(element, current)) return
+        const { label, kind } = describe(element, 0, current)
+        if (label) signature.add(`${kind}:${normalise(label).replace(/\d+/g, '#')}`)
+      })
+      return {
+        profileId: current.id,
+        screenToken: screenTokenOf(current),
+        heading: heading(current),
+        title: squash(document.title),
+        busy: queryDeep(current.busy, true) !== null,
+        overlayOpen: queryDeep(current.overlays, true) !== null,
+        passwordField: queryDeep(['input[type="password"]'], true) !== null,
+        shadowRoots: lastWalk.shadowRoots,
+        closedShadowRoots: lastWalk.closedRoots,
+        elementsSeen: lastWalk.visited,
+        truncated: lastWalk.truncated,
+        canvasOnly: canvases > 0 && interactive < 3,
+        signature: [...signature],
+      }
+    },
+
+    inventory() {
+      const current = profile()
+      const found: ElementInfo[] = []
+      walk(document, element => {
+        if (!isCandidate(element, current)) return
+        const info = describe(element, idOf(element), current)
+        if (info.rendered && info.rect.width > 0 && info.rect.height > 0) found.push(info)
+      })
+      return found
+    },
+
+    describe(id) {
+      const element = elementOf(id)
+      return element ? describe(element, id, profile()) : null
+    },
+    element: elementOf,
+    idOf,
+
+    state(id) {
+      const element = elementOf(id)
+      if (!element?.isConnected) {
+        return {
+          connected: false,
+          rendered: false,
+          enabled: false,
+          expanded: null,
+          checked: null,
+          hasValue: false,
+          focused: false,
+        }
+      }
+      const info = describe(element, id, profile())
+      return {
+        connected: true,
+        rendered: info.rendered,
+        enabled: info.enabled,
+        expanded: expandedState(element, profile()),
+        checked: info.selected,
+        hasValue: hasValue(element),
+        focused: element.matches(':focus-within'),
+      }
+    },
+
+    hit(id) {
+      const element = elementOf(id)
+      const result: HitTest = { reachable: 0, point: null, coveredBy: null, coveredByApty: false }
+      if (!element) return result
+      const rect = element.getBoundingClientRect()
+      for (const y of [0.5, 0.15, 0.85]) {
+        for (const x of [0.5, 0.15, 0.85]) {
+          const found = deepestAt(rect.x + rect.width * x, rect.y + rect.height * y)
+          if (found && contains(element, found)) {
+            result.reachable++
+            result.point ??= { x, y }
+          } else if (found && !contains(found, element)) {
+            result.coveredBy ??= found.localName + (found.id ? `#${found.id}` : '')
+            result.coveredByApty ||= [...ancestors(found, true)].some(isOurs)
+          }
+        }
+      }
+      return result
+    },
+
+    propose(id) {
+      const element = elementOf(id)
+      const current = profile()
+      if (!element) return []
+      return propose(element, kindOf(element, current), { profile: current, samples: settings.samples })
+    },
+
+    problems: selector => selectorProblems(selector, profile(), settings.samples),
+
+    hostPath(id) {
+      const path: string[] = []
+      const element = elementOf(id)
+      const current = profile()
+      for (let root = element?.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+        if (isClosedHost(root.host)) return path
+        path.unshift(
+          propose(root.host, 'other', { profile: current, samples: settings.samples }, 1)[0]?.selector ??
+            root.host.localName,
+        )
+      }
+      return path
+    },
+
+    lookUp: selection => lookUp(selection, profile(), idOf),
+
+    watch(id) {
+      const element = elementOf(id)
+      if (!element) return
+      const known = watched.get(id)
+      const counts: WatchedEvents = {
+        mousedown: 0,
+        click: 0,
+        change: 0,
+        input: 0,
+        mouseover: 0,
+        contextmenu: 0,
+        enterOrSpace: 0,
+      }
+      if (known) {
+        Object.assign(known, counts)
+        return
+      }
+      watched.set(id, counts)
+      for (const type of ['mousedown', 'click', 'change', 'input', 'mouseover', 'contextmenu'] as const) {
+        element.addEventListener(type, () => counts[type]++, { capture: true, passive: true })
+      }
+      element.addEventListener(
+        'keydown',
+        event => {
+          const { key } = event as KeyboardEvent
+          if (key === 'Enter' || key === ' ') counts.enterOrSpace++
+        },
+        { capture: true, passive: true },
+      )
+    },
+
+    events: id => ({
+      ...(watched.get(id) ?? {
+        mousedown: 0,
+        click: 0,
+        change: 0,
+        input: 0,
+        mouseover: 0,
+        contextmenu: 0,
+        enterOrSpace: 0,
+      }),
+    }),
+
+    valueMatches(id, expected) {
+      const element = elementOf(id)
+      if (!element) return false
+      const shown = isField(element)
+        ? element instanceof HTMLSelectElement
+          ? (element.selectedOptions[0]?.label ?? '')
+          : ((element as HTMLInputElement).value ?? element.textContent ?? '')
+        : visibleText(element)
+      const [a, b] = [normalise(shown), normalise(expected)]
+      if (!a || !b) return a === b
+      const digits = (text: string) => text.replace(/\D/g, '').replace(/^0+/, '')
+      return a === b || a.includes(b) || (/^[\d\s]+$/.test(b) && digits(a) === digits(b))
+    },
+
+    quietFor: () => performance.now() - lastChange,
+
+    scrollList(direction) {
+      let moved = false
+      for (const element of scrollers()) {
+        const before = element.scrollTop
+        if (direction === 'start') element.scrollTop = 0
+        else element.scrollTop += Math.max(40, element.clientHeight * 0.8)
+        moved ||= Math.abs(element.scrollTop - before) > 1
+      }
+      return moved
+    },
+
+    scrollIntoView(id) {
+      elementOf(id)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+    },
+
+    frameMatches(element, selector) {
+      try {
+        return element.matches(selector)
+      } catch {
+        return false
+      }
+    },
+
+    frameSelector: element =>
+      propose(
+        element,
+        'other',
+        { profile: { ...profile(), attributePriority: ['name', 'id', 'title', 'data-testid'] }, samples: [] },
+        1,
+      )[0]?.selector ?? element.localName,
+  }
+}
+
+const host = globalThis as Host
+if (!host[KEY]) {
+  rememberClosedRoots()
+  Object.defineProperty(host, KEY, { value: createAgent(), enumerable: false })
+}

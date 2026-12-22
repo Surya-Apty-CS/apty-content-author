@@ -1,0 +1,191 @@
+<!doctype html>
+<title>Infor LN</title>
+<style>
+  body {
+    margin: 0;
+    font: 13px sans-serif;
+    display: flex;
+    height: 100vh;
+  }
+  #menu {
+    width: 230px;
+    overflow: auto;
+    border-right: 1px solid #ccc;
+  }
+  .TreeItem {
+    padding: 4px;
+    cursor: pointer;
+  }
+  .TreeItem.hover {
+    background: #def;
+  }
+  .Children {
+    padding-left: 14px;
+  }
+  #desk {
+    flex: 1;
+    position: relative;
+  }
+  .WindowBase {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+  }
+  .Row {
+    display: flex;
+    padding: 3px;
+  }
+  .Row.selected {
+    background: #cde;
+  }
+  .Row > div,
+  .Head > div {
+    width: 180px;
+  }
+  .Head {
+    display: flex;
+  }
+  .Field {
+    display: flex;
+    margin: 6px;
+    width: 420px;
+  }
+  .Field label {
+    width: 150px;
+  }
+  .BusyIndicator {
+    position: fixed;
+    inset: 0;
+    background: #fff8;
+    z-index: 99;
+  }
+</style>
+<div id="menu"></div>
+<div id="desk"></div>
+<script>
+  // Counters start somewhere else on every visit, as LN hands them out per window.
+  let counter = 1 + Math.floor(Math.random() * 90)
+  const next = () => `n${counter++}`
+  const desk = document.getElementById('desk')
+  const nowrite = new URLSearchParams(location.search).get('nowrite')
+  window.saved = 0
+
+  const tree = [
+    {
+      code: 'mtccom00000000',
+      label: 'Common',
+      items: [
+        {
+          code: 'mtccom00000003',
+          label: 'Master Data',
+          items: [{ code: 'mtccom40000001', label: 'Business Partners', open: 'list' }],
+        },
+        { code: 'mtccom00000009', label: 'Reports', items: [] },
+      ],
+    },
+    {
+      code: 'mtdsls00000000',
+      label: 'Sales',
+      items: [
+        {
+          code: 'mtdsls00000003',
+          label: 'Master Data',
+          items: [{ code: 'mtdsls40000001', label: 'Sales Offices' }],
+        },
+      ],
+    },
+  ]
+  const busy = then => {
+    const cover = Object.assign(document.createElement('div'), { className: 'BusyIndicator' })
+    document.body.append(cover)
+    setTimeout(() => {
+      cover.remove()
+      then()
+    }, 500)
+  }
+  const drawMenu = (items, into) => {
+    for (const item of items) {
+      const row = document.createElement('div')
+      row.id = `node-${item.code}`
+      row.className = item.items ? 'TreeItem Folder Collapsed' : 'TreeItem'
+      row.innerHTML = `<div class="Container"><span class="Label" aria-label="${item.label}">${item.label}</span></div>`
+      row.onmouseenter = () => row.classList.add('hover')
+      row.onmouseleave = () => row.classList.remove('hover')
+      into.append(row)
+      const children = Object.assign(document.createElement('div'), { className: 'Children', hidden: true })
+      into.append(children)
+      row.onclick = () => {
+        if (!item.items) {
+          if (item.open) busy(openList)
+          return
+        }
+        const open = row.classList.toggle('Expanded')
+        row.classList.toggle('Collapsed', !open)
+        children.hidden = !open
+        if (open && !children.childElementCount) drawMenu(item.items, children)
+      }
+    }
+  }
+  drawMenu(tree, document.getElementById('menu'))
+
+  const windowFor = (session, html) => {
+    desk.querySelectorAll('.WindowBase').forEach(old => {
+      old.style.visibility = 'hidden'
+    })
+    const win = document.createElement('div')
+    win.className = 'WindowBase FramedWindow'
+    win.style.zIndex = String(desk.childElementCount + 1)
+    win.innerHTML = `<div class="WindowTitle">${html.title}</div>${html.body}<table><tr><td id="${session}-status-td-${next()}">${session}</td></tr></table>`
+    desk.append(win)
+    return win
+  }
+
+  const partners = [
+    ['BP0001', 'Example Bikes'],
+    ['BP0002', 'Sample Steel'],
+    ['BP0003', 'Test Traders'],
+  ]
+  function openList() {
+    const s = 'tccom4100s000'
+    const cell = (row, field, text) =>
+      `<div><label id="${s}-grid-${next()}-tccom100.${field}-n${row}">${text}</label></div>`
+    const win = windowFor(s, {
+      title: 'Business Partners',
+      body: `
+      <div role="toolbar" aria-label="List actions">
+        <button id="${s}-std-edit.new-${next()}" class="ToolbarButton" title="New">New</button>
+        <button id="${s}-std-edit.delete-${next()}" class="ToolbarButton" title="Delete">Delete</button></div>
+      <div class="Head"><div>Business Partner</div><div>Name</div></div>
+      <div class="Head"><div><input id="${s}-grid-${next()}-tccom100.bpid-${next()}-filter-value" aria-label="Business Partner filter"></div>
+      <div><input id="${s}-grid-${next()}-tccom100.nama-${next()}-filter-value" aria-label="Name filter"></div></div>
+      <div class="Rows">${partners.map((p, i) => `<div class="Row">${cell(i, 'bpid', p[0])}${cell(i, 'nama', p[1])}</div>`).join('')}</div>`,
+    })
+    win.querySelectorAll('.Row').forEach(row => {
+      row.onclick = () => {
+        win.querySelectorAll('.Row').forEach(other => other.classList.remove('selected'))
+        row.classList.add('selected')
+      }
+    })
+    win.querySelector('[title="New"]').onclick = () => busy(openForm)
+    win.querySelector('[title="Delete"]').onclick = () => {
+      window.saved++
+    }
+  }
+
+  function openForm() {
+    const s = 'tccom4100s000'
+    const field = (code, label, required, extra = '') => {
+      const id = `${s}-tccom100.${code}-${next()}`
+      return `<div class="Field TextInputField"><label for="${id}">${label}</label><input id="${id}" ${extra}>${required ? '<span class="MandatoryIcon"></span>' : ''}</div>`
+    }
+    const win = windowFor(s, {
+      title: 'Business Partner',
+      body: `
+      <div role="toolbar" aria-label="Form actions"><button id="${s}-std-file.save-${next()}" class="ToolbarButton" title="Save">Save</button></div>
+      <fieldset><legend>General</legend>${field('nama', 'Name', true)}${field('seak', 'Search Key', false)}${field('stdt', 'Start Date', false, 'class="hasDatepicker"')}</fieldset>`,
+    })
+    win.querySelector('[title="Save"]').onclick = () => {
+      window.saved++
+    }
+  }
+</script>
