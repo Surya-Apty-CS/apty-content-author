@@ -225,6 +225,38 @@ describe('the last moment before a press', () => {
     expect(await app.page.locator('[data-testid="ask"]').count()).toBe(0)
   })
 
+  it('cuts a press on a doubtful control short when it becomes another one halfway', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    const pressed = await onArrival(app, "button.setAttribute('role', 'menuitem')")
+    await app.page.evaluate(() => {
+      const button = document.querySelector('[data-testid="ask"]')!
+      button.setAttribute('role', 'menuitem')
+      button.textContent = 'Post batches'
+      button.addEventListener('mousedown', () => (button.textContent = 'Release orders'))
+    })
+    const doubtful = await named(app, 'Post batches', 'menu-item')
+    expect(doubtful.info.consequence).toBe('unclear')
+    await expect(app.perform(doubtful, 'click', null)).rejects.toThrow('cut short')
+    expect((await pressed()).filter(line => /mouseup|click/.test(line))).toEqual([])
+  })
+
+  it('does not choose an option that became another one', async () => {
+    const app = await open(browser, `${apps.outer}/awkward`)
+    await app.page.evaluate(() => {
+      const button = document.querySelector('[data-testid="ask"]') as HTMLButtonElement
+      const option = document.createElement('div')
+      option.setAttribute('role', 'option')
+      option.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:40px;z-index:9;background:#fff'
+      option.onclick = () => Object.assign(window, { chosen: option.textContent })
+      option.textContent = 'Warm'
+      // Changes on its way: when the pointer comes, after it was picked from the list.
+      option.addEventListener('mousemove', () => (option.textContent = 'Delete'), { once: true })
+      button.onclick = () => document.body.append(option)
+    })
+    await expect(app.perform(await named(app, 'Ask'), 'select', 'Warm')).rejects.toThrow('nothing was done')
+    expect(await app.page.evaluate('window.chosen')).toBeUndefined()
+  })
+
   it('holds back a press that comes too late, once', async () => {
     const app = await open(browser, `${apps.outer}/awkward`)
     const pressed = await onArrival(app, '')

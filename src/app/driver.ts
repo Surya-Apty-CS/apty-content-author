@@ -509,8 +509,16 @@ export class AppDriver {
       await this.page.keyboard.press('Escape')
       throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
     }
-    const point = await this.aim(option)
-    await this.press(await this.exactly(option), () => this.page.mouse.click(point.x, point.y))
+    const chosen = await this.exactly(option)
+    if (
+      normalise(chosen.info.label) !== normalise(value) ||
+      chosen.info.kind !== option.info.kind ||
+      chosen.info.consequence !== option.info.consequence
+    ) {
+      throw new AuthoringError(`The choice "${value}" changed before it could be made.`, 'Try again.')
+    }
+    const point = await this.aim(chosen)
+    await this.press(chosen, () => this.page.mouse.click(point.x, point.y))
   }
 
   /** Fields sometimes drop or rewrite what was typed, so the result is read back. */

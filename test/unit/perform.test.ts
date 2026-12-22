@@ -77,6 +77,20 @@ describe('acting on the application', () => {
     expect(perform).not.toHaveBeenCalled()
   })
 
+  it('approves what the person was asked about, not what is there after the answer', async () => {
+    const now: Partial<ElementInfo> = { label: 'One', consequence: 'unclear', fingerprint: 'one' }
+    const { run, step, target } = runWith(now)
+    const titles: string[] = []
+    run.context.human.ask = async ({ title }) => {
+      titles.push(title)
+      Object.assign(now, { label: 'Two', fingerprint: 'two' })
+      return 'go'
+    }
+    await expect(run.perform(step, target)).rejects.toThrow('changed before it could be pressed')
+    await run.perform(step, target)
+    expect(titles.map(title => title.split('"')[1])).toEqual(['One', 'Two'])
+  })
+
   it('leaves it alone when the person does not allow it', async () => {
     const { run, perform, step, target } = runWith(
       { label: '', consequence: 'unclear' },

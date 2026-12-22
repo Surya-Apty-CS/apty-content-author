@@ -8,6 +8,7 @@ import {
   AuthoringError,
   StoppedError,
   type CheckResult,
+  type ElementInfo,
   type Outcome,
   type StepState,
 } from '../core/types.js'
@@ -64,6 +65,8 @@ const isRetriable = (error: unknown): error is Error =>
   error instanceof AuthoringError ||
   isGone(error) ||
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
+
+const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, info.fingerprint].join(' ')
 
 /** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
 export class RunState {
@@ -134,12 +137,6 @@ export class RunState {
     return answer
   }
 
-  private async approvalOf({ frame, info }: Target): Promise<string> {
-    const exact = await this.context.app.frames.call(frame, 'describe', info.id)
-    if (!exact) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
-    return [exact.kind, exact.consequence, exact.fingerprint].join(' ')
-  }
-
   private async judged(step: PlanStep, target: Target): Promise<Verdict> {
     const { app, config } = this.context
     const { profileId } = await app.frames.call(target.frame, 'summary')
@@ -150,13 +147,18 @@ export class RunState {
       pageUrl: app.page.url(),
       allowedHosts: config.application.allowedHosts,
     })
-    return verdict.kind === 'ask' && this.approved.get(step.id) === (await this.approvalOf(target))
+    return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(target.info)
       ? { kind: 'allow' }
       : verdict
   }
 
   /** Whether a step may be carried out. Where the gate has doubts, a person decides. */
-  async permit(step: PlanStep, target: Target): Promise<boolean> {
+  async permit(step: PlanStep, found: Target): Promise<boolean> {
+    // One reading serves the verdict, the question and the approval, so all three are about the same control.
+    const exact = await this.context.app.frames.call(found.frame, 'describe', found.info.id)
+    // A menu can have closed. It is judged by what was seen, and again when it is open for the press.
+    const info = exact ? { ...exact, label: exact.isRecordData ? found.info.label : exact.label } : found.info
+    const target = { frame: found.frame, info }
     const verdict = await this.judged(step, target)
     if (verdict.kind === 'allow') return true
     if (verdict.kind === 'refuse') throw new AuthoringError(verdict.reason)
@@ -164,8 +166,6 @@ export class RunState {
       this.note(step.id, `${verdict.reason} It is captured and never pressed.`)
       return false
     }
-    // Taken before the question: the answer is about what the person was asked.
-    const about = await this.approvalOf(target)
     const answer = await this.ask({
       stepId: step.id,
       title: verdict.reason,
@@ -177,7 +177,7 @@ export class RunState {
       ],
     })
     if (answer === 'stop') throw new StoppedError()
-    if (answer === 'go') this.approved.set(step.id, about)
+    if (answer === 'go' && exact) this.approved.set(step.id, approvalOf(info))
     return answer === 'go'
   }
 

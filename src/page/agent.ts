@@ -255,9 +255,13 @@ function createAgent(): PageAgent {
     if (!found) return true
     const current = profile()
     if (element && contains(element, found)) {
+      if (pressedInstead(found, element, current) === 'doubtful') return false
+      if (consequence(element, current) !== expected?.consequence) return false
+      // A harmless control may rename itself while pressed. One that a person allowed must stay what it was.
       return (
-        consequence(element, current) === expected?.consequence &&
-        pressedInstead(found, element, current) !== 'doubtful'
+        expected.consequence === 'none' ||
+        !element.isConnected ||
+        describeExactly(element, idOf(element), current).fingerprint === expected.fingerprint
       )
     }
     for (const node of ancestors(found, true)) {
