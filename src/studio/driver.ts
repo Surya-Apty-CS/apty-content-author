@@ -254,16 +254,22 @@ export class StudioDriver {
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.hostPage.mouse.move(x - 2, y - 2)
       await this.hostPage.mouse.click(x, y)
-      const added = await poll(async () => (await this.stepCount()) - before || null, {
-        timeout: 5_000,
-        signal: this.signal,
-      })
+      const started = Date.now()
+      // A pick that was taken pauses capturing. While Studio still says it is capturing, none was.
+      const added = await poll(
+        async () => {
+          const more = (await this.stepCount()) - before
+          if (more) return more
+          return Date.now() - started > 1_500 && (await this.captureStatus()) === CAPTURING ? 'missed' : null
+        },
+        { timeout: 5_000, interval: 50, signal: this.signal },
+      )
       if (added === 1) {
         await this.pause()
         await this.hostPage.mouse.move(1, 1)
         return
       }
-      if (added) throw new AuthoringError(`One pick added ${added} steps in Studio.`)
+      if (added && added !== 'missed') throw new AuthoringError(`One pick added ${added} steps in Studio.`)
     }
     throw new AuthoringError('Studio did not take the pick.', 'Look for a message from Studio on the screen.')
   }
@@ -309,11 +315,16 @@ export class StudioDriver {
     })
   }
 
-  private async closeStep(): Promise<void> {
+  /** `changed` is false when nothing was entered: "Done" then stays grey for good, so waiting for it is idle. */
+  private async closeStep(changed = true): Promise<void> {
     const done = this.shown(MARKERS.workflow.stepDone)
     if (!(await done.isVisible().catch(() => false))) return
     // Studio notices changes with a delay, and "Done" stays grey until it has.
-    const ready = await poll(() => done.isEnabled(), { timeout: 2_500, signal: this.signal })
+    const ready = await poll(() => done.isEnabled(), {
+      timeout: changed ? 2_500 : 0,
+      interval: 50,
+      signal: this.signal,
+    })
     await (ready ? done : this.shown(MARKERS.form.close)).click({ timeout: this.timing.action })
     await this.until(
       'the step settings are closed',
@@ -334,20 +345,32 @@ export class StudioDriver {
   async configureStep(order: number, settings: StepSettings): Promise<void> {
     await this.openStep(order)
     await this.tab('general')
-    await this.at(MARKERS.workflow.stepName).fill(settings.name, { timeout: this.timing.action })
-    await this.setText(settings.text)
-    await this.setTrigger(settings.trigger)
+    let changed = false
+    const name = this.at(MARKERS.workflow.stepName)
+    if ((await name.inputValue({ timeout: this.timing.action })) !== settings.name) {
+      await name.fill(settings.name, { timeout: this.timing.action })
+      changed = true
+    }
+    changed = (await this.setText(settings.text)) || changed
+    changed = (await this.setTrigger(settings.trigger)) || changed
     await this.tab('settings')
-    await this.at(MARKERS.workflow.optional)
-      .locator('input[type="checkbox"]')
-      .first()
-      .setChecked(settings.optional, { timeout: this.timing.action, force: true })
-    await this.closeStep()
+    const optional = this.at(MARKERS.workflow.optional).locator('input[type="checkbox"]').first()
+    if ((await optional.isChecked({ timeout: this.timing.action })) !== settings.optional) {
+      await optional.setChecked(settings.optional, { timeout: this.timing.action, force: true })
+      changed = true
+    }
+    await this.closeStep(changed)
   }
 
-  private async setText(text: string): Promise<void> {
+  /** Each setter tells whether there was anything to change. */
+  private async setText(text: string): Promise<boolean> {
     const field = this.popup.locator(STEP_TEXT).filter({ visible: true }).first()
     const editable = field.locator('[contenteditable="true"]').first()
+    if (
+      (await editable.isVisible().catch(() => false)) &&
+      squash((await editable.textContent()) ?? '') === squash(text)
+    )
+      return false
     const written = await poll(
       async () => {
         if (!(await editable.isVisible().catch(() => false)))
@@ -362,11 +385,13 @@ export class StudioDriver {
       { timeout: this.timing.action, interval: 400, signal: this.signal },
     )
     if (!written) throw new AuthoringError('Studio did not keep the step text.')
-    // The editor hands its text on after a pause; closing sooner loses it.
-    await sleep(700, this.signal)
+    // The editor hands its text on after a pause, or when it is left; closing sooner loses it.
+    await editable.blur()
+    await sleep(200, this.signal)
+    return true
   }
 
-  private async setTrigger(trigger: Trigger): Promise<void> {
+  private async setTrigger(trigger: Trigger): Promise<boolean> {
     const tiles = this.popup.getByRole('group', { name: 'Advance on', exact: true }).getByRole('button')
     await this.until('the "Advance on" choices are shown', async () => (await tiles.count()) > 0)
     const wanted = TRIGGER_LABELS[trigger]
@@ -383,6 +408,7 @@ export class StudioDriver {
     for (const [index, { on }] of states.entries()) {
       if (on && index !== target) await tiles.nth(index).click({ timeout: this.timing.action })
     }
+    return states.some(({ on }, index) => on !== (index === target))
   }
 
   /** Corrects the selector of a picked element. The picking method stays, and with it the frame and screen. */

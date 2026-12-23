@@ -23,6 +23,8 @@ let query = ''
 let flow = null
 let dirty = false
 let open = null
+// The form keeps comparing with what it was opened with, also after a change of tab.
+let opened = ''
 let tab = 'general'
 let menu = null
 let editor = null
@@ -126,6 +128,7 @@ const screens = {
             'data-qa': `${W}step-node`,
             onclick: () => {
               open = index
+              opened = JSON.stringify(step)
               tab = 'general'
               screen = 'step'
               draw()
@@ -209,7 +212,6 @@ const screens = {
   },
   step: () => {
     const step = flow.steps[open]
-    const before = JSON.stringify(step)
     const done = button(`${W}step-settings-continue-button`, 'Done', () => {
       screen = 'canvas'
       draw()
@@ -217,10 +219,10 @@ const screens = {
     const touched = () => {
       change()
       setTimeout(() => {
-        done.disabled = JSON.stringify(step) === before
+        done.disabled = JSON.stringify(step) === opened
       }, 300)
     }
-    done.disabled = true
+    done.disabled = JSON.stringify(step) === opened
     const name = el('input', {
       'data-qa': `${W}step-settings-name-input`,
       oninput: event => {
@@ -231,11 +233,21 @@ const screens = {
     name.value = step.locales[0].name
     const text = el('div', {
       contenteditable: 'true',
-      oninput: event => {
-        step.locales[0].contentHTML = `<p>${event.target.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`
-        touched()
+      oninput: () => {
+        clearTimeout(handingOn)
+        handingOn = setTimeout(handOn, 500)
       },
+      onblur: () => handOn(),
     })
+    let handingOn = null
+    const handOn = () => {
+      clearTimeout(handingOn)
+      if (!text.isConnected) return
+      const html = `<p>${text.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`
+      if (html === step.locales[0].contentHTML) return
+      step.locales[0].contentHTML = html
+      touched()
+    }
     text.innerHTML = step.locales[0].contentHTML
     const tiles = Object.entries(TILES).map(([id, label]) =>
       el(
