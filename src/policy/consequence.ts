@@ -18,6 +18,14 @@ const FINAL_WORDS = [
   .flatMap(line => line.split(' '))
   .map(normalise)
 
+/** Only storing. Not approving, posting, sending or deleting, and not "Save and" anything. */
+const SAVE_WORDS = new Set(
+  'save|speichern|enregistrer|sauvegarder|guardar|grabar|salvar|gravar|salva|opslaan|spara|gem|lagre|tallenna|zapisz|uloz|mentes|kaydet|сохранить|保存|儲存|저장'
+    .split('|')
+    .map(normalise),
+)
+const SAVE_CODE = /(?:^|\.)save$/
+
 const FINAL_WORDS_CJK = [
   '保存',
   '削除',
@@ -61,6 +69,15 @@ export type Pressable = Pick<
 
 export const isFinalWord = (label: string): boolean =>
   FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
+
+/** The one final control a person can allow to be pressed, once per run. */
+export function isPlainSave(info: Pressable, profile: AppProfile): boolean {
+  if (info.kind !== 'button' || BORROWED.has(info.labelSource) || !SAVE_WORDS.has(normalise(info.label)))
+    return false
+  const code = info.code?.toLowerCase() ?? ''
+  const isKnown = profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))
+  return !isKnown || SAVE_CODE.test(code)
+}
 
 const SEVERITY: Record<Consequence, number> = { none: 0, unclear: 1, final: 2 }
 export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] > SEVERITY[b]

@@ -1,4 +1,4 @@
-import type { PlanStep } from '../../src/core/plan.js'
+import { DraftStepSchema, type DraftStep, type PlanStep } from '../../src/core/plan.js'
 import type { ElementInfo } from '../../src/core/types.js'
 
 export const info = (changes: Partial<ElementInfo> = {}): ElementInfo => ({
@@ -43,5 +43,12 @@ export const planStep = (changes: Partial<PlanStep> = {}): PlanStep => ({
   text: 'Click New.',
   optional: false,
   final: false,
+  origin: 'procedure',
+  reason: null,
+  proposedData: null,
   ...changes,
 })
+
+/** A step as an AI drafts it. */
+export const draftStep = (changes: Partial<DraftStep> = {}): DraftStep =>
+  DraftStepSchema.parse(planStep(changes))

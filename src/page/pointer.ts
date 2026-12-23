@@ -1,7 +1,14 @@
+interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface PointerPlace {
   x: number
   y: number
-  box: { x: number; y: number; width: number; height: number } | null
+  box: Rect | null
   milliseconds: number
 }
 
@@ -14,10 +21,8 @@ const style = (element: HTMLElement | SVGElement, values: Record<string, string>
 }
 
 /** Takes no clicks, and carries a name that every reader here and Studio's own lookup pass over. */
-export function showPointer({ x, y, box, milliseconds }: PointerPlace): void {
+function overlay(): { host: HTMLElement; root: ShadowRoot } {
   hidePointer()
-  const from = last ?? { x: innerWidth / 2, y: innerHeight / 2 }
-  last = { x, y }
   const host = document.createElement(NAME)
   host.setAttribute('aria-hidden', 'true')
   style(host, {
@@ -27,23 +32,54 @@ export function showPointer({ x, y, box, milliseconds }: PointerPlace): void {
     'z-index': '2147483647',
     'pointer-events': 'none',
   })
-  const root = host.attachShadow({ mode: 'open' })
-  if (box) {
-    const frame = document.createElement('div')
-    style(frame, {
-      position: 'fixed',
-      left: `${box.x - 4}px`,
-      top: `${box.y - 4}px`,
-      width: `${box.width + 8}px`,
-      height: `${box.height + 8}px`,
-      'box-sizing': 'border-box',
-      border: '2px solid #c2410c',
-      'border-radius': '6px',
-      'box-shadow': '0 0 0 2px #fff',
+  return { host, root: host.attachShadow({ mode: 'open' }) }
+}
+
+function frameAround(box: Rect, number: number | null = null): HTMLElement {
+  const frame = document.createElement('div')
+  style(frame, {
+    position: 'fixed',
+    left: `${box.x - 4}px`,
+    top: `${box.y - 4}px`,
+    width: `${box.width + 8}px`,
+    height: `${box.height + 8}px`,
+    'box-sizing': 'border-box',
+    border: '2px solid #c2410c',
+    'border-radius': '6px',
+    'box-shadow': '0 0 0 2px #fff',
+    'pointer-events': 'none',
+  })
+  if (number !== null) {
+    const badge = document.createElement('span')
+    badge.textContent = String(number)
+    style(badge, {
+      position: 'absolute',
+      left: '-2px',
+      top: '-22px',
+      padding: '0 7px',
+      background: '#c2410c',
+      color: '#fff',
+      font: '600 13px/20px system-ui, sans-serif',
+      'border-radius': '4px',
       'pointer-events': 'none',
     })
-    root.append(frame)
+    frame.append(badge)
   }
+  return frame
+}
+
+/** Numbered frames around the controls a person has to choose between. */
+export function showFrames(boxes: ReadonlyArray<Rect | null>): void {
+  const { host, root } = overlay()
+  for (const [index, box] of boxes.entries()) if (box) root.append(frameAround(box, index + 1))
+  document.documentElement.append(host)
+}
+
+export function showPointer({ x, y, box, milliseconds }: PointerPlace): void {
+  const { host, root } = overlay()
+  const from = last ?? { x: innerWidth / 2, y: innerHeight / 2 }
+  last = { x, y }
+  if (box) root.append(frameAround(box))
   const arrow = document.createElementNS(SVG, 'svg')
   arrow.setAttribute('viewBox', '0 0 24 24')
   const shape = document.createElementNS(SVG, 'path')

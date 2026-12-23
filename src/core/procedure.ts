@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
+import { squash } from './text.js'
 import { AuthoringError } from './types.js'
 
 const MAX_LENGTH = 60_000
+const MAX_WISH = 600
 
 async function readPdf(data: Uint8Array): Promise<string> {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
@@ -38,10 +40,24 @@ export async function readProcedure(path: string): Promise<string> {
   }
 }
 
+/** Invisible characters can carry instructions a person reviewing the text would never see. */
+export const visibleOnly = (text: string): string =>
+  text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu, '')
+
+/** What someone wants a workflow for, in a sentence or two. */
+export function cleanWish(text: string): string {
+  const clean = squash(visibleOnly(text))
+  if (clean.split(' ').length < 2) {
+    throw new AuthoringError('Say in a sentence what the workflow should show.')
+  }
+  if (clean.length > MAX_WISH) {
+    throw new AuthoringError('That is long for a wish.', 'Give it as a procedure instead.')
+  }
+  return clean
+}
+
 export function cleanProcedure(text: string): string {
-  const clean = text
-    // Invisible characters can carry instructions a person reviewing the text would never see.
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu, '')
+  const clean = visibleOnly(text)
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

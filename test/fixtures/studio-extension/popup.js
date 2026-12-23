@@ -266,6 +266,28 @@ const screens = {
         label,
       ),
     )
+    const auto = toggle('studio-popup-common-auto-positioning-checkbox', step.autoPosition, on => {
+      step.autoPosition = on
+      touched()
+    })
+    const dots = ['TOP', 'BOTTOM', 'LEFT', 'RIGHT'].map(side =>
+      el(
+        'div',
+        {
+          role: 'button',
+          'aria-label': side,
+          'aria-pressed': String(step.toolPosition === side),
+          'data-qa': `studio-popup-common-preset-position-dot-${side}`,
+          onclick: event => {
+            step.toolPosition = side
+            for (const dot of event.target.parentNode.children)
+              dot.setAttribute('aria-pressed', String(dot === event.target))
+            touched()
+          },
+        },
+        '○',
+      ),
+    )
     const code = el('div', { class: 'cm-content', contenteditable: 'true' })
     code.textContent = step.element.pickedSelector
     return [
@@ -289,6 +311,8 @@ const screens = {
             name,
             el('div', { id: 'wrapper-workflow-step-studio-popup-rte-1' }, text),
             el('div', { role: 'group', 'aria-label': 'Advance on' }, ...tiles),
+            auto,
+            el('div', {}, ...dots),
             button(`${E}edit-selector-button`, 'Edit selector', () => {
               editor = true
               draw()
@@ -428,6 +452,12 @@ function stopPreview() {
   draw()
 }
 
+// Studio works with the tab in front. When another one comes forward, a preview is over.
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  if (!preview || tabId === hostTab) return
+  const { url } = await chrome.tabs.get(tabId)
+  if (/^https?:|^about:/.test(url)) stopPreview()
+})
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.tab?.id !== hostTab) return
   if (message.type === 'hello') {
@@ -456,6 +486,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         stepType: 'ATTACHED',
         advanceOn: ['CLICK_NEXT'],
         enableOptional: false,
+        autoPosition: true,
+        toolPosition: 'BOTTOM',
         locales: [{ name: message.label || 'Step', contentHTML: '<p>Click here</p>' }],
         element: message.element,
       })

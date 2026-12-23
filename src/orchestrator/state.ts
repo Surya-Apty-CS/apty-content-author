@@ -5,7 +5,7 @@ import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { LiveEvent } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import type { PlanStep } from '../core/plan.js'
+import type { Plan, PlanStep } from '../core/plan.js'
 import {
   AuthoringError,
   StoppedError,
@@ -16,10 +16,12 @@ import {
   type WatchedEvents,
 } from '../core/types.js'
 import { isGone } from '../app/frames.js'
+import { isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
 import type { StepSettings, StudioDriver } from '../studio/driver.js'
 import type { StoredWorkflow } from '../studio/stored.js'
+import type { Conversation } from './corrections.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 
 /** A captured step while it is being worked on. */
@@ -32,13 +34,12 @@ export interface Work {
   captureOnly: boolean
   /** What the element received when the step was carried out. */
   events: WatchedEvents | null
-  /** Carrying it out led to another screen. */
-  left: boolean
 }
 
 export interface RunListener {
   step(record: StepRecord): void
   phase(text: string): void
+  plan?(plan: Plan): void
   live?(event: LiveEvent): void
 }
 
@@ -52,6 +53,7 @@ export interface RunContext {
   signal: AbortSignal
   listener: RunListener
   control?: RunControl
+  conversation?: Conversation
 }
 
 export const freshRecord = (stepId: string): StepRecord => ({
@@ -90,6 +92,14 @@ export class RunState {
   /** Step IDs in Studio's order. */
   readonly captured: string[] = []
   stored: StoredWorkflow | null = null
+  /** The step being worked on. */
+  currentId: string | null = null
+  /** Captured steps that belong to another control, whose screen is gone. The preview gets there again. */
+  readonly toRetarget = new Set<string>()
+  /** Allowed at most once per run, and spent before the press: a press that went wrong is not repeated. */
+  saveSpent = false
+  /** Whether the application's type in Apty was looked at. Once per run is enough. */
+  presetSettled = false
   waited = 0
   questions = 0
   /** What a person allowed although the gate had doubts: for each step, this one control and doubt. */
@@ -112,6 +122,20 @@ export class RunState {
     this.context.ledger.write({ type: 'step', record })
     this.context.listener.step(record)
     return record
+  }
+
+  /** The plan as it is from now on: a person corrected it, or the screen made a step necessary. */
+  changePlan(plan: Plan, { stepId, origin, text }: { stepId: string; origin: string; text: string }): void {
+    this.context.ledger.changePlan(plan)
+    for (const { id } of plan.steps) if (!this.records.has(id)) this.records.set(id, freshRecord(id))
+    this.say({ type: 'plan-changed', stepId, origin, text })
+    this.context.listener.plan?.(plan)
+  }
+
+  /** Gives the captured steps their numbers in Studio again after one was taken out. */
+  renumber(): void {
+    for (const [index, id] of this.captured.entries())
+      if (this.record(id).order !== index + 1) this.update(id, { order: index + 1 })
   }
 
   say(event: LiveEvent): void {
@@ -189,7 +213,12 @@ export class RunState {
     return { option: answer, text }
   }
 
-  private async judged(step: PlanStep, target: Target): Promise<Verdict> {
+  /** Whether the gate would let a step through as it is now. Asks nobody. */
+  verdictOn(step: PlanStep, target: Target): Promise<Verdict> {
+    return this.judged(step, target)
+  }
+
+  private async judged(step: PlanStep, target: Target, saveAllowed = false): Promise<Verdict> {
     const { app, config } = this.context
     const { profileId } = await app.frames.call(target.frame, 'summary')
     const verdict = judge({
@@ -198,6 +227,7 @@ export class RunState {
       profile: getProfile(profileId, config.profiles),
       pageUrl: app.page.url(),
       allowedHosts: config.application.allowedHosts,
+      saveAllowed,
     })
     return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(target.info)
       ? { kind: 'allow' }
@@ -253,6 +283,48 @@ export class RunState {
     })
   }
 
+  /** Whether this is a plain "Save" that the settings let a person allow, and none was pressed yet. */
+  async canSaveOnce(target: Target): Promise<boolean> {
+    const { app, config } = this.context
+    if (config.application.allowSave !== 'once' || this.saveSpent) return false
+    const { profileId } = await app.frames.call(target.frame, 'summary')
+    return isPlainSave(target.info, getProfile(profileId, config.profiles))
+  }
+
+  /**
+   * The one press of a final control there is. A person allows it for this button, at this moment, and it is
+   * spent before it happens. Nothing here tries again.
+   */
+  async saveOnce(step: PlanStep, target: Target): Promise<boolean> {
+    const { app } = this.context
+    if (!(await this.canSaveOnce(target))) return false
+    const live = await app.show(target)
+    const info = await app.frames.call(live.frame, 'describe', live.info.id)
+    if (!info || !(await this.canSaveOnce({ frame: live.frame, info }))) return false
+    const answer = await this.ask({
+      stepId: step.id,
+      title: `Press "${info.label}" once on the test system?`,
+      detail:
+        'It stores a record there. The steps after it need the screen that follows. It is pressed one time in this run, now, and never again.',
+      options: [
+        { id: 'press', label: `Press "${info.label}" once` },
+        { id: 'leave', label: 'Do not press it' },
+        { id: 'stop', label: 'Stop the run' },
+      ],
+    })
+    if (answer === 'stop') throw new StoppedError()
+    if (answer !== 'press') return false
+    const allowed = approvalOf(info)
+    this.saveSpent = true
+    this.note(step.id, `"${info.label}" was allowed once by a person.`)
+    await app.perform(live, 'click', null, async now => {
+      const verdict = await this.judged(step, now, true)
+      if (approvalOf(now.info) !== allowed || verdict.kind !== 'allow')
+        throw new AuthoringError(`"${info.label}" changed before it could be pressed, so it was not pressed.`)
+    })
+    return true
+  }
+
   assertInside(step: PlanStep): void {
     const { app, config } = this.context
     if (hostAllowed(app.page.url(), config.application.allowedHosts)) return
@@ -260,6 +332,12 @@ export class RunState {
       `"${step.label}" led out of the application.`,
       'If that place belongs to it, add its host to "application.allowedHosts".',
     )
+  }
+
+  /** What a person did in the meantime can be why something failed. */
+  private async wasHandedOver(): Promise<boolean> {
+    await this.control.hold()
+    return this.control.takeHandedOver()
   }
 
   /**
@@ -278,7 +356,7 @@ export class RunState {
         return 'ok'
       } catch (error) {
         if (this.context.signal.aborted) throw new StoppedError()
-        if (error instanceof HandedBack) {
+        if (error instanceof HandedBack || (isRetriable(error) && (await this.wasHandedOver()))) {
           this.doing(stepId, 'Looking at the screen again', 'You had the application in the meantime.')
           await this.context.app.settle(5_000)
           if ((await onReturn?.()) === 'done') return 'done'

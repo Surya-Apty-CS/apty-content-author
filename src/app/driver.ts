@@ -1,6 +1,6 @@
 import type { Dialog, Download, Frame, Page } from 'playwright'
 import { RunControl } from '../core/control.js'
-import type { LiveEvent, Speed } from '../core/live.js'
+import type { Box, LiveEvent, Speed } from '../core/live.js'
 import { normalise, similarity } from '../core/text.js'
 import type {
   ActionKind,
@@ -19,6 +19,11 @@ import { frameDepth, frameLabel, FrameSet, isGone } from './frames.js'
 export interface Target {
   frame: Frame
   info: ElementInfo
+}
+
+export interface Marked {
+  target: Target
+  box: Box | null
 }
 
 export interface Screen {
@@ -427,6 +432,42 @@ export class AppDriver {
     } finally {
       await this.clearPointer()
     }
+  }
+
+  /** Where controls are on the window, with a numbered frame around each until `clearPointer`. */
+  async mark(targets: readonly Target[]): Promise<Marked[]> {
+    const { width, height } = await this.windowSize()
+    const rects = await Promise.all(
+      targets.map(async ({ frame, info }) => {
+        const handle = await this.frames.handle(frame, info.id).catch(() => null)
+        const box = (await handle?.boundingBox().catch(() => null)) ?? null
+        return box && box.x < width && box.y < height && box.x + box.width > 0 && box.y + box.height > 0
+          ? box
+          : null
+      }),
+    )
+    if (this.live.pointer === 'page' && targets.length > 0)
+      await this.frames.call(this.page.mainFrame(), 'framed', rects)
+    return targets.map((target, index) => {
+      const box = rects[index] ?? null
+      return {
+        target,
+        box: box && {
+          x: box.x / width,
+          y: box.y / height,
+          width: box.width / width,
+          height: box.height / height,
+        },
+      }
+    })
+  }
+
+  /** What tells one screen of the application from another, as far as anything does. */
+  async screenKey(): Promise<string> {
+    const { main } = await this.screen()
+    const { origin, pathname, hash } = new URL(this.page.url())
+    const { heading, title, screenToken } = main.summary
+    return JSON.stringify([origin, pathname, hash, main.frame.url(), heading, title, screenToken])
   }
 
   /** Nothing of ours may be on the page while something is captured, tested or judged. */

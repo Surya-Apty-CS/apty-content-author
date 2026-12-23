@@ -1,5 +1,5 @@
 import type { Page } from 'playwright'
-import type { Assistant } from '../ai/assistant.js'
+import { remembering, type Assistant } from '../ai/assistant.js'
 import { AppDriver, DEFAULT_TIMING } from '../app/driver.js'
 import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
@@ -10,9 +10,11 @@ import { reviewPlan, sampleValues } from '../core/plan.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import { poll } from '../core/wait.js'
 import { hostAllowed } from '../policy/gate.js'
+import { chooseTrigger } from '../checker/trigger.js'
 import { DEFAULT_STUDIO_TIMING, StudioDriver } from '../studio/driver.js'
 import { Author } from './author.js'
-import type { Human } from './human.js'
+import type { Conversation } from './corrections.js'
+import type { Human, HumanQuestion } from './human.js'
 import { previewAll } from './preview.js'
 import { sameControl } from './target.js'
 import { outcomeOf, RunState, type RunListener } from './state.js'
@@ -30,6 +32,8 @@ export interface RunOptions {
   /** Without one, the run can be stopped by `signal` and by nothing else. */
   control?: RunControl
   speed?: () => Speed
+  /** What a person types while the run goes on. */
+  conversation?: Conversation
   /** Shows the application to the person while the run goes on. */
   onPage?: (page: Page) => Promise<void>
 }
@@ -47,9 +51,19 @@ export interface RunResult {
     questions: number
     blockedPublishes: number
   }
+  studioVersion: string
 }
 
 const SIGN_IN = 10 * 60_000
+const SECOND_TAB: HumanQuestion = {
+  stepId: null,
+  title: 'Two tabs show the application',
+  detail: 'Apty can take the wrong one. If you opened the second tab yourself, it may hold work of yours.',
+  options: [
+    { id: 'close', label: 'Close the second tab' },
+    { id: 'keep', label: 'Leave it open' },
+  ],
+}
 
 async function waitForApplication(page: Page, options: RunOptions): Promise<void> {
   const { config, human } = options
@@ -72,8 +86,11 @@ async function waitForApplication(page: Page, options: RunOptions): Promise<void
   }
 }
 
-/** Takes the application back to where a saved draft ends, by doing its steps once more. */
-async function catchUp(run: RunState): Promise<number> {
+/**
+ * Takes the application back to where a saved draft ends, by doing its steps once more. Returns the steps that
+ * are done with.
+ */
+async function catchUp(run: RunState): Promise<Set<string>> {
   const { ledger, studio, app } = run.context
   const before = ledger.steps()
   const { steps } = ledger.plan
@@ -81,7 +98,7 @@ async function catchUp(run: RunState): Promise<number> {
     const record = before.get(id)
     return record?.order != null && ['saved', 'previewed'].includes(record.state)
   })
-  if (saved.length === 0) return 0
+  if (saved.length === 0) return new Set()
   const stored = await studio.reopen(ledger.plan.workflowName)
   const kept = saved.filter((step, index) => stored.steps[index]?.name === step.name)
   if (kept.length !== saved.length) {
@@ -93,7 +110,8 @@ async function catchUp(run: RunState): Promise<number> {
   for (let order = stored.steps.length; order > saved.length; order--) await studio.deleteStep(order)
   run.stored = stored
 
-  for (const step of steps.slice(0, steps.indexOf(saved.at(-1)!) + 1)) {
+  const settled = steps.slice(0, steps.indexOf(saved.at(-1)!) + 1)
+  for (const step of settled) {
     const record = before.get(step.id)
     if (record) run.records.set(step.id, record)
     if (!record || record.order === null || !saved.includes(step)) continue
@@ -116,16 +134,65 @@ async function catchUp(run: RunState): Promise<number> {
     }
     if (!record.performed) continue
     if (info.expanded === true && step.action === 'click') continue
-    if (!(await run.permit(step, { frame: hit.frame, info }))) continue
-    await run.attempt(
-      step.id,
-      `"${step.name}" could not be carried out`,
-      () => run.perform(step, { frame: hit.frame, info }),
-      { byHand: true, retries: 0 },
-    )
+    const target = { frame: hit.frame, info }
+    const permitted = await run.permit(step, target)
+    // With this, the step can still be corrected.
+    run.work.set(step.id, {
+      step,
+      target,
+      proof: null,
+      settings: {
+        name: step.name,
+        text: step.text,
+        trigger: record.trigger ?? chooseTrigger(step.action, info, null),
+        optional: step.optional,
+      },
+      captureOnly: !permitted,
+      events: null,
+    })
+    if (!permitted) {
+      // It was pressed in the run before, by the one permission there is.
+      run.saveSpent = true
+      const answer = await run.ask({
+        stepId: step.id,
+        title: `"${step.label}" was pressed once and is not pressed again`,
+        detail: 'Bring the application to the screen that follows it, then go on.',
+        options: [
+          { id: 'done', label: 'It is there now, go on' },
+          { id: 'stop', label: 'Stop the run' },
+        ],
+      })
+      if (answer === 'stop') throw new StoppedError()
+      continue
+    }
+    await run.attempt(step.id, `"${step.name}" could not be carried out`, () => run.perform(step, target), {
+      byHand: true,
+      retries: 0,
+    })
     run.assertInside(step)
   }
-  return steps.indexOf(saved.at(-1)!) + 1
+  return new Set(settled.map(({ id }) => id))
+}
+
+/** For a wish, nobody has seen the finished steps yet: the outline was a guess at what the screens showed. */
+async function approveSteps(run: RunState): Promise<void> {
+  const { ledger } = run.context
+  const list = ledger.plan.steps
+    .filter(({ id }) => run.captured.includes(id))
+    .map(({ name, text, origin }, index) => {
+      const added = origin === 'screen' ? ' (added on the way)' : ''
+      return `${index + 1}. ${name}${added}: ${text}`
+    })
+  const answer = await run.ask({
+    stepId: null,
+    title: 'Are these the right steps?',
+    detail: `${list.join('\n')}\n\nType what should be different, or let me play it back.`,
+    options: [
+      { id: 'go', label: 'Yes, play it back' },
+      { id: 'stop', label: 'Stop the run' },
+    ],
+  })
+  if (answer === 'stop') throw new StoppedError()
 }
 
 /** One whole run: from an approved plan to a checked draft. It never publishes. */
@@ -164,7 +231,11 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
     await studio.waitForSignIn()
     await studio.chooseApplication(config.studio.application)
     const isApplication = (url: string) => hostAllowed(url, config.application.allowedHosts)
-    const page = await studio.adoptHost(isApplication, tab => waitForApplication(tab, options))
+    const page = await studio.adoptHost(
+      isApplication,
+      tab => waitForApplication(tab, options),
+      async () => (await human.ask(SECOND_TAB, signal)) === 'close',
+    )
 
     const app = new AppDriver(
       page,
@@ -194,23 +265,30 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       ledger,
       studio,
       app,
-      assistant: options.assistant,
+      assistant: options.assistant && remembering(options.assistant),
       human,
       signal,
       listener,
       control,
+      ...(options.conversation ? { conversation: options.conversation } : {}),
     })
+    const state = run
+    options.conversation?.attach({ plan: () => ledger.plan, currentId: () => state.currentId })
 
-    let from = 0
-    if (options.resume) from = await catchUp(run)
-    if (from === 0 && (await studio.nameIsTaken(ledger.plan.workflowName))) {
+    const handled = options.resume ? await catchUp(run) : new Set<string>()
+    if (handled.size === 0 && (await studio.nameIsTaken(ledger.plan.workflowName))) {
       throw new AuthoringError(
         `Studio already has a workflow named "${ledger.plan.workflowName}".`,
         'Give the plan another name. This tool never changes a workflow it did not make.',
       )
     }
-    await new Author(run).all(ledger.plan.steps, from)
-    if (run.captured.length > 0) await previewAll(run)
+    const author = new Author(run, handled)
+    do {
+      await author.all()
+      if (run.captured.length === 0) break
+      if (ledger.plan.basis === 'wish') await approveSteps(run)
+      // A correction can add steps, so the authoring goes on before anything is played.
+    } while (options.conversation?.isWaiting || (await previewAll(run)) === 'corrected')
   } catch (error) {
     if (signal.aborted || error instanceof StoppedError) status = 'stopped'
     else if (error instanceof HandedBack) {
@@ -239,6 +317,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   })
   const wall = Date.now() - started
   return {
+    studioVersion: session.studioVersion,
     status,
     problem,
     advice,

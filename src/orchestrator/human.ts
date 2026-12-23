@@ -1,6 +1,10 @@
+import type { Box } from '../core/live.js'
+
 export interface Option {
   id: string
   label: string
+  /** Where it is on the application's window, for telling two equal ones apart on the live picture. */
+  box?: Box
 }
 
 export interface HumanQuestion {
@@ -16,7 +20,6 @@ export interface HumanAnswer {
   option: string
   text: string
 }
-
 /** The consultant, whether they sit at the panel or at the terminal. */
 export interface Human {
   ask(question: HumanQuestion, signal: AbortSignal): Promise<string | HumanAnswer>

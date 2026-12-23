@@ -1,7 +1,7 @@
 import type { PlanStep } from '../core/plan.js'
 import type { ElementInfo } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
-import { consequenceOf } from './consequence.js'
+import { consequenceOf, isPlainSave } from './consequence.js'
 
 export type Verdict =
   | { kind: 'allow' }
@@ -30,15 +30,25 @@ export interface GateInput {
   profile: AppProfile
   pageUrl: string
   allowedHosts: readonly string[]
+  /** A person has just allowed this one press. It covers a plain "Save" button and nothing else. */
+  saveAllowed?: boolean
 }
 
 /** The last word before anything happens in the application. No answer of an AI can change it. */
-export function judge({ step, info, profile, pageUrl, allowedHosts }: GateInput): Verdict {
+export function judge({
+  step,
+  info,
+  profile,
+  pageUrl,
+  allowedHosts,
+  saveAllowed = false,
+}: GateInput): Verdict {
   if (!hostAllowed(pageUrl, allowedHosts)) {
     return { kind: 'refuse', reason: 'The browser has left the application this run is allowed to use.' }
   }
   if (info.type === 'password') return { kind: 'refuse', reason: 'This tool never fills in passwords.' }
   if (info.type === 'file') return { kind: 'capture-only', reason: 'Choosing a file is left to the user.' }
+  if (saveAllowed && step.action === 'click' && isPlainSave(info, profile)) return { kind: 'allow' }
   if (step.final) return { kind: 'capture-only', reason: 'The plan marks this step as final.' }
   const presses = ['click', 'check', 'uncheck', 'right-click', 'press-enter'].includes(step.action)
   if (presses && PRESSED.has(info.kind)) {

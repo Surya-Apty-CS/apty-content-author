@@ -33,6 +33,7 @@ export class RunControl {
   private skipping = false
   private waiters: Array<() => void> = []
   private own: Array<{ from: number; to: number }> = []
+  private breaks = 0
 
   constructor(
     private readonly stopper: AbortController,
@@ -45,6 +46,11 @@ export class RunControl {
     return this.current
   }
 
+  /** How often work was held up. A wait that ran out meanwhile has not really run out. */
+  get interruptions(): number {
+    return this.breaks
+  }
+
   get signal(): AbortSignal {
     return this.stopper.signal
   }
@@ -52,6 +58,7 @@ export class RunControl {
   private become(mode: RunMode, reason: string): void {
     if (this.current === mode) return
     this.current = mode
+    if (mode === 'paused' || mode === 'person-in-control') this.breaks++
     this.onMode(mode, reason)
     if (mode === 'running' || mode === 'stopping') {
       for (const wake of this.waiters.splice(0)) wake()

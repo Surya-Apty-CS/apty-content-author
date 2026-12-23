@@ -1,7 +1,7 @@
 import { checkSaved } from '../checker/saved.js'
 import { checkSelection, type SelectionReview } from '../checker/selection.js'
-import type { CheckResult } from '../core/types.js'
-import { StoppedError } from '../core/types.js'
+import { CHECK_NAMES, StoppedError, type CheckResult, type StoredSelection } from '../core/types.js'
+import { getProfile } from '../profiles/index.js'
 import type { StoredStep } from '../studio/stored.js'
 import type { RunState, Work } from './state.js'
 
@@ -11,6 +11,16 @@ interface Verdict {
   checks: CheckResult[]
   settingsWrong: boolean
   selectionWrong: boolean
+}
+
+const SELECTION_CHECKS: readonly string[] = CHECK_NAMES.slice(1, 5)
+
+/** Checks of an element that has left the screen since. They hold as long as the stored element is the same. */
+function earlierReview(run: RunState, stepId: string, selection: StoredSelection): SelectionReview | null {
+  const { checks, selection: before } = run.record(stepId)
+  if (JSON.stringify(before) !== JSON.stringify(selection)) return null
+  const kept = checks.filter(({ name }) => SELECTION_CHECKS.includes(name))
+  return kept.some(({ name }) => name === 'identity') ? { checks: kept, passed: !failed(kept) } : null
 }
 
 const failed = (checks: readonly CheckResult[]): boolean => checks.some(({ status }) => status === 'fail')
@@ -39,7 +49,7 @@ async function judgeStored(
     // A menu entry that is gone after its click. This exact selector was tested while it was there.
     review = work.proof.review
   } else {
-    review = {
+    review = earlierReview(run, work.step.id, selection) ?? {
       passed: false,
       checks: [
         {
@@ -80,6 +90,34 @@ async function repairSelection(
   run.repaired(work.step.id, 'It was captured again.')
 }
 
+/**
+ * LN and M3 steps are tied to their screen, but only while Studio's settings for the application say which
+ * one it is. A saved step without its screen is the one sign of that from outside.
+ */
+async function askAboutPreset(run: RunState, work: Work, stored: StoredStep | undefined): Promise<void> {
+  const { app, config } = run.context
+  if (run.presetSettled || !stored?.selection || work.target.info.kind === 'menu-item') return
+  const live = await app.renew(work.target)
+  if (!live) return
+  const { profileId, screenToken } = await app.frames.call(live.frame, 'summary')
+  const { name, screenToken: hasScreens } = getProfile(profileId, config.profiles)
+  if (!hasScreens || !screenToken) return
+  run.presetSettled = true
+  if (stored.selection.screenToken) return
+  const answer = await run.ask({
+    stepId: work.step.id,
+    title: `Is "${name}" set as this application's type in Apty?`,
+    detail:
+      "The saved step does not say which screen it belongs to. Balloons can then show up on another screen with the same field. The type is set in the application's settings in Apty Admin.",
+    options: [
+      { id: 'go', label: 'Go on without it' },
+      { id: 'stop', label: 'Stop, I set it first' },
+    ],
+  })
+  if (answer === 'stop') throw new StoppedError()
+  run.note(work.step.id, 'It is not tied to its screen.')
+}
+
 /** Saves everything captured so far, then checks and repairs it until it is right or a person takes over. */
 export async function commit(run: RunState, stepIds: readonly string[]): Promise<void> {
   if (stepIds.length === 0) return
@@ -102,9 +140,11 @@ export async function commit(run: RunState, stepIds: readonly string[]): Promise
     for (const id of stepIds) {
       const order = orderOf(id)
       const step = stored.steps[order - 1]
-      const verdict = await judgeStored(run, run.work.get(id)!, order, step)
+      const work = run.work.get(id)!
+      const verdict = await judgeStored(run, work, order, step)
+      await askAboutPreset(run, work, step)
       run.record(id).selection = step?.selection ?? null
-      run.record(id).trigger = run.work.get(id)!.settings.trigger
+      run.record(id).trigger = work.settings.trigger
       run.check(id, verdict.checks)
       if (failed(verdict.checks)) open.push({ id, verdict })
       else {

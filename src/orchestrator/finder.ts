@@ -1,14 +1,20 @@
 import type { Assistant } from '../ai/assistant.js'
-import type { AppDriver, Target } from '../app/driver.js'
+import type { AppDriver, Marked, Target } from '../app/driver.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
-import { AuthoringError, StoppedError } from '../core/types.js'
-import { fits, agrees, decide, MAX_CANDIDATES, rank } from './target.js'
+import { AuthoringError, StoppedError, type ElementInfo } from '../core/types.js'
+import { fits, agrees, decide, MAX_CANDIDATES, rank, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
 
 export interface Found {
   target: Target
-  how: 'exact label' | 'AI and labels agree' | 'chosen by you'
+  how: 'exact label' | 'AI and labels agree' | 'chosen by you' | 'seen on the way'
+}
+
+/** The control is not on the screen, but something harmless can be opened that most likely holds it. */
+export interface WayThere {
+  open: Target
+  reason: string
 }
 
 export interface FinderDeps {
@@ -16,9 +22,13 @@ export interface FinderDeps {
   assistant: Assistant | null
   ask(question: HumanQuestion): Promise<string>
   timeout: number
+  /** Whether a step for this one could be made at all. The AI is asked once more when its choice could not. */
+  usable?: (target: Target) => Promise<boolean>
+  /** Which of these the gate lets through without a question. Missing when nothing more may be opened. */
+  harmless?: (targets: Target[]) => Promise<Target[]>
 }
 
-const place = ({ info }: Target): string =>
+export const place = ({ info }: Target): string =>
   [
     `${info.kind} "${info.label}"`,
     info.section && `in ${info.section}`,
@@ -27,8 +37,104 @@ const place = ({ info }: Target): string =>
     .filter(Boolean)
     .join(' ')
 
-/** Finds the one element a step means, or lets a person say so. Returns null when the step is skipped. */
-export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | null> {
+/** What else could carry out the action, for when the labels alone settle nothing. */
+function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {
+  const others = wanted.filter(
+    item =>
+      !offered.includes(item) && item.info.label && !item.info.isRecordData && fits(step.action, item.info),
+  )
+  return [...offered, ...others].slice(0, MAX_CANDIDATES)
+}
+
+const askAbout = (assistant: Assistant, step: PlanStep, candidates: Target[], screen: string) =>
+  assistant.choose(
+    step,
+    candidates.map(({ info }) => info),
+    screen,
+  )
+
+const nameOf = async (app: AppDriver): Promise<string> => {
+  const { summary } = (await app.screen()).main
+  return summary.heading || summary.title
+}
+
+/** Asks the AI about a coming step while something else is going on. Its answer is kept by the assistant. */
+export async function lookAhead(step: PlanStep, app: AppDriver, assistant: Assistant): Promise<void> {
+  if (step.kind === 'row' || step.kind === 'cell') return
+  const items = await app.inventory()
+  const decision = decide(rank(step, items, ({ info }) => info))
+  // With nothing like it on this screen, the step belongs to another one.
+  if (decision.kind !== 'unsure') return
+  await askAbout(assistant, step, candidatesFor(step, items, decision.items), await nameOf(app))
+}
+
+interface Advice {
+  suggestion: Target | null
+  agreed: boolean
+}
+
+async function askAssistant(
+  step: PlanStep,
+  ranked: readonly Ranked<Target>[],
+  candidates: Target[],
+  deps: FinderDeps & { assistant: Assistant },
+): Promise<Advice> {
+  const screen = await nameOf(deps.app)
+  let left = candidates
+  for (let tries = 0; tries < 2 && left.length > 0; tries++) {
+    const { choice } = await askAbout(deps.assistant, step, left, screen)
+    const suggestion = choice === null ? null : left[choice - 1]!
+    if (!suggestion) break
+    if ((await deps.usable?.(suggestion)) ?? true) return { suggestion, agreed: agrees(ranked, suggestion) }
+    // It chose something no step can be made for. Without that one, the right one may stand out.
+    left = left.filter(item => item !== suggestion)
+  }
+  return { suggestion: null, agreed: false }
+}
+
+const isClosed = (info: ElementInfo): boolean =>
+  info.enabled &&
+  !info.isRecordData &&
+  !info.behindClosedShadow &&
+  Boolean(info.label) &&
+  (info.expanded === false || (info.kind === 'tab' && info.selected === false))
+
+async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps): Promise<WayThere | null> {
+  const { assistant, harmless, app } = deps
+  if (!harmless) return null
+  const closed = await harmless(items.filter(({ info }) => isClosed(info)).slice(0, MAX_CANDIDATES))
+  if (closed.length === 0) return null
+  // The plan often names the way itself.
+  const above = step.menuPath.at(-1)
+  const named = above ? closed.filter(({ info }) => similarity(above, info.label) === 1) : []
+  if (named.length === 1) return { open: named[0]!, reason: `"${step.label}" is inside it.` }
+  if (!assistant?.wayTo) return null
+  const { choice } = await assistant.wayTo(
+    step,
+    closed.map(({ info }) => info),
+    await nameOf(app),
+  )
+  return choice === null
+    ? null
+    : { open: closed[choice - 1]!, reason: `"${step.label}" is not on the screen and is most likely inside.` }
+}
+
+const optionsFor = (
+  listed: readonly Target[],
+  suggestion: Target | null,
+  marks: readonly Marked[],
+): Option[] =>
+  listed.map((item, index) => ({
+    id: `pick:${index}`,
+    label: `${item === suggestion ? 'Suggested: ' : ''}${place(item)}`,
+    ...(marks[index]?.box ? { box: marks[index].box } : {}),
+  }))
+
+/**
+ * Finds the one element a step means, or what has to be opened to get to it, or lets a person say so.
+ * Returns null when the step is skipped.
+ */
+export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | WayThere | null> {
   const { app } = deps
   for (let attempt = 0; ; attempt++) {
     await app.settle()
@@ -40,38 +146,24 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | nu
 
     let suggestion: Target | null = null
     let offered: Target[] = 'items' in decision ? decision.items : []
-    if (decision.kind !== 'twins' && deps.assistant) {
-      // Labels alone found little, so the AI also sees what else could carry out the action.
-      const others = wanted.filter(
-        item =>
-          !offered.includes(item) &&
-          item.info.label &&
-          !item.info.isRecordData &&
-          fits(step.action, item.info),
-      )
-      const candidates = [...offered, ...others].slice(0, MAX_CANDIDATES)
-      if (candidates.length > 0) {
-        const { main } = await app.screen()
-        const answer = await deps.assistant.choose(
-          step,
-          candidates.map(({ info }) => info),
-          main.summary.heading || main.summary.title,
-        )
-        suggestion = answer.choice === null ? null : candidates[answer.choice - 1]!
-        if (suggestion && agrees(ranked, suggestion))
-          return { target: suggestion, how: 'AI and labels agree' }
-        if (suggestion) offered = [suggestion, ...offered.filter(item => item !== suggestion)]
-      }
+    const { assistant } = deps
+    if (decision.kind !== 'twins' && assistant) {
+      const candidates = candidatesFor(step, wanted, offered)
+      const advice = await askAssistant(step, ranked, candidates, { ...deps, assistant })
+      suggestion = advice.suggestion
+      if (suggestion && advice.agreed) return { target: suggestion, how: 'AI and labels agree' }
+      if (suggestion) offered = [suggestion, ...offered.filter(item => item !== suggestion)]
+    }
+    if (!suggestion && !ranked.some(({ score }) => score >= 0.55)) {
+      const way = await wayTo(step, items, deps)
+      if (way) return way
     }
 
     const { main } = await app.screen()
     const listed = offered
       .filter(item => item === suggestion || similarity(step.label, item.info.label) > 0)
       .slice(0, 6)
-    const options: Option[] = listed.map((item, index) => ({
-      id: `pick:${index}`,
-      label: `${item === suggestion ? 'Suggested: ' : ''}${place(item)}`,
-    }))
+    const options = optionsFor(listed, suggestion, await app.mark(listed))
     const why = main.summary.passwordField
       ? 'The application asks for a sign-in. Sign in, then choose "Look again".'
       : main.summary.canvasOnly
@@ -92,6 +184,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | nu
         { id: 'stop', label: 'Stop the run' },
       ],
     })
+    await app.clearPointer()
     if (answer === 'stop') throw new StoppedError()
     if (answer === 'skip') return null
     if (answer.startsWith('pick:')) {

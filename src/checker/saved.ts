@@ -16,6 +16,7 @@ export function checkSaved(stored: StoredStep | undefined, order: number, wanted
   }
   if (stored.optional !== wanted.optional)
     wrong.push(wanted.optional ? 'it is not optional' : 'it is optional')
+  if (wanted.position && stored.position !== wanted.position) wrong.push('its balloon is placed elsewhere')
   if (!stored.selection?.selector) wrong.push('it has no element')
   return wrong.length === 0
     ? { name, status: 'pass', detail: 'The server stored what was meant.' }

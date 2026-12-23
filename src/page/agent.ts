@@ -26,7 +26,7 @@ import {
   rowOf,
 } from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
-import { hidePointer, showPointer, type PointerPlace } from './pointer.js'
+import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
 import { propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -99,6 +99,7 @@ export interface PageAgent {
   quietFor(): number
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
+  framed(boxes: ReadonlyArray<PointerPlace['box']>): void
   scrollList(direction: 'start' | 'next'): boolean
   /** Whether anything had to move. */
   scrollIntoView(id: number): boolean
@@ -583,6 +584,8 @@ function createAgent(): PageAgent {
       if (place) showPointer(place)
       return place ? true : hidePointer()
     },
+
+    framed: showFrames,
 
     scrollList(direction) {
       let moved = false

@@ -98,6 +98,8 @@ export class Ledger {
     readonly folder: string,
     readonly runId: string,
     private current: Plan,
+    /** The text the plan was made from. */
+    readonly procedure: string,
   ) {
     this.samples = new Set(sampleValues(current))
   }
@@ -124,7 +126,7 @@ export class Ledger {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     writeFileSync(join(folder, 'plan.json'), JSON.stringify(plan, null, 2), { mode: 0o600 })
     writeFileSync(join(folder, 'procedure.txt'), procedure, { mode: 0o600 })
-    return new Ledger(folder, runId, plan)
+    return new Ledger(folder, runId, plan, procedure)
   }
 
   static open(runsDir: string, runId: string): Ledger {
@@ -136,6 +138,7 @@ export class Ledger {
       folder,
       runId,
       PlanSchema.parse(JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'))),
+      readFileSync(join(folder, 'procedure.txt'), 'utf8'),
     )
   }
 

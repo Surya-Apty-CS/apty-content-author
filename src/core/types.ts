@@ -29,8 +29,14 @@ export type ElementKind =
   | 'other'
 
 /** What Apty waits for before it shows the next step. */
-export type Trigger =
-  'CLICK_NEXT' | 'CLICK_ELEMENT' | 'CHANGE_ELEMENT' | 'MOUSEOVER_ELEMENT' | 'MOUSE_RIGHT_CLICK'
+export const TRIGGERS = [
+  'CLICK_NEXT',
+  'CLICK_ELEMENT',
+  'CHANGE_ELEMENT',
+  'MOUSEOVER_ELEMENT',
+  'MOUSE_RIGHT_CLICK',
+] as const
+export type Trigger = (typeof TRIGGERS)[number]
 
 export const STEP_STATES = [
   'planned',
@@ -55,6 +61,8 @@ export const CHECK_NAMES = [
   'trigger',
   'saved',
   'preview',
+  'balloon',
+  'next-screen',
 ] as const
 export type CheckName = (typeof CHECK_NAMES)[number]
 export type CheckStatus = 'pass' | 'caution' | 'fail' | 'not-tested'

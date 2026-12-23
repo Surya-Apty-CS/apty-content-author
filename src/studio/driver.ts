@@ -20,7 +20,12 @@ export interface StepSettings {
   text: string
   trigger: Trigger
   optional: boolean
+  /** Where the balloon goes. Missing while Apty may place it itself, which is right nearly always. */
+  position?: BalloonSide
 }
+
+export const BALLOON_SIDES = ['BOTTOM', 'TOP', 'RIGHT', 'LEFT'] as const
+export type BalloonSide = (typeof BALLOON_SIDES)[number]
 
 export type PreviewSign =
   | { kind: 'balloon'; stepName: string; frame: Frame; hasNext: boolean; hasDone: boolean }
@@ -146,6 +151,8 @@ export class StudioDriver {
   async adoptHost(
     isApplication: (url: string) => boolean,
     ready: (page: Page) => Promise<void>,
+    /** Asked before a second tab of the application is closed, because a person can have opened it. */
+    mayClose: (page: Page) => Promise<boolean> = async () => true,
   ): Promise<Page> {
     const tabs = () => {
       const open = this.popup
@@ -161,7 +168,8 @@ export class StudioDriver {
     }
     if (!found) throw new AuthoringError('Studio did not open the application.')
     await ready(found)
-    for (const extra of tabs()) if (extra !== found && isApplication(extra.url())) await extra.close()
+    for (const extra of tabs())
+      if (extra !== found && isApplication(extra.url()) && (await mayClose(extra))) await extra.close()
     this.host = found
     await this.until('connected to the application', () => this.isShown(MARKERS.home.connected))
     return found
@@ -367,6 +375,7 @@ export class StudioDriver {
     }
     changed = (await this.setText(settings.text)) || changed
     changed = (await this.setTrigger(settings.trigger)) || changed
+    if (settings.position) changed = (await this.setPosition(settings.position)) || changed
     await this.tab('settings')
     const optional = this.at(MARKERS.workflow.optional).locator('input[type="checkbox"]').first()
     if ((await optional.isChecked({ timeout: this.timing.action })) !== settings.optional) {
@@ -402,6 +411,19 @@ export class StudioDriver {
     // The editor hands its text on after a pause, or when it is left; closing sooner loses it.
     await editable.blur()
     await sleep(200, this.signal)
+    return true
+  }
+
+  private async setPosition(side: BalloonSide): Promise<boolean> {
+    const auto = this.at(MARKERS.position.auto).locator('input').or(this.at(MARKERS.position.auto)).last()
+    const dot = this.at(MARKERS.position.dot(side))
+    const wasAuto = await auto.isChecked({ timeout: this.timing.action })
+    if (wasAuto) await auto.setChecked(false, { timeout: this.timing.action, force: true })
+    if (!wasAuto && (await dot.getAttribute('aria-pressed')) === 'true') return false
+    await dot.click({ timeout: this.timing.action })
+    await this.until(`the balloon goes to the ${side} side`, async () => {
+      return (await dot.getAttribute('aria-pressed')) === 'true'
+    })
     return true
   }
 
@@ -660,8 +682,32 @@ export class StudioDriver {
     return null
   }
 
-  async balloonBox(frame: Frame): Promise<{ x: number; y: number; width: number; height: number } | null> {
-    return this.shown(MARKERS.playback.balloon, frame).boundingBox()
+  /** How many of nine points of the balloon a user can really see. A dropdown can lie over it. */
+  balloonReach(frame: Frame): Promise<number> {
+    return this.shown(MARKERS.playback.balloon, frame).evaluate(balloon => {
+      const { left, top, width, height } = balloon.getBoundingClientRect()
+      const parts = [0.1, 0.5, 0.9]
+      const isBalloon = (found: Element | null) => {
+        for (let at = found; at;) {
+          if (at === balloon || at.contains(balloon) || balloon.contains(at))
+            return at !== document.body && at !== document.documentElement
+          if (at.localName.startsWith('apty-')) return true
+          const root = at.getRootNode()
+          at = root instanceof ShadowRoot ? root.host : null
+        }
+        return false
+      }
+      return parts
+        .flatMap(x => parts.map(y => ({ x: left + width * x, y: top + height * y })))
+        .filter(
+          ({ x, y }) =>
+            x >= 0 &&
+            y >= 0 &&
+            x < innerWidth &&
+            y < innerHeight &&
+            isBalloon(document.elementFromPoint(x, y)),
+        ).length
+    })
   }
 
   async pressPreviewButton(frame: Frame, button: 'next' | 'done'): Promise<void> {

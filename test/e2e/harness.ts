@@ -7,8 +7,12 @@ import { startSession, type Session } from '../../src/browser/session.js'
 import { parseConfig } from '../../src/core/config.js'
 import { Ledger } from '../../src/core/ledger.js'
 import type { Plan, PlanStep } from '../../src/core/plan.js'
-import type { HumanQuestion } from '../../src/orchestrator/human.js'
+import { RunControl } from '../../src/core/control.js'
+import type { LiveEvent, Speed } from '../../src/core/live.js'
+import { Conversation } from '../../src/orchestrator/corrections.js'
+import type { HumanAnswer, HumanQuestion } from '../../src/orchestrator/human.js'
 import { runPlan, type RunResult } from '../../src/orchestrator/run.js'
+import type { Page } from 'playwright'
 import type { FixtureApps } from '../fixtures/apps/server.js'
 
 const EXTENSION = fileURLToPath(new URL('../fixtures/studio-extension', import.meta.url))
@@ -24,6 +28,9 @@ export const step = (changes: Partial<PlanStep> & Pick<PlanStep, 'id' | 'label'>
   text: `Use ${changes.label}.`,
   optional: false,
   final: false,
+  origin: 'procedure',
+  reason: null,
+  proposedData: null,
   ...changes,
 })
 
@@ -32,11 +39,24 @@ interface RunExtras {
   assistant?: Assistant
   signal?: AbortSignal
   onPhase?: (text: string) => void
+  /** Called for everything the run tells, with the means a person has to step in. */
+  onLive?: (event: LiveEvent, person: Person) => void
+  speed?: Speed
+  procedure?: string
+}
+
+export interface Person {
+  control: RunControl
+  say: (text: string) => Promise<unknown>
+  /** The application's page. What is pressed here with Playwright's mouse counts as the person's hand. */
+  page: () => Page
 }
 
 export interface Bench {
   session: Session
   questions: HumanQuestion[]
+  events: LiveEvent[]
+  told: string[]
   run(plan: Plan, options?: RunExtras): Promise<RunResult & { ledger: Ledger }>
   close(): Promise<void>
 }
@@ -44,8 +64,12 @@ export interface Bench {
 export async function openBench(
   apps: FixtureApps,
   path: string,
-  answer: (question: HumanQuestion, session: Session) => string | Promise<string> = () => 'stop',
+  answer: (
+    question: HumanQuestion,
+    session: Session,
+  ) => string | HumanAnswer | Promise<string | HumanAnswer> = () => 'stop',
   extensionConfig: Record<string, unknown> = {},
+  application: Record<string, unknown> = {},
 ): Promise<Bench> {
   const folder = mkdtempSync(join(tmpdir(), 'author-'))
   const extension = join(folder, 'studio')
@@ -63,6 +87,7 @@ export async function openBench(
         startUrl: url,
         allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
         testSystem: true,
+        ...application,
       },
       browser: { headless: true, profileDir: 'browser' },
       timing: {
@@ -78,21 +103,32 @@ export async function openBench(
   )
   const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
   const questions: HumanQuestion[] = []
+  const events: LiveEvent[] = []
+  const told: string[] = []
   if (process.env.SHOW) {
     session.context.on('weberror', error => console.log('  page error:', error.error().message))
   }
   return {
     session,
     questions,
-    async run(plan, { resume, assistant, onPhase, signal = new AbortController().signal } = {}) {
-      const procedure = plan.steps.map(({ source }) => source).join('\n')
-      const ledger = resume
-        ? Ledger.open(config.runsDir, resume)
-        : Ledger.create(config.runsDir, plan, procedure)
+    events,
+    told,
+    async run(plan, { resume, assistant, onPhase, onLive, speed = 'fast', procedure, signal } = {}) {
+      const text = procedure ?? plan.steps.map(({ source }) => source).join('\n')
+      let page: Page | null = null
+      const control = new RunControl(new AbortController(), (mode, reason) => {
+        const event: LiveEvent = { type: 'mode', mode, reason }
+        events.push(event)
+        onLive?.(event, person)
+      })
+      signal?.addEventListener('abort', () => control.stop(), { once: true })
+      const conversation = new Conversation(control, () => assistant ?? null)
+      const person: Person = { control, say: said => conversation.say(said), page: () => page! }
+      const ledger = resume ? Ledger.open(config.runsDir, resume) : Ledger.create(config.runsDir, plan, text)
       const result = await runPlan({
         config,
         ledger,
-        procedure,
+        procedure: ledger.procedure,
         session,
         assistant: assistant ?? null,
         human: {
@@ -101,16 +137,31 @@ export async function openBench(
             process.env.SHOW && console.log('  ask:', question.title, question.detail),
             answer(question, session)
           ),
-          tell: text => process.env.SHOW && console.log('  tell:', text),
+          tell: said => {
+            told.push(said)
+            if (process.env.SHOW) console.log('  tell:', said)
+          },
         },
         listener: {
           step: () => undefined,
-          phase: text => {
-            if (process.env.SHOW) console.log(new Date().toISOString().slice(14, 23), text)
-            onPhase?.(text)
+          phase: name => {
+            if (process.env.SHOW) console.log(new Date().toISOString().slice(14, 23), name)
+            onPhase?.(name)
+          },
+          live: event => {
+            events.push(event)
+            if (process.env.SHOW && ['doing', 'repair', 'plan-changed', 'mode'].includes(event.type))
+              console.log(new Date().toISOString().slice(14, 23), JSON.stringify(event).slice(0, 200))
+            onLive?.(event, person)
           },
         },
-        signal,
+        control,
+        conversation,
+        speed: () => speed,
+        onPage: async opened => {
+          page = opened
+        },
+        signal: control.signal,
         resume: resume !== undefined,
       })
       return { ...result, ledger }

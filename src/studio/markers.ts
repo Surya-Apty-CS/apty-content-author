@@ -61,6 +61,10 @@ export const MARKERS = {
     editor: element('selector-editor-popup'),
     back: element('back-to-settings-button'),
   },
+  position: {
+    auto: popup('common-auto-positioning-checkbox'),
+    dot: (side: string) => popup(`common-preset-position-dot-${side}`),
+  },
   form: {
     title: form('title'),
     close: form('close-button'),

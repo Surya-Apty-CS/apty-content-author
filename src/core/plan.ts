@@ -37,7 +37,11 @@ const KINDS = [
 export const MAX_STEP_NAME = 80
 export const MAX_BALLOON_TEXT = 300
 
-export const PlanStepSchema = z.object({
+/** Where a step comes from. Each origin is checked in its own way. */
+export const ORIGINS = ['procedure', 'wish', 'person', 'screen'] as const
+
+/** A step as the AI drafts it. Where it comes from is for code to say, never for the AI. */
+export const DraftStepSchema = z.object({
   id: z.string().min(1),
   /** The words of the procedure this step comes from, copied exactly. */
   source: z.string(),
@@ -55,6 +59,15 @@ export const PlanStepSchema = z.object({
   /** The step saves, deletes, posts or approves something: it is captured and never pressed. */
   final: z.boolean(),
 })
+export type DraftStep = z.infer<typeof DraftStepSchema>
+
+export const PlanStepSchema = DraftStepSchema.extend({
+  origin: z.enum(ORIGINS).default('procedure'),
+  /** For a step found on the screen: what made it necessary. */
+  reason: z.string().nullable().default(null),
+  /** A sample value the AI suggests. It is not used until a person makes it the sample value. */
+  proposedData: z.string().nullable().default(null),
+})
 export type PlanStep = z.infer<typeof PlanStepSchema>
 
 export const PlanSchema = z.object({
@@ -62,6 +75,8 @@ export const PlanSchema = z.object({
   steps: z.array(PlanStepSchema).min(1),
   /** Things the procedure leaves open. The plan cannot be approved while any is unanswered. */
   questions: z.array(z.string()),
+  /** What the plan was made from: a written procedure, or a wish in a sentence or two. */
+  basis: z.enum(['procedure', 'wish']).optional(),
 })
 export type Plan = z.infer<typeof PlanSchema>
 
@@ -71,11 +86,22 @@ export interface PlanProblem {
   blocking: boolean
 }
 
-const NEEDS_DATA: ReadonlySet<ActionKind> = new Set(['type', 'select', 'date', 'lookup'])
+export const NEEDS_DATA: ReadonlySet<ActionKind> = new Set(['type', 'select', 'date', 'lookup'])
 const BRANCH = /^\s*(?:[-*•\d.)]+\s*)?(?:if|when|unless|otherwise|in case|depending on|else)\b/i
 const OPTIONAL_ONLY = /\b(?:optional(?:ly)?|if (?:needed|required|applicable|necessary))\b/i
 const NOT_A_STEP =
   /^(?:note|tip|warning|caution|purpose|scope|prerequisite|procedure|steps?|result|overview)\b/i
+
+/** What is wrong with where a step says it comes from, or null. */
+function originProblem({ origin, source, reason }: PlanStep, wanted: string): string | null {
+  if (origin === 'person') return source.trim() ? null : 'It is not known who asked for this step.'
+  if (origin === 'screen') return reason?.trim() ? null : 'It is not known why this step was added.'
+  const quote = normalise(source)
+  if (quote && wanted.includes(quote)) return null
+  return origin === 'wish'
+    ? 'This step does not follow from what you asked for. Remove it.'
+    : 'This step is not in the procedure. Remove it, or add it to the procedure.'
+}
 
 function procedureLines(procedure: string): string[] {
   return procedure
@@ -104,12 +130,17 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
       add(step.id, `Step name "${step.name}" is already used, so the two cannot be told apart later.`, true)
     names.set(normalise(step.name), step.id)
 
-    const source = normalise(step.source)
-    if (!source || !wanted.includes(source)) {
-      add(step.id, 'This step is not in the procedure. Remove it, or add it to the procedure.', true)
-    }
+    const unfounded = originProblem(step, wanted)
+    if (unfounded) add(step.id, unfounded, true)
     if (NEEDS_DATA.has(step.action) && !step.sampleData?.trim()) {
-      add(step.id, `"${step.label}" needs a sample value.`, true)
+      const proposed = step.proposedData?.trim()
+      add(
+        step.id,
+        proposed
+          ? `"${step.label}" needs a sample value. Take the suggested "${proposed}", or enter your own.`
+          : `"${step.label}" needs a sample value.`,
+        true,
+      )
     }
     const data = step.sampleData?.trim()
     if (data && data.length > 2 && normalise(`${step.name} ${step.text}`).includes(normalise(data))) {
@@ -129,6 +160,9 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
       )
     }
   }
+
+  // A wish names a goal, not the way there, so there are no lines to tick off.
+  if (plan.basis === 'wish') return problems
 
   const covered = plan.steps.map(step => normalise(step.source))
   for (const line of procedureLines(procedure)) {
