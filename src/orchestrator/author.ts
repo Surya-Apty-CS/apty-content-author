@@ -117,6 +117,8 @@ export class Author {
         optional: step.optional,
       },
       captureOnly: !permitted,
+      events: null,
+      left: false,
     }
     if (['check', 'uncheck'].includes(step.action)) work.settings.trigger = 'CLICK_NEXT'
 

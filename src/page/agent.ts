@@ -10,6 +10,7 @@ import type {
 } from '../core/types.js'
 import { BORROWED, isWorse } from '../policy/consequence.js'
 import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
+import type { PersonInput } from '../core/control.js'
 import type { AppProfile } from '../profiles/types.js'
 import {
   codeOf,
@@ -25,6 +26,7 @@ import {
   rowOf,
 } from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
+import { hidePointer, showPointer, type PointerPlace } from './pointer.js'
 import { propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -64,6 +66,18 @@ export interface Settings {
   profileId: string | null
   overrides: ProfileOverrides
   samples: string[]
+  /** Name of the function through which a frame says that something happened. */
+  channel?: string
+}
+
+/** What a frame sends by itself. It is a hint to look, never a fact: the application could send it as well. */
+export type PageMessage = 'changed' | 'pressed'
+
+export interface Pulse {
+  quietFor: number
+  busy: boolean
+  /** Presses and keys since the last time this was asked. */
+  presses: PersonInput[]
 }
 
 export interface PageAgent {
@@ -83,8 +97,11 @@ export interface PageAgent {
   events(id: number): WatchedEvents
   valueMatches(id: number, expected: string): boolean
   quietFor(): number
+  pulse(): Pulse
+  pointer(place: PointerPlace | null): boolean
   scrollList(direction: 'start' | 'next'): boolean
-  scrollIntoView(id: number): void
+  /** Whether anything had to move. */
+  scrollIntoView(id: number): boolean
   frameMatches(element: Element, selector: string): boolean
   frameSelector(element: Element): string
   /** Lets the next press through only if it lands on this element, unchanged. `null` lets none through. */
@@ -109,6 +126,10 @@ const PRESS_EVENTS = [
 ]
 /** A press that arrives later than this was not the one that was judged. */
 const GUARD_LIFETIME = 5_000
+
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock', 'Fn'])
+const KEPT_PRESSES = 30
+const MESSAGE_PAUSE = 50
 
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
@@ -169,10 +190,39 @@ function createAgent(): PageAgent {
   let lastChange = performance.now()
   let lastWalk: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
 
+  let presses: PersonInput[] = []
+
+  const send = (message: PageMessage): void => {
+    const channel = settings.channel && (Reflect.get(globalThis, settings.channel) as unknown)
+    if (typeof channel === 'function') channel(message)
+  }
+  let announced = -MESSAGE_PAUSE
+  let announcing: ReturnType<typeof setTimeout> | null = null
+  const announceNow = (): void => {
+    announcing = null
+    announced = performance.now()
+    send('changed')
+  }
+  const announceChange = (): void => {
+    if (announcing) return
+    const wait = announced + MESSAGE_PAUSE - performance.now()
+    // The first change is told at once, because a timer can be held up by a busy page.
+    if (wait <= 0) announceNow()
+    else announcing = setTimeout(announceNow, wait)
+  }
+  const isInOurs = (node: Node): boolean => {
+    const element = node instanceof ShadowRoot ? node.host : node
+    return element instanceof Element && [...ancestors(element, true)].some(isOurs)
+  }
+  const onlyOurs = ({ target, addedNodes, removedNodes }: MutationRecord): boolean => {
+    if (isInOurs(target)) return true
+    const nodes = [...addedNodes, ...removedNodes]
+    return nodes.length > 0 && nodes.every(node => node instanceof Element && isOurs(node))
+  }
   const observer = new MutationObserver(records => {
-    if (records.some(record => !(record.target instanceof Element && isOurs(record.target)))) {
-      lastChange = performance.now()
-    }
+    if (records.every(onlyOurs)) return
+    lastChange = performance.now()
+    announceChange()
   })
   const observe = (root: Node): void =>
     observer.observe(root, {
@@ -214,6 +264,18 @@ function createAgent(): PageAgent {
       found = inner
     }
   }
+
+  // Registered before the guard, which can hold a press back from every listener after it.
+  const onPerson = (event: Event): void => {
+    if (!event.isTrusted) return
+    const isKey = event instanceof KeyboardEvent
+    if (isKey && (MODIFIERS.has(event.key) || event.repeat)) return
+    presses.push({ at: Date.now(), what: isKey ? 'key' : 'press' })
+    if (presses.length > KEPT_PRESSES) presses.shift()
+    send('pressed')
+  }
+  for (const type of ['pointerdown', 'keydown'])
+    window.addEventListener(type, onPerson, { capture: true, passive: true })
 
   let guard: {
     element: Element | null
@@ -507,6 +569,21 @@ function createAgent(): PageAgent {
 
     quietFor: () => performance.now() - lastChange,
 
+    pulse() {
+      const taken = presses
+      presses = []
+      return {
+        quietFor: performance.now() - lastChange,
+        busy: queryDeep(profile().busy, true) !== null,
+        presses: taken,
+      }
+    },
+
+    pointer(place) {
+      if (place) showPointer(place)
+      return place ? true : hidePointer()
+    },
+
     scrollList(direction) {
       let moved = false
       for (const element of scrollers()) {
@@ -519,7 +596,20 @@ function createAgent(): PageAgent {
     },
 
     scrollIntoView(id) {
-      elementOf(id)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      const element = elementOf(id)
+      if (!element) return false
+      const before = element.getBoundingClientRect()
+      const isInView =
+        before.top >= 0 &&
+        before.left >= 0 &&
+        before.bottom <= innerHeight &&
+        before.right <= innerWidth &&
+        before.height > 0
+      const middle = deepestAt(before.x + before.width / 2, before.y + before.height / 2)
+      if (isInView && middle && contains(element, middle)) return false
+      element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      const after = element.getBoundingClientRect()
+      return before.top !== after.top || before.left !== after.left
     },
 
     frameMatches(element, selector) {

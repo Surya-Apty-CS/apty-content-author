@@ -3,6 +3,8 @@ import type { Assistant } from '../ai/assistant.js'
 import { AppDriver, DEFAULT_TIMING } from '../app/driver.js'
 import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
+import { HandedBack, RunControl } from '../core/control.js'
+import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import { reviewPlan, sampleValues } from '../core/plan.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
@@ -25,6 +27,11 @@ export interface RunOptions {
   listener: RunListener
   signal: AbortSignal
   resume: boolean
+  /** Without one, the run can be stopped by `signal` and by nothing else. */
+  control?: RunControl
+  speed?: () => Speed
+  /** Shows the application to the person while the run goes on. */
+  onPage?: (page: Page) => Promise<void>
 }
 
 export interface RunResult {
@@ -45,7 +52,8 @@ export interface RunResult {
 const SIGN_IN = 10 * 60_000
 
 async function waitForApplication(page: Page, options: RunOptions): Promise<void> {
-  const { config, human, signal } = options
+  const { config, human } = options
+  const signal = options.control?.signal ?? options.signal
   const isReady = async () =>
     hostAllowed(page.url(), config.application.allowedHosts) &&
     !(await page
@@ -122,7 +130,9 @@ async function catchUp(run: RunState): Promise<number> {
 
 /** One whole run: from an approved plan to a checked draft. It never publishes. */
 export async function runPlan(options: RunOptions): Promise<RunResult> {
-  const { config, ledger, session, human, listener, signal, procedure } = options
+  const { config, ledger, session, human, listener, procedure } = options
+  const control = options.control ?? RunControl.from(options.signal)
+  const { signal } = control
   const started = Date.now()
   const blocking = reviewPlan(ledger.plan, procedure).filter(problem => problem.blocking)
   if (blocking.length > 0) {
@@ -146,6 +156,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
         save: config.timing.saveSeconds * 1000,
       },
       signal,
+      control,
     )
     if (!(await poll(() => studio.isSignedIn(), { timeout: 5_000, signal }))) {
       human.tell('Sign in to Studio in its window. The run goes on by itself.')
@@ -168,10 +179,27 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
         quiet: config.timing.quietMilliseconds,
       },
       signal,
+      {
+        control,
+        pointer: config.live.pointer,
+        speed: options.speed ?? (() => config.live.speed),
+        tell: event => run?.say(event),
+      },
     )
     await app.start()
     await app.goto(config.application.startUrl)
-    run = new RunState({ config, ledger, studio, app, assistant: options.assistant, human, signal, listener })
+    await options.onPage?.(page)
+    run = new RunState({
+      config,
+      ledger,
+      studio,
+      app,
+      assistant: options.assistant,
+      human,
+      signal,
+      listener,
+      control,
+    })
 
     let from = 0
     if (options.resume) from = await catchUp(run)
@@ -185,7 +213,11 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
     if (run.captured.length > 0) await previewAll(run)
   } catch (error) {
     if (signal.aborted || error instanceof StoppedError) status = 'stopped'
-    else if (error instanceof AuthoringError) {
+    else if (error instanceof HandedBack) {
+      status = 'failed'
+      problem = 'The application was in your hands while the run was being set up.'
+      advice = 'Resume the run.'
+    } else if (error instanceof AuthoringError) {
       status = 'failed'
       problem = error.message
       advice = error.advice ?? null

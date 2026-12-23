@@ -1,4 +1,5 @@
 import type { Frame, Locator, Page, Request, Response } from 'playwright'
+import { RunControl } from '../core/control.js'
 import { squash } from '../core/text.js'
 import { AuthoringError, type Trigger } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
@@ -52,6 +53,7 @@ export class StudioDriver {
     readonly popup: Page,
     private readonly timing: StudioTiming,
     private readonly signal: AbortSignal,
+    private readonly control: RunControl = RunControl.from(signal),
   ) {}
 
   private at(marker: string, root: Page | Locator | Frame = this.popup): Locator {
@@ -86,7 +88,14 @@ export class StudioDriver {
   }
 
   private async click(marker: string, root?: Page | Locator): Promise<void> {
-    await this.shown(marker, root).click({ timeout: this.timing.action })
+    await this.control.hold()
+    await this.control.acting(() => this.shown(marker, root).click({ timeout: this.timing.action }))
+  }
+
+  /** Bringing a window to the front would take it from a person who is at work in another. */
+  private async bringToFront(page: Page): Promise<void> {
+    await this.control.hold()
+    await page.bringToFront()
   }
 
   private get hostPage(): Page {
@@ -182,7 +191,7 @@ export class StudioDriver {
   }
 
   private async waitForCapture(): Promise<void> {
-    await this.hostPage.bringToFront()
+    await this.bringToFront(this.hostPage)
     await this.until('capturing on the application', async () => (await this.captureStatus()) !== null)
     await this.captureOneAtATime()
     await this.resume()
@@ -198,7 +207,7 @@ export class StudioDriver {
   private async captureOneAtATime(): Promise<void> {
     const input = this.at(MARKERS.capture.multiple, this.hostPage).locator('input')
     if ((await input.count()) > 0 && (await input.isChecked())) {
-      await input.click({ timeout: this.timing.action, force: true })
+      await this.control.acting(() => input.click({ timeout: this.timing.action, force: true }))
       if (await input.isChecked()) throw new AuthoringError('"Capture multiple" could not be turned off.')
     }
   }
@@ -233,9 +242,8 @@ export class StudioDriver {
   async hideBalloon(): Promise<void> {
     const hide = this.hostPage.getByRole('button', { name: HIDE_BALLOON, exact: true })
     if ((await hide.count()) > 0)
-      await hide
-        .first()
-        .click({ timeout: 3_000, force: true })
+      await this.control
+        .acting(() => hide.first().click({ timeout: 3_000, force: true }))
         .catch(() => undefined)
   }
 
@@ -244,7 +252,11 @@ export class StudioDriver {
    * Resuming is a click outside the application's own menus, which can close them: `stillThere` is asked
    * after it, so that a pick never lands on what was underneath.
    */
-  async captureAt(x: number, y: number, stillThere: () => Promise<boolean>): Promise<void> {
+  captureAt(x: number, y: number, stillThere: () => Promise<boolean>): Promise<void> {
+    return this.control.whole(() => this.pick(x, y, stillThere))
+  }
+
+  private async pick(x: number, y: number, stillThere: () => Promise<boolean>): Promise<void> {
     const before = await this.stepCount()
     await this.resume()
     if (!(await stillThere())) {
@@ -252,8 +264,10 @@ export class StudioDriver {
       throw new AuthoringError('The element closed or moved when capturing began.')
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-      await this.hostPage.mouse.move(x - 2, y - 2)
-      await this.hostPage.mouse.click(x, y)
+      await this.control.acting(async () => {
+        await this.hostPage.mouse.move(x - 2, y - 2)
+        await this.hostPage.mouse.click(x, y)
+      })
       const started = Date.now()
       // A pick that was taken pauses capturing. While Studio still says it is capturing, none was.
       const added = await poll(
@@ -278,12 +292,12 @@ export class StudioDriver {
     if (!(await this.isCapturing())) return
     await this.click(MARKERS.capture.stop, this.hostPage)
     await this.until('capturing has ended', async () => (await this.captureStatus()) === null)
-    await this.popup.bringToFront()
+    await this.bringToFront(this.popup)
     await this.until('the workflow is open', () => this.isShown(MARKERS.workflow.canvas))
   }
 
   private async showCanvas(): Promise<void> {
-    await this.popup.bringToFront()
+    await this.bringToFront(this.popup)
     if (await this.isShown(MARKERS.workflow.stepDone)) await this.closeStep()
     if (!(await this.isShown(MARKERS.workflow.canvas))) await this.click(MARKERS.form.back)
     await this.until('the workflow drawing is open', () => this.isShown(MARKERS.workflow.canvas))
@@ -436,13 +450,15 @@ export class StudioDriver {
     await this.showCanvas()
     await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
     await this.click(MARKERS.workflow.stepReRecord)
-    await this.hostPage.bringToFront()
+    await this.bringToFront(this.hostPage)
     await sleep(500, this.signal)
-    const { x, y } = await pick()
-    await this.hostPage.mouse.click(x, y)
-    await sleep(500, this.signal)
+    await this.control.whole(async () => {
+      const { x, y } = await pick()
+      await this.control.acting(() => this.hostPage.mouse.click(x, y))
+      await sleep(500, this.signal)
+    })
     await this.hostPage.mouse.move(1, 1)
-    await this.popup.bringToFront()
+    await this.bringToFront(this.popup)
   }
 
   async deleteStep(order: number): Promise<void> {
@@ -478,7 +494,7 @@ export class StudioDriver {
 
   /** Saves the draft and returns what the server says it stored. */
   async save(workflowName: string): Promise<StoredWorkflow> {
-    await this.popup.bringToFront()
+    await this.bringToFront(this.popup)
     await this.closeStep()
     await this.dismissMessages()
     if (!(await this.isShown(MARKERS.workflow.name)) && (await this.isShown(MARKERS.workflow.settings))) {
@@ -526,7 +542,7 @@ export class StudioDriver {
 
   /** Leaves the workflow and opens it again from the list: proof that the draft is really stored. */
   async reopen(workflowName: string): Promise<StoredWorkflow> {
-    await this.popup.bringToFront()
+    await this.bringToFront(this.popup)
     await this.closeStep()
     await this.until('the workflow list is open', async () => {
       if (await this.isShown(MARKERS.list.title)) return true
@@ -587,7 +603,7 @@ export class StudioDriver {
   }
 
   async startPreview(): Promise<void> {
-    await this.popup.bringToFront()
+    await this.bringToFront(this.popup)
     await this.closeStep()
     if (await this.isShown(MARKERS.workflow.previewStop)) await this.stopPreview()
     await this.forgetOldPreview()
@@ -601,7 +617,7 @@ export class StudioDriver {
     })
     await draft.click({ timeout: this.timing.action })
     await this.until('the preview has started', () => this.isShown(MARKERS.workflow.previewStop))
-    await this.hostPage.bringToFront()
+    await this.bringToFront(this.hostPage)
   }
 
   async stopPreview(): Promise<void> {
@@ -649,6 +665,9 @@ export class StudioDriver {
   }
 
   async pressPreviewButton(frame: Frame, button: 'next' | 'done'): Promise<void> {
-    await this.shown(MARKERS.playback[button], frame).click({ timeout: this.timing.action })
+    await this.control.checkpoint()
+    await this.control.acting(() =>
+      this.shown(MARKERS.playback[button], frame).click({ timeout: this.timing.action }),
+    )
   }
 }

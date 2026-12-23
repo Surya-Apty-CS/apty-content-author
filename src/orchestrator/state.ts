@@ -2,6 +2,8 @@ import type { Assistant } from '../ai/assistant.js'
 import type { AppDriver, Target } from '../app/driver.js'
 import type { Proof } from '../checker/selection.js'
 import type { Config } from '../core/config.js'
+import { HandedBack, RunControl } from '../core/control.js'
+import type { LiveEvent } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import type { PlanStep } from '../core/plan.js'
 import {
@@ -11,13 +13,14 @@ import {
   type ElementInfo,
   type Outcome,
   type StepState,
+  type WatchedEvents,
 } from '../core/types.js'
 import { isGone } from '../app/frames.js'
 import { hostAllowed, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
 import type { StepSettings, StudioDriver } from '../studio/driver.js'
 import type { StoredWorkflow } from '../studio/stored.js'
-import type { Human, HumanQuestion } from './human.js'
+import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 
 /** A captured step while it is being worked on. */
 export interface Work {
@@ -27,11 +30,16 @@ export interface Work {
   proof: Proof | null
   settings: StepSettings
   captureOnly: boolean
+  /** What the element received when the step was carried out. */
+  events: WatchedEvents | null
+  /** Carrying it out led to another screen. */
+  left: boolean
 }
 
 export interface RunListener {
   step(record: StepRecord): void
   phase(text: string): void
+  live?(event: LiveEvent): void
 }
 
 export interface RunContext {
@@ -43,6 +51,7 @@ export interface RunContext {
   human: Human
   signal: AbortSignal
   listener: RunListener
+  control?: RunControl
 }
 
 export const freshRecord = (stepId: string): StepRecord => ({
@@ -60,6 +69,12 @@ export const freshRecord = (stepId: string): StepRecord => ({
   questions: 0,
   note: null,
 })
+
+export interface AttemptOptions {
+  byHand?: boolean
+  retries?: number
+  onReturn?: () => Promise<'done' | 'again'>
+}
 
 const isRetriable = (error: unknown): error is Error =>
   error instanceof AuthoringError ||
@@ -80,7 +95,10 @@ export class RunState {
   /** What a person allowed although the gate had doubts: for each step, this one control and doubt. */
   private readonly approved = new Map<string, string>()
 
+  readonly control: RunControl
+
   constructor(readonly context: RunContext) {
+    this.control = context.control ?? RunControl.from(context.signal)
     for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
   }
 
@@ -96,6 +114,28 @@ export class RunState {
     return record
   }
 
+  say(event: LiveEvent): void {
+    this.context.listener.live?.(event)
+    if (event.type !== 'pointer') this.context.ledger.write({ type: 'live', event })
+  }
+
+  /** One short line on what happens now, and why. */
+  doing(stepId: string | null, text: string, why?: string): void {
+    this.say({ type: 'doing', stepId, text, ...(why ? { why } : {}) })
+  }
+
+  async timed<T>(stepId: string, phase: string, work: () => Promise<T>): Promise<T> {
+    const started = Date.now()
+    const waited = this.waited
+    try {
+      return await work()
+    } finally {
+      // Waiting for a person is not the tool's time.
+      const milliseconds = Date.now() - started - (this.waited - waited)
+      this.say({ type: 'timing', stepId, phase, milliseconds })
+    }
+  }
+
   move(stepId: string, state: StepState): void {
     this.update(stepId, { state })
   }
@@ -105,10 +145,12 @@ export class RunState {
     const names = new Set(results.map(({ name }) => name))
     const kept = this.record(stepId).checks.filter(({ name }) => !names.has(name))
     this.update(stepId, { checks: [...kept, ...results] })
+    for (const { name, status, detail } of results) this.say({ type: 'check', stepId, name, status, detail })
   }
 
   repaired(stepId: string, what: string): void {
     this.update(stepId, { repairs: [...this.record(stepId).repairs, what] })
+    this.say({ type: 'repair', stepId, text: what })
   }
 
   note(stepId: string | null, text: string): void {
@@ -120,10 +162,20 @@ export class RunState {
   }
 
   async ask(question: HumanQuestion): Promise<string> {
+    return (await this.askFor(question)).option
+  }
+
+  async askFor(question: HumanQuestion): Promise<HumanAnswer> {
+    const { human, signal } = this.context
+    const { control } = this
+    await control.hold()
     const started = Date.now()
     this.questions++
     if (question.stepId) this.record(question.stepId).questions++
-    const answer = await this.context.human.ask(question, this.context.signal)
+    this.say({ type: 'question', number: this.questions, title: question.title })
+    // What a person does in the application to answer is no reason to stop.
+    const given = await control.invite(async () => human.ask(question, signal))
+    const { option: answer, text } = typeof given === 'string' ? { option: given, text: '' } : given
     const milliseconds = Date.now() - started
     this.waited += milliseconds
     const label = question.options.find(({ id }) => id === answer)?.label ?? answer
@@ -134,7 +186,7 @@ export class RunState {
       answer: label,
       milliseconds,
     })
-    return answer
+    return { option: answer, text }
   }
 
   private async judged(step: PlanStep, target: Target): Promise<Verdict> {
@@ -212,12 +264,13 @@ export class RunState {
 
   /**
    * Tries something, tries again when it fails, and then asks. `done` means the person did it by hand.
+   * `onReturn` is asked what is left to do when a person had the application in between.
    */
   async attempt(
     stepId: string,
     what: string,
     action: () => Promise<void>,
-    { byHand = false, retries = 2 } = {},
+    { byHand = false, retries = 2, onReturn }: AttemptOptions = {},
   ): Promise<'ok' | 'done'> {
     for (let failures = 0; ;) {
       try {
@@ -225,6 +278,12 @@ export class RunState {
         return 'ok'
       } catch (error) {
         if (this.context.signal.aborted) throw new StoppedError()
+        if (error instanceof HandedBack) {
+          this.doing(stepId, 'Looking at the screen again', 'You had the application in the meantime.')
+          await this.context.app.settle(5_000)
+          if ((await onReturn?.()) === 'done') return 'done'
+          continue
+        }
         if (!isRetriable(error) || this.context.app.page.isClosed()) throw error
         failures++
         this.record(stepId).retries++

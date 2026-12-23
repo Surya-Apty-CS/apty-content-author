@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AiCallRecord } from '../ai/assistant.js'
+import type { RecordedEvent } from './live.js'
 import { PlanSchema, sampleValues, type Plan } from './plan.js'
 import {
   AuthoringError,
@@ -35,6 +36,7 @@ export type LedgerEvent =
   | { type: 'saved'; workflowId: string; steps: number }
   | { type: 'question'; stepId: string | null; title: string; answer: string; milliseconds: number }
   | { type: 'note'; stepId: string | null; text: string }
+  | { type: 'live'; event: RecordedEvent }
   | {
       type: 'ai'
       name: string
@@ -73,6 +75,8 @@ const FREE_TEXT = new Set([
   'section',
   'place',
   'repairs',
+  'why',
+  'reason',
 ])
 
 /** Sample values go from free text only: a sample value of "step" must not change the record's own words. */
@@ -87,14 +91,26 @@ function clean(value: unknown, samples: readonly string[], free: boolean): unkno
 
 /** One folder per run. Everything is written as it happens, so a crash loses nothing. */
 export class Ledger {
-  private readonly samples: string[]
+  /** Every value that was ever in the plan: a value that was corrected must not turn up either. */
+  private readonly samples: Set<string>
 
   private constructor(
     readonly folder: string,
     readonly runId: string,
-    readonly plan: Plan,
+    private current: Plan,
   ) {
-    this.samples = sampleValues(plan)
+    this.samples = new Set(sampleValues(current))
+  }
+
+  get plan(): Plan {
+    return this.current
+  }
+
+  /** A person corrected the plan while it was carried out. */
+  changePlan(plan: Plan): void {
+    this.current = PlanSchema.parse(plan)
+    for (const value of sampleValues(this.current)) this.samples.add(value)
+    writeFileSync(join(this.folder, 'plan.json'), JSON.stringify(this.current, null, 2), { mode: 0o600 })
   }
 
   static create(runsDir: string, plan: Plan, procedure: string): Ledger {
@@ -132,7 +148,7 @@ export class Ledger {
     }
     appendFileSync(
       join(this.folder, 'ledger.jsonl'),
-      `${JSON.stringify(clean(entry, this.samples, false))}\n`,
+      `${JSON.stringify(clean(entry, [...this.samples], false))}\n`,
       { mode: 0o600 },
     )
   }

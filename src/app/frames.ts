@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import type { ElementHandle, Frame, JSHandle, Page } from 'playwright'
+import { randomBytes } from 'node:crypto'
 import { AuthoringError } from '../core/types.js'
-import type { PageAgent, Settings } from '../page/agent.js'
+import type { PageAgent, PageMessage, Settings } from '../page/agent.js'
 
 let source: string | null = null
 
@@ -66,18 +67,28 @@ export type AgentCalls = Omit<Call, 'element' | 'frameMatches' | 'frameSelector'
 
 /** Talks to the page reader in every frame, including frames of other sites and frames added later. */
 export class FrameSet {
+  private readonly channel = `apty_${randomBytes(9).toString('hex')}`
+  private settings: Settings
+
   constructor(
     readonly page: Page,
-    private settings: Settings,
-  ) {}
+    settings: Settings,
+    /** Called when a frame says something happened. Others can call it too, so it only says where to look. */
+    private readonly onMessage: (frame: Frame, message: PageMessage) => void = () => undefined,
+  ) {
+    this.settings = { ...settings, channel: this.channel }
+  }
 
   async install(): Promise<void> {
+    await this.page.exposeBinding(this.channel, ({ frame }, message: unknown) => {
+      if (message === 'changed' || message === 'pressed') this.onMessage(frame, message)
+    })
     await this.page.addInitScript({ content: agentSource() })
     await Promise.all(this.all().map(frame => inTime(this.ensure(frame)).catch(() => undefined)))
   }
 
   async configure(settings: Settings): Promise<void> {
-    this.settings = settings
+    this.settings = { ...settings, channel: this.channel }
     await Promise.all(this.all().map(frame => inTime(this.ensure(frame, true)).catch(() => undefined)))
   }
 

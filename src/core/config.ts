@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
+import { SPEEDS } from './live.js'
 import { isKnownProfile, type ProfileOverrides } from '../profiles/index.js'
 import { AuthoringError } from './types.js'
 
@@ -36,7 +37,18 @@ const ConfigSchema = z.strictObject({
       .default(null),
     /** Typed by hand on purpose: this tool is for test systems only. */
     testSystem: z.literal(true, 'Set this to true to confirm that the address is a test system.'),
+    /** `once` lets a person allow one press of one Save button per run. Nothing else that is final is pressed. */
+    allowSave: z.enum(['never', 'once']).default('never'),
   }),
+  live: z
+    .strictObject({
+      speed: z.enum(SPEEDS).default('normal'),
+      /** `panel` draws the pointer on the panel's picture only and leaves the application's page alone. */
+      pointer: z.enum(['page', 'panel']).default('page'),
+      /** A live picture of the application in the panel. It stays on this computer and is not saved. */
+      picture: z.boolean().default(true),
+    })
+    .prefault({}),
   browser: z
     .strictObject({ profileDir: z.string().default('.browser'), headless: z.boolean().default(false) })
     .default({ profileDir: '.browser', headless: false }),

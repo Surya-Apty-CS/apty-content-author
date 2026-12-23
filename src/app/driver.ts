@@ -1,4 +1,6 @@
 import type { Dialog, Download, Frame, Page } from 'playwright'
+import { RunControl } from '../core/control.js'
+import type { LiveEvent, Speed } from '../core/live.js'
 import { normalise, similarity } from '../core/text.js'
 import type {
   ActionKind,
@@ -45,18 +47,83 @@ export interface Timing {
 
 export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_000 }
 
+export interface LiveOptions {
+  control: RunControl
+  /** `panel` leaves the page alone and draws the pointer on the panel's picture only. */
+  pointer: 'page' | 'panel'
+  speed: () => Speed
+  tell: (event: LiveEvent) => void
+}
+
+/** How long the pointer travels, and how long it then rests on the control before the press. */
+const TRAVEL: Record<Speed, { travel: number; rest: number; key: number }> = {
+  watch: { travel: 700, rest: 500, key: 40 },
+  normal: { travel: 220, rest: 80, key: 25 },
+  fast: { travel: 0, rest: 0, key: 5 },
+}
+
 export class AppDriver {
   readonly frames: FrameSet
   private surprises: Surprise[] = []
   private readonly expectedPages = new WeakSet<Page>()
+  private readonly live: LiveOptions
+  /** Goes up whenever a frame says it changed. An answer made for an older number has to be checked again. */
+  private changes = 0
+  private wake: Array<() => void> = []
 
   constructor(
     readonly page: Page,
     private settings: Settings,
     private readonly timing: Timing,
     private readonly signal: AbortSignal,
+    live: Partial<LiveOptions> = {},
   ) {
-    this.frames = new FrameSet(page, settings)
+    this.live = {
+      control: RunControl.from(signal),
+      pointer: 'panel',
+      speed: () => 'fast',
+      tell: () => undefined,
+      ...live,
+    }
+    this.frames = new FrameSet(page, settings, (frame, message) => {
+      if (message === 'pressed') void this.look(frame)
+      else {
+        this.changes++
+        for (const wake of this.wake.splice(0)) wake()
+      }
+    })
+  }
+
+  get version(): number {
+    return this.changes
+  }
+
+  /** Reads one frame's pulse, and passes on what a person did in it. */
+  private async look(frame: Frame): Promise<{ quietFor: number; busy: boolean } | null> {
+    try {
+      const { presses, ...pulse } = await this.frames.call(frame, 'pulse')
+      for (const press of presses) this.live.control.heard(press)
+      return pulse
+    } catch (error) {
+      if (!isGone(error)) throw error
+      return null
+    }
+  }
+
+  /** Sleeps, but not longer than until a frame says that it changed. */
+  private async nextChange(timeout: number): Promise<void> {
+    let done: () => void = () => undefined
+    const changed = new Promise<void>(resolve => (done = resolve))
+    this.wake.push(done)
+    const early = new AbortController()
+    const onStop = () => early.abort()
+    this.signal.addEventListener('abort', onStop, { once: true })
+    try {
+      await Promise.race([sleep(timeout, early.signal), changed])
+    } finally {
+      this.signal.removeEventListener('abort', onStop)
+      this.wake = this.wake.filter(other => other !== done)
+    }
   }
 
   async start(): Promise<void> {
@@ -129,19 +196,20 @@ export class AppDriver {
     let busy = false
     while (Date.now() < deadline) {
       if (this.signal.aborted) await sleep(0, this.signal)
-      try {
-        busy = false
-        let quiet = true
-        for (const frame of this.frames.all()) {
-          if (!(await this.frames.isShown(frame))) continue
-          if ((await this.frames.call(frame, 'quietFor')) < this.timing.quiet) quiet = false
-          busy ||= (await this.frames.call(frame, 'summary')).busy
-        }
-        if (!busy && (quiet || Date.now() > noisyAfter)) return { ready: true, busy: false }
-      } catch (error) {
-        if (!isGone(error)) throw error
-      }
-      await sleep(80, this.signal)
+      const pulses = await Promise.all(
+        this.frames
+          .all()
+          .map(async frame => ((await this.frames.isShown(frame)) ? this.look(frame) : undefined)),
+      )
+      const isLoading = pulses.includes(null)
+      const seen = pulses.filter(pulse => pulse !== null && pulse !== undefined)
+      busy = seen.some(pulse => pulse.busy)
+      const missing = this.timing.quiet - Math.min(...seen.map(({ quietFor }) => quietFor))
+      if (!busy && !isLoading && (missing <= 0 || Date.now() > noisyAfter))
+        return { ready: true, busy: false }
+      // A loading sign goes with a change, which wakes this at once. The rest is for messages that got lost.
+      if (busy) await this.nextChange(250)
+      else await sleep(isLoading ? 60 : Math.max(10, Math.min(missing, this.timing.quiet)), this.signal)
     }
     return { ready: false, busy }
   }
@@ -269,8 +337,8 @@ export class AppDriver {
   async show(target: Target): Promise<Target> {
     let current = target
     for (let attempt = 0; attempt < 3; attempt++) {
-      await this.frames.call(current.frame, 'scrollIntoView', current.info.id)
-      await sleep(80, this.signal)
+      if (await this.frames.call(current.frame, 'scrollIntoView', current.info.id))
+        await sleep(80, this.signal)
       const renewed = await this.renew(current)
       if (!renewed) throw new AuthoringError(`"${target.info.label}" is no longer on the page.`)
       if (renewed.info.id === current.info.id && renewed.frame === current.frame) return current
@@ -338,6 +406,43 @@ export class AppDriver {
     }
   }
 
+  /**
+   * Moves the pointer to a control so that a person can follow, and takes it away again. The drawn pointer
+   * travels; the real one goes straight to the control, because menus open and close under a passing pointer.
+   */
+  async pointTo(target: Target, x: number, y: number): Promise<void> {
+    const { control, pointer, speed, tell } = this.live
+    const { width, height } = await this.windowSize()
+    tell({ type: 'pointer', x: x / width, y: y / height })
+    const { travel, rest } = TRAVEL[speed()]
+    if (travel === 0) return
+    if (pointer === 'page') {
+      const handle = await this.frames.handle(target.frame, target.info.id)
+      const box = (await handle?.boundingBox()) ?? null
+      await this.frames.call(this.page.mainFrame(), 'pointer', { x, y, box, milliseconds: travel })
+    }
+    try {
+      await sleep(travel + rest, this.signal)
+      await control.hold()
+    } finally {
+      await this.clearPointer()
+    }
+  }
+
+  /** Nothing of ours may be on the page while something is captured, tested or judged. */
+  async clearPointer(): Promise<void> {
+    if (this.live.pointer !== 'page' || this.page.isClosed()) return
+    const gone = await this.frames.call(this.page.mainFrame(), 'pointer', null).catch((error: unknown) => {
+      if (isGone(error)) return true
+      throw error
+    })
+    if (!gone) throw new AuthoringError('The pointer could not be taken off the page.')
+  }
+
+  private windowSize(): Promise<{ width: number; height: number }> {
+    return this.page.mainFrame().evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  }
+
   watch(target: Target): Promise<void> {
     return this.frames.call(target.frame, 'watch', target.info.id)
   }
@@ -375,7 +480,7 @@ export class AppDriver {
     await this.frames.call(frame, 'arm', info.id, { fingerprint, consequence })
     const results = new Map<Frame, PressResult>()
     try {
-      await action()
+      await this.live.control.acting(action)
     } finally {
       await inAll(async each => results.set(each, await this.frames.call(each, 'disarm')))
     }
@@ -406,9 +511,10 @@ export class AppDriver {
     data: string | null,
     check?: (target: Target) => Promise<void>,
   ): Promise<void> {
+    const { control } = this.live
+    await control.checkpoint()
     const target = await this.show(wanted)
-    const { info, frame } = target
-    const state = await this.state(target)
+    const { info } = target
     const enabled = await poll(async () => (await this.state(target)).enabled, {
       timeout: 5_000,
       signal: this.signal,
@@ -419,13 +525,24 @@ export class AppDriver {
         'An earlier step may be missing, or this user may not have the right to use it.',
       )
     }
-    const handle = await this.frames.handle(frame, info.id)
-    if (!handle) throw new AuthoringError(`"${info.label}" is no longer on the page.`)
+    const seen = await this.aim(target)
+    await this.pointTo(target, seen.x, seen.y)
+    // The page can have moved while the pointer was on its way.
     const { x, y } = await this.aim(target)
     const now = await this.exactly(target)
     await check?.(now)
-    const { mouse, keyboard } = this.page
+    await control.whole(() => this.act(now, action, data, { x, y }))
+    await this.settle()
+    await this.confirm(target, action, data)
+  }
 
+  private async act(
+    now: Target,
+    action: ActionKind,
+    data: string | null,
+    { x, y }: { x: number; y: number },
+  ): Promise<void> {
+    const { mouse, keyboard } = this.page
     switch (action) {
       case 'click':
         await this.press(now, () => mouse.click(x, y))
@@ -437,12 +554,13 @@ export class AppDriver {
         await mouse.move(x, y)
         break
       case 'press-enter':
-        await handle.focus()
+        await (await this.frames.handle(now.frame, now.info.id))?.focus()
         await this.press(now, () => keyboard.press('Enter'))
         break
       case 'check':
       case 'uncheck':
-        if (state.checked !== (action === 'check')) await this.press(now, () => mouse.click(x, y))
+        if ((await this.state(now)).checked !== (action === 'check'))
+          await this.press(now, () => mouse.click(x, y))
         break
       case 'type':
       case 'date':
@@ -453,8 +571,6 @@ export class AppDriver {
         await this.choose(now, data ?? '', x, y)
         break
     }
-    await this.settle()
-    await this.confirm(target, action, data)
   }
 
   private async enter(target: Target, value: string, x: number, y: number): Promise<void> {
@@ -468,27 +584,33 @@ export class AppDriver {
     const handle = (await this.frames.handle(frame, info.id))!
     const native = info.type === 'date' || info.type === 'time' || info.type === 'month'
     if (native) {
-      await handle.fill(value, { timeout: this.timing.action })
+      await this.live.control.acting(() => handle.fill(value, { timeout: this.timing.action }))
     } else {
       await this.press(target, () => this.page.mouse.click(x, y))
       await handle.focus()
-      await this.page.keyboard.press('ControlOrMeta+A')
-      await this.page.keyboard.press('Delete')
+      const { control, speed } = this.live
+      await control.acting(async () => {
+        await this.page.keyboard.press('ControlOrMeta+A')
+        await this.page.keyboard.press('Delete')
+      })
       const { dataEntry } = getProfile(
         (await this.frames.call(frame, 'summary')).profileId,
         this.settings.overrides,
       )
-      if (dataEntry === 'type') await this.page.keyboard.type(value, { delay: 25 })
-      else await this.page.keyboard.insertText(value)
+      await control.acting(() =>
+        dataEntry === 'type'
+          ? this.page.keyboard.type(value, { delay: TRAVEL[speed()].key })
+          : this.page.keyboard.insertText(value),
+      )
     }
-    await this.page.keyboard.press('Tab')
+    await this.live.control.acting(() => this.page.keyboard.press('Tab'))
   }
 
   private async choose(target: Target, value: string, x: number, y: number): Promise<void> {
     const handle = (await this.frames.handle(target.frame, target.info.id))!
     if (target.info.tag === 'select') {
-      const chosen = await handle
-        .selectOption({ label: value }, { timeout: this.timing.action })
+      const chosen = await this.live.control
+        .acting(() => handle.selectOption({ label: value }, { timeout: this.timing.action }))
         .catch(() => [])
       if (chosen.length === 0)
         throw new AuthoringError(`"${target.info.label}" has no choice named "${value}".`)
@@ -506,7 +628,7 @@ export class AppDriver {
       { timeout: 5_000, interval: 200, signal: this.signal },
     )
     if (!option) {
-      await this.page.keyboard.press('Escape')
+      await this.live.control.acting(() => this.page.keyboard.press('Escape'))
       throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
     }
     const chosen = await this.exactly(option)
@@ -553,6 +675,7 @@ export class AppDriver {
 
   /** Moves the pointer away so that hover styles do not end up in a check. */
   async restPointer(): Promise<void> {
+    await this.clearPointer()
     await this.page.mouse.move(1, 1)
     await sleep(80, this.signal)
   }
