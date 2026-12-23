@@ -1,7 +1,11 @@
 # Apty content author
 
-Give it a written procedure and a test system. It builds the workflow in Apty Studio 5.x as a **draft**, checks every
-step, plays the draft back, and tells you which steps are ready and which need you. It never publishes.
+Give it a written procedure, or one sentence that says what to show, and a test system. It builds the workflow in Apty
+Studio 5.x as a **draft** while you watch, checks every step, plays the draft back, and tells you which steps are ready
+and which need you. It never publishes.
+
+> So far it has only run on copies made for the tests, not on the real Studio or a real LN.
+> See [what has been tested, and what has not](docs/tested.md).
 
 ## What you need
 
@@ -30,24 +34,66 @@ Fill in `author.config.json`:
 | `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses. The run leaves no other |
 | `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                     |
 
-Then check it all:
+These may be left out:
+
+| Setting                 | Default    | Meaning                                                                                                               |
+| ----------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| `application.allowSave` | `"never"`  | `"once"`: when the steps after a plain **Save** need it, you are asked whether it may be pressed, one time in the run |
+| `live.speed`            | `"normal"` | `"watch"` is slow enough to follow, `"fast"` does without the pointer's way. The checks are the same                  |
+| `live.pointer`          | `"page"`   | `"panel"` draws the pointer and the frames on the panel's picture only                                                |
+| `live.picture`          | `true`     | Shows the application in the panel. The picture stays on your computer, is not saved, and never goes to the AI        |
+
+Then check it all. The second command opens Studio on your application, looks for everything the tool works with, and
+names what is missing. It saves nothing. Run it once for each new version of Studio.
 
 ```bash
 npm run author -- doctor
 ```
 
+```bash
+npm run author -- doctor --live
+```
+
 ## Build a workflow
+
+From a procedure:
 
 ```bash
 npm run author -- run procedure.docx
 ```
 
-1. A panel opens in your browser. The AI turns the procedure into a plan, one step per line.
+From a wish:
+
+```bash
+npm run author -- run --wish "Show how to create a business partner in LN"
+```
+
+Or without either, and you type or drop it in the panel.
+
+1. A panel opens in your browser. The AI makes a plan, one step per line.
 2. You read the plan, correct it, and approve it. Nothing happens in the application before that.
 3. A browser opens. Sign in to the application and to Studio when asked. Passwords are never read or stored.
-4. The tool does each step once: finds the control, captures it in Studio, checks it, and goes on.
-5. It asks when it cannot be certain. **Stop the run** ends it at once, and `resume` goes on from the last saved step.
-6. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
+4. The tool does each step once: finds the control, captures it in Studio, checks it, and goes on. The panel says what it
+   does and why, and a pointer and a frame show where.
+5. It asks when it cannot be certain. Controls that look the same are framed and numbered on the page.
+6. For a wish, it shows you the list of steps it really found before it plays them back.
+7. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
+
+### While it works
+
+| You                              | What happens                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------ |
+| Click or type in the application | It stops at once. Press **Continue** when it should go on. It reads the screen again first |
+| Press **Pause** or F8            | It stops before its next action. F8 again goes on                                          |
+| Press **Stop** or F9             | It ends the run. `resume` goes on from the last saved step                                 |
+| Type what should be different    | It changes the step, in Studio too if it is saved already, and checks it again             |
+| Change the speed                 | It counts from the next action on                                                          |
+
+Corrections are written as you would say them: _use "Partner name" as the wording, not "Name"_, _the value should be
+Example Bikes_, _that is the wrong Settings, take the one in the menu_, _add a step that opens Addresses_, _leave this
+out_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to that is no.
+
+### Writing a procedure
 
 A good procedure names each control as the screen shows it and gives a sample value for each field:
 
@@ -60,15 +106,19 @@ A good procedure names each control as the screen shows it and gives a sample va
 
 Write straight-line procedures. A branch ("if the partner exists…") is stopped in the plan: write one workflow per path.
 
+A wish is quicker to write, but its first plan is a guess. Steps that turn out to be missing are added on the way, such as
+a menu that must be open first or a mandatory field. Values the AI makes up are only used if you accept them.
+
 ## What the report says
 
-| Result        | Meaning                                                                |
-| ------------- | ---------------------------------------------------------------------- |
-| **PASSED**    | Every check that applies passed, and the preview showed the step       |
-| **REPAIRED**  | The same, after the tool replaced something, such as a poor selector   |
-| **NEEDS YOU** | Something is wrong or could not be proven. The report says what it was |
+| Result        | Meaning                                                              |
+| ------------- | -------------------------------------------------------------------- |
+| **PASSED**    | Every check that applies passed, and the preview showed the step     |
+| **REPAIRED**  | The same, after the tool replaced something, such as a poor selector |
+| **NEEDS YOU** | Something is wrong or could not be proven. The report says what      |
 
-Final buttons (Save, Submit, Delete, Approve and the like) are captured but **never pressed**. Their trigger is reported
+Final buttons (Save, Submit, Delete, Approve and the like) are captured but **not pressed**. The one exception is a
+plain Save with `allowSave: "once"` and your yes at that moment. The trigger of a button that wasn't pressed is reported
 as "not tested", so look at those steps in Studio.
 
 ## See what the tool can read

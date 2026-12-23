@@ -4,7 +4,7 @@ The AI proposes, the code decides, and a person approves and publishes.
 
 ```mermaid
 flowchart LR
-  P[Procedure] --> R[AI: plan] --> A{You approve}
+  P[Procedure or wish] --> R[AI: plan] --> A{You approve}
   A --> O[Orchestrator]
   O --> F[Find the control]
   F --> G[Policy gate]
@@ -12,6 +12,8 @@ flowchart LR
   S --> C[Checks]
   C -->|poor selector| X[Repair]
   X --> C
+  C -->|next step| F
+  Y[What you type or press] -.-> O
   C --> V[Preview from a fresh start]
   V --> T[Report]
 ```
@@ -24,8 +26,41 @@ flowchart LR
 | `src/profiles`     | What is special about each application, as data                                                  |
 | `src/policy`       | What may be pressed                                                                              |
 | `src/checker`      | The checks on selector, trigger and saved draft                                                  |
-| `src/ai`           | The providers and the two questions asked of them                                                |
-| `src/orchestrator` | The order of things, repairs, preview and resuming                                               |
+| `src/ai`           | The providers and the questions asked of them                                                    |
+| `src/orchestrator` | The order of things, corrections, repairs, preview and resuming                                  |
+| `src/core`         | Plan, run record, settings, and who has the application right now (`control.ts`)                 |
+| `src/panel`        | The local page you work with. It only shows what the run tells it                                |
+
+## Two loops
+
+Code does the fast part: reading the screen, pointing, pressing, capturing and checking. It hears of changes from the page
+itself and doesn't wait for a fixed time. The AI is asked only for the plan, for a control that no label settles, for the
+way to a control that isn't on the screen, and for the meaning of what you type. An answer about a screen that has
+changed in the meantime is thrown away.
+
+## A procedure or a wish
+
+Both become the same plan. A procedure is followed word for word. The first plan of a wish is a guess at what the screens
+will show, so it can grow on the way:
+
+- If a control isn't on the screen, the tool may open a closed menu, tab or section that the plan or the AI names. The
+  gate decides whether it may, and after three in a row it asks you.
+- An empty mandatory field that no step fills in is a question to you.
+- Before the preview you see the list of steps that came out of it, and can change it.
+
+Sample values come from you or the procedure. One that the AI made up is shown as a proposal and isn't used until you take it.
+
+## You and the tool share the application
+
+- Your click or key press counts as taking over. The tool knows its own presses by counting them, stops, and goes on only
+  when you say so. It then reads the screen again, and asks when it can't tell whether a step has been done.
+- Every action waits at one gate for the go-ahead, so pausing works in every phase. Only the few moments in which Studio
+  would be left half-way, such as a save, are finished first.
+- A preview that something else ended says nothing about a step, good or bad. It is played again.
+- While Studio waits for a pick, the page holds back a press that Studio does not take. If your click ends the picking,
+  the tool's own click can't reach the application instead.
+- What you type is turned into one of a few kinds of change: wording, sample value, another control, another trigger, a new
+  step, a step less. There is no kind for publishing, for switching off a check or for pressing a final button.
 
 ## Finding a control
 
@@ -43,6 +78,8 @@ if the labels support it too. What the application shows is passed to the AI as 
 6. **Trigger**: the event that moves the guide on was seen to happen
 7. **Saved**: the server stored what was asked
 8. **Preview**: the step showed on the right element in a fresh session
+9. **Balloon**: nothing covers it. If something does, another side is chosen and saved
+10. **Screen before**: the selector finds nothing else on the screen before, where the balloon would show too early
 
 ## Situations it handles
 
@@ -58,17 +95,30 @@ if the labels support it too. What the application shows is passed to the AI as 
 | Hidden copies of a screen                                       | Told apart from the visible one                              |
 | Two controls with one name, or a grid filter named like a field | Told apart by section, path and kind; otherwise asked        |
 | Unexpected dialogs and new tabs                                 | Reported, and never confirmed for you                        |
+| The application open in two tabs                                | You are asked before the other one is closed                 |
+| A preview ended by another window or tab                        | Played again from the start, twice at most                   |
+| Screens that are only drawn, with no elements                   | **NEEDS YOU**: there is nothing a selector could name        |
 | Studio dropping the first pick, or a session that ends          | Tried again, or you are asked to sign in                     |
 
 ## Safety
 
-- Final actions are recognised by label in many languages and by command code, and never pressed. The label is read again
+- Final actions are recognised by label in many languages and by command code, and not pressed. The label is read again
   right before every action, also when resuming and in the preview. Buttons without a name and doubtful menu entries are asked about.
 - The page itself judges each press inside the event, before the application hears of it. If the control changed or
   something else is in its place, the press is held back. A frame created in that very instant can still take it, which is reported.
+- One exception, off by default: with `allowSave: "once"`, you can allow one press of a plain Save. The permission is for
+  that button at that moment, is used up before the press, and stays used up when the run is resumed.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
+- A workflow that this run did not make is never changed.
 - The run stays on the allowed hosts and on systems marked as test systems.
+- The AI gets the procedure or wish, what you type, and the labels, kinds and sections of controls. It gets no field values,
+  no records and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - Run records hide sample values, passwords and tokens. `procedure.txt` and `plan.json` hold your text as you wrote it.
+
+## Left out on purpose
+
+- **Pictures for the AI.** They would show field contents and records, and no check could rely on what the AI sees in them.
+- **Voice.** Typing covers the same corrections.
 
 ## Adding or correcting an application
 
