@@ -108,6 +108,11 @@ export interface PageAgent {
   /** Lets the next press through only if it lands on this element, unchanged. `null` lets none through. */
   arm(id: number | null, expected: Pick<ElementInfo, 'fingerprint' | 'consequence'> | null): void
   disarm(): PressResult
+  /**
+   * Holds back every press that Studio's picker did not take. The picker listens on the document, before
+   * this.
+   */
+  shield(up: boolean): void
 }
 
 /** `interrupted`: it began well and was then held back. `unseen`: no press arrived in this frame. `null`: the page is a new one and knows of no guard. */
@@ -349,6 +354,13 @@ function createAgent(): PageAgent {
   }
   for (const type of PRESS_EVENTS) window.addEventListener(type, onPress, { capture: true, passive: false })
 
+  let shielded: Element | null = null
+  const holdBack = (event: Event): void => {
+    if (!event.isTrusted) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+
   const heading = (current: AppProfile): string => {
     const found = queryDeep(current.headings, true)
     return found && !rowOf(found, current) ? visibleText(found, { limit: 100 }) : ''
@@ -376,6 +388,12 @@ function createAgent(): PageAgent {
       const result = guard && (guard.result ?? 'unseen')
       guard = null
       return result
+    },
+
+    shield(up) {
+      for (const type of PRESS_EVENTS) shielded?.removeEventListener(type, holdBack, true)
+      shielded = up ? document.documentElement : null
+      for (const type of PRESS_EVENTS) shielded?.addEventListener(type, holdBack, true)
     },
 
     configure(next) {

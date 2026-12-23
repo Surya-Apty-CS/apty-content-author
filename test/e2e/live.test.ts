@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { Assistant, Correction } from '../../src/ai/assistant.js'
 import type { Plan } from '../../src/core/plan.js'
 import type { LiveEvent } from '../../src/core/live.js'
+import { StudioDriver } from '../../src/studio/driver.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
 import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
-import { openBench, step, type Bench } from './harness.js'
+import type { Page } from 'playwright'
+import { openBench, step, type Bench, type Person } from './harness.js'
 
 const TIMEOUT = 120_000
 let apps: FixtureApps
@@ -219,6 +221,17 @@ it.concurrent(
   TIMEOUT,
 )
 
+/** `expect.poll` works only inside the test itself, not beside it. */
+const until = async (isTrue: () => Promise<boolean> | boolean): Promise<void> => {
+  for (const end = Date.now() + 10_000; !(await isTrue());) {
+    if (Date.now() > end) throw new Error('What the test waited for did not happen.')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+const studioOf = ({ session }: Bench): Page =>
+  session.context.pages().find(page => page.url().startsWith('chrome-extension:'))!
+
 it.concurrent(
   'plays again when another tab ended the preview, and does not blame the step',
   () =>
@@ -232,7 +245,8 @@ it.concurrent(
           control.pause()
           void bench.session.context.newPage().then(async page => {
             await page.bringToFront()
-            await new Promise(resolve => setTimeout(resolve, 500))
+            const stop = studioOf(bench).locator('[data-qa$="preview-stop-button"]')
+            await until(async () => (await stop.count()) === 0)
             await page.close()
             control.resume()
           })
@@ -245,5 +259,165 @@ it.concurrent(
       expect(bench.told.join()).toContain('The preview was ended by something else')
       expect(outcomes(result.records)).not.toContain('NEEDS YOU')
     }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not blame a balloon that goes because another tab ended the preview while it was being looked at',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const { balloonReach } = StudioDriver.prototype
+      let ended = false
+      vi.spyOn(StudioDriver.prototype, 'balloonReach').mockImplementation(async function (
+        this: StudioDriver,
+        frame,
+      ) {
+        const isOurs = frame.page().context() === bench.session.context
+        if (isOurs && !ended) {
+          ended = true
+          const page = await bench.session.context.newPage()
+          await page.bringToFront()
+          const stop = studioOf(bench).locator('[data-qa$="preview-stop-button"]')
+          await until(async () => (await stop.count()) === 0)
+          await page.close()
+        }
+        return balloonReach.call(this, frame)
+      })
+      const result = await bench.run(office('Ended while looking'))
+      expect(ended).toBe(true)
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      expect(bench.told.join()).toContain('The preview was ended by something else')
+      expect(result.records.flatMap(({ repairs }) => repairs).join()).not.toMatch(/balloon/i)
+      expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+    }),
+  TIMEOUT,
+)
+
+/** Presses an empty place of the application in the moment Studio is waiting for a pick. */
+const pressWhilePicking = async ({ page, control }: Person): Promise<void> => {
+  const status = page().locator('[data-qa="studio-recording-recording-status"]')
+  await until(async () => (await status.textContent()) === 'Capturing...')
+  await new Promise(resolve => setTimeout(resolve, 160))
+  await page().mouse.click(900, 500)
+  await until(() => control.mode === 'person-in-control')
+  setTimeout(() => control.resume(), 300)
+}
+
+it.concurrent(
+  'is not thrown off, and presses nothing itself, when a person clicks while Studio is picking',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const plan = office('Pressed while picking')
+      plan.steps[3] = step({ id: 's4', label: 'Save', final: true, name: 'Save the office' })
+      const pressed: string[] = []
+      const failures: unknown[] = []
+      let open: Page | null = null
+      const result = await bench.run(plan, {
+        onLive: (event, person) => {
+          open = person.page()
+          if (event.type !== 'doing' || !event.text.startsWith('Capturing')) return
+          const isNew = !pressed.includes(event.text)
+          if (!isNew || !/"New"|"Save"/.test(event.text)) return
+          pressed.push(event.text)
+          pressWhilePicking(person).catch((error: unknown) => failures.push(error))
+        },
+      })
+      expect({ problem: result.problem, questions: bench.questions, failures }).toEqual({
+        problem: null,
+        questions: [],
+        failures: [],
+      })
+      expect(pressed).toHaveLength(2)
+      expect(bench.told.join()).toContain('a step that is not in the plan')
+      const { steps } = draftOf('Pressed while picking')
+      expect(steps.map(({ name }) => name)).toEqual(plan.steps.map(({ name }) => name))
+      expect(steps[0]!.selection!.selector).toContain('new')
+      expect(steps[3]!.selection!.selector).toContain('save')
+      expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+      expect(await open!.evaluate(() => localStorage.getItem('saves'))).toBeNull()
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not act on an answer of the AI about a screen that has changed meanwhile',
+  () => {
+    let page: (() => Page) | null = null
+    const asked: string[][] = []
+    const assistant: Assistant = {
+      plan: () => Promise.reject(new Error('not used')),
+      choose: async (_step, candidates) => {
+        const labels = candidates.map(({ label }) => label)
+        asked.push(labels)
+        // The first answer takes so long that the application has moved on.
+        if (asked.length === 1)
+          await page!().evaluate(() => (document.querySelector('[name="new"]') as HTMLElement).click())
+        const wanted = asked.length === 1 ? 'New' : 'Save'
+        return { choice: labels.indexOf(wanted) + 1, reason: '' }
+      },
+    }
+    return withBench(
+      openBench(
+        apps,
+        '/office',
+        ({ options }) => options.find(({ id }) => id.startsWith('pick:') || id === 'leave')?.id ?? 'stop',
+      ),
+      async bench => {
+        const result = await bench.run(
+          {
+            workflowName: 'Outdated',
+            questions: [],
+            steps: [step({ id: 's1', label: 'Store it', final: true })],
+          },
+          { assistant, onLive: (_event, person) => (page = person.page) },
+        )
+        expect(result.problem).toBeNull()
+        expect(asked.length).toBeGreaterThan(1)
+        expect(bench.questions[0]!.options[0]!.label).toContain('"Save"')
+        expect(draftOf('Outdated').steps[0]!.selection!.selector).toContain('save')
+      },
+    )
+  },
+  TIMEOUT,
+)
+
+it.concurrent(
+  'frames equal controls with their numbers, and takes a typed "skip" for an answer',
+  () => {
+    let frames = -1
+    let person: Person | null = null
+    return withBench(
+      openBench(apps, '/awkward', async ({ title, options }) => {
+        if (title !== 'Where is "Edit"?') return 'stop'
+        frames = await person!
+          .page()
+          .evaluate(
+            () =>
+              document.querySelector('apty-author-pointer')?.shadowRoot?.querySelectorAll('span').length ?? 0,
+          )
+        expect(options.filter(({ box }) => box)).toHaveLength(2)
+        void person!.say('skip')
+        // The question stays open until what was typed ends it.
+        return new Promise<string>(() => undefined)
+      }),
+      async bench => {
+        const result = await bench.run(
+          {
+            workflowName: 'Skipped by typing',
+            questions: [],
+            steps: [step({ id: 's1', label: 'Edit' }), step({ id: 's2', label: 'Continue' })],
+          },
+          { onLive: (_event, someone) => (person = someone) },
+        )
+        expect(result.problem).toBeNull()
+        expect(frames).toBe(2)
+        expect(result.records[0]).toMatchObject({ state: 'blocked', note: 'You left this step out.' })
+        expect(result.records[1]!.outcome).not.toBe('NEEDS YOU')
+      },
+    )
+  },
   TIMEOUT,
 )

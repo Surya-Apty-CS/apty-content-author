@@ -5,25 +5,23 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { chromium, type Page } from 'playwright'
 import { expect, it } from 'vitest'
 import type { Report } from '../../src/report/report.js'
+import { readStoredWorkflow } from '../../src/studio/stored.js'
 import { startFixtureApps } from '../fixtures/apps/server.js'
 import { step } from './harness.js'
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
-it('goes from a procedure file to a report with the built program', async () => {
+/** Runs the built program beside an AI that answers with `reply`, and works its panel as a person would. */
+async function runProgram(
+  args: string[],
+  reply: (prompt: string) => unknown,
+  person: (panel: Page) => Promise<void>,
+) {
   const apps = await startFixtureApps()
   const folder = mkdtempSync(join(tmpdir(), 'program-'))
-  const plan = {
-    workflowName: 'Open the folder',
-    questions: [],
-    steps: [
-      step({ id: 's1', label: 'Common', source: 'Click Common' }),
-      step({ id: 's2', label: 'Master Data', source: 'Open Master Data', menuPath: ['Common'] }),
-    ],
-  }
   const prompts: string[] = []
   const ai = createServer((request, response) => {
     let text = ''
@@ -32,7 +30,7 @@ it('goes from a procedure file to a report with the built program', async () => 
       prompts.push(text)
       response.end(
         JSON.stringify({
-          message: { content: JSON.stringify(plan) },
+          message: { content: JSON.stringify(reply(text)) },
           done_reason: 'stop',
           prompt_eval_count: 100,
           eval_count: 50,
@@ -63,32 +61,38 @@ it('goes from a procedure file to a report with the built program', async () => 
     }),
   )
 
-  const program = spawn(process.execPath, [at('../../dist/cli.js'), 'run', 'steps.md', '--no-open'], {
+  const program = spawn(process.execPath, [at('../../dist/cli.js'), 'run', ...args, '--no-open'], {
     cwd: folder,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''
-  program.stdout.on('data', chunk => (output += String(chunk)))
+  const address = new Promise<string>(resolve =>
+    program.stdout.on('data', chunk => {
+      output += String(chunk)
+      const [found] = /http:\S+(?=\s)/.exec(output) ?? []
+      if (found) resolve(found)
+    }),
+  )
   program.stderr.on('data', chunk => (output += String(chunk)))
   const ended = new Promise<number | null>(resolve => program.on('close', resolve))
   const browser = await chromium.launch()
   try {
-    await expect.poll(() => /http:\S+/.exec(output)?.[0], { timeout: 10_000 }).toBeTruthy()
     const page = await browser.newPage()
-    await page.goto(/http:\S+/.exec(output)![0])
-    await page.getByRole('button', { name: 'Approve and start' }).click()
+    await page.goto(await address)
+    await person(page).catch(async (error: unknown) => {
+      throw new Error(`${output}\n${await page.locator('body').innerText()}`, { cause: error })
+    })
     expect({ code: await ended, output }).toMatchObject({ code: 0 })
-    expect(output).toContain('All 2 steps are ready for your review.')
-    expect(prompts).toHaveLength(1)
 
     const [run] = readdirSync(join(folder, 'runs'))
-    const report = JSON.parse(readFileSync(join(folder, 'runs', run!, 'report.json'), 'utf8')) as Report
-    expect(report).toMatchObject({
-      status: 'finished',
-      counts: { 'NEEDS YOU': 0 },
-      metrics: { aiCalls: 1, tokensIn: 100, blockedPublishes: 0 },
-    })
-    expect(readFileSync(join(folder, 'runs', run!, 'report.html'), 'utf8')).toContain('REPAIRED')
+    const read = (file: string) => readFileSync(join(folder, 'runs', run!, file), 'utf8')
+    return {
+      output,
+      prompts,
+      report: JSON.parse(read('report.json')) as Report,
+      html: read('report.html'),
+      drafts: [...apps.drafts.values()],
+    }
   } finally {
     program.kill()
     await browser.close()
@@ -96,4 +100,83 @@ it('goes from a procedure file to a report with the built program', async () => 
     await apps.close()
     rmSync(folder, { recursive: true, force: true })
   }
-}, 100_000)
+}
+
+it.concurrent(
+  'goes from a procedure file to a report with the built program',
+  async () => {
+    const plan = {
+      workflowName: 'Open the folder',
+      questions: [],
+      steps: [
+        step({ id: 's1', label: 'Common', source: 'Click Common' }),
+        step({ id: 's2', label: 'Master Data', source: 'Open Master Data', menuPath: ['Common'] }),
+      ],
+    }
+    const { output, prompts, report, html } = await runProgram(
+      ['steps.md'],
+      () => plan,
+      panel => panel.getByRole('button', { name: 'Approve and start' }).click(),
+    )
+    expect(output).toContain('All 2 steps are ready for your review.')
+    expect(prompts).toHaveLength(1)
+    expect(report).toMatchObject({
+      status: 'finished',
+      counts: { 'NEEDS YOU': 0 },
+      metrics: { aiCalls: 1, tokensIn: 100, blockedPublishes: 0 },
+    })
+    expect(html).toContain('REPAIRED')
+  },
+  120_000,
+)
+
+it.concurrent(
+  'goes from a wish to a checked draft, shows it live, and takes a correction on the way',
+  async () => {
+    const wish = 'Show how to open Master Data'
+    const outline = {
+      workflowName: 'Open the master data',
+      questions: [],
+      steps: [step({ id: 's1', label: 'Master Data', source: 'open Master Data', name: 'Open Master Data' })],
+    }
+    const correction = {
+      kind: 'wording',
+      stepId: 's1',
+      name: 'Open the master data folder',
+      text: null,
+      value: null,
+      section: null,
+      trigger: null,
+      step: null,
+      question: null,
+    }
+    const { report, prompts, drafts } = await runProgram(
+      ['--wish', wish],
+      prompt => {
+        if (prompt.includes('<wish>')) return outline
+        if (prompt.includes('<correction>')) return correction
+        const isAboutTheWay = prompt.includes('closed menus, tabs and sections')
+        const number = isAboutTheWay ? /(\d+)\. [\w-]+ \\*"Common/.exec(prompt) : null
+        return { choice: number ? Number(number[1]) : null, reason: '' }
+      },
+      async panel => {
+        await panel.getByRole('button', { name: 'Approve and start' }).click()
+        const appears = (text: string) => panel.getByText(text).first().waitFor({ timeout: 60_000 })
+        await panel.locator('#shot').waitFor({ timeout: 60_000 })
+        // What was found on the way is shown before anything is played.
+        await appears('Are these the right steps?')
+        await appears('(added on the way)')
+        await panel.locator('#said').fill("use 'Open the master data folder' as the name")
+        await panel.getByRole('button', { name: 'Send' }).click()
+        await appears('Open the master data folder:')
+        await panel.getByRole('button', { name: 'Yes, play it back' }).click()
+      },
+    )
+    expect(prompts[0]).toContain(wish)
+    expect(report).toMatchObject({ status: 'finished', counts: { 'NEEDS YOU': 0 } })
+    const names = readStoredWorkflow(drafts[0])!.steps.map(({ name }) => name)
+    expect(names).toHaveLength(2)
+    expect(names[1]).toBe('Open the master data folder')
+  },
+  120_000,
+)

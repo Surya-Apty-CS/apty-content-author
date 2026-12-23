@@ -11,6 +11,7 @@ import { RunControl } from '../../src/core/control.js'
 import type { LiveEvent, Speed } from '../../src/core/live.js'
 import { Conversation } from '../../src/orchestrator/corrections.js'
 import type { HumanAnswer, HumanQuestion } from '../../src/orchestrator/human.js'
+import { StoppedError } from '../../src/core/types.js'
 import { runPlan, type RunResult } from '../../src/orchestrator/run.js'
 import type { Page } from 'playwright'
 import type { FixtureApps } from '../fixtures/apps/server.js'
@@ -132,11 +133,15 @@ export async function openBench(
         session,
         assistant: assistant ?? null,
         human: {
-          ask: async question => (
-            questions.push(question),
-            process.env.SHOW && console.log('  ask:', question.title, question.detail),
-            answer(question, session)
-          ),
+          ask: async (question, ended) => {
+            questions.push(question)
+            if (process.env.SHOW) console.log('  ask:', question.title, question.detail)
+            // As the panel does, a question is given up when the run no longer waits for it.
+            const givenUp = new Promise<never>((_, reject) =>
+              ended.addEventListener('abort', () => reject(new StoppedError()), { once: true }),
+            )
+            return Promise.race([answer(question, session), givenUp])
+          },
           tell: said => {
             told.push(said)
             if (process.env.SHOW) console.log('  tell:', said)

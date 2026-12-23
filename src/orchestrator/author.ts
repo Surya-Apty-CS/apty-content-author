@@ -122,9 +122,25 @@ export class Author {
     const ids = this.open
     if (ids.length === 0) return
     await run.timed(ids.at(-1)!, 'save', () =>
-      run.attempt(ids[0]!, 'The draft could not be saved', () => commit(run, ids)),
+      run.attempt(ids[0]!, 'The draft could not be saved', async () => {
+        if ((await run.context.studio.stepCount()) > run.captured.length) {
+          await run.context.studio.endCapture()
+          await this.dropStrays(0)
+        }
+        await commit(run, ids)
+      }),
     )
     this.open = []
+  }
+
+  /** Takes out steps this run did not mean to capture, except for `keep`. They are always the last ones. */
+  private async dropStrays(keep: 0 | 1): Promise<void> {
+    const { studio, human } = this.run.context
+    human.tell(
+      'Studio had captured a step that is not in the plan, from the moment you took over. It is not kept. If you want one more step, type it here.',
+    )
+    for (let count = await studio.stepCount(); count > this.run.captured.length + keep; count--)
+      await studio.deleteStep(count)
   }
 
   private async ensureCapturing(stepId: string): Promise<void> {
@@ -426,11 +442,28 @@ export class Author {
         live = await app.show(live)
         work.target = live
         await app.clearPointer()
+        const shielded = (press: () => Promise<void>) => app.shielded(press)
+        const strays = (await studio.stepCount()) - run.captured.length
+        if (strays > 0) {
+          // A person pressed something while Studio was picking. Its step becomes this one.
+          await studio.endCapture()
+          await this.dropStrays(1)
+          await studio.reRecord(run.captured.length + 1, () => app.aim(live), shielded)
+          return
+        }
         const { x, y } = await app.aim(live)
-        await studio.captureAt(x, y, async () => {
-          const state = await app.state(live)
-          return state.connected && state.rendered
-        })
+        const { interruptions } = run.control
+        await studio.captureAt(
+          x,
+          y,
+          async () => {
+            const state = await app.state(live)
+            return state.connected && state.rendered
+          },
+          shielded,
+        )
+        // Pressed at the same time, Studio may have taken the person's element.
+        if (run.control.interruptions !== interruptions) await run.control.checkpoint()
       },
       {
         // Nothing is captured yet, so the step starts over from what is on the screen now.

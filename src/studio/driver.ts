@@ -54,6 +54,9 @@ const isSave = (request: Request): boolean =>
 export const isWorkflowWrite = (method: string, url: string): boolean =>
   !['GET', 'HEAD', 'OPTIONS'].includes(method) && /workflow/i.test(new URL(url).pathname)
 
+/** Sees to it that a press reaches Studio's picker or nothing at all. */
+export type Shield = (press: () => Promise<void>) => Promise<void>
+
 /** Works Studio through its own screens. There is no publish function here, and there must never be one. */
 export class StudioDriver {
   private host: Page | null = null
@@ -238,7 +241,9 @@ export class StudioDriver {
   /** With "Capture multiple" off, Studio holds the click back, so capturing never changes the application. */
   private async captureOneAtATime(): Promise<void> {
     const input = this.at(MARKERS.capture.multiple, this.hostPage).locator('input')
-    if ((await input.count()) > 0 && (await input.isChecked())) {
+    // Without the switch in sight, nobody knows whether a pick would also press the application.
+    await this.until('"Capture multiple" is shown', async () => (await input.count()) > 0)
+    if (await input.isChecked()) {
       await this.control.acting(() => input.click({ timeout: this.timing.action, force: true }), ONE_PRESS)
       if (await input.isChecked()) throw new AuthoringError('"Capture multiple" could not be turned off.')
     }
@@ -284,11 +289,16 @@ export class StudioDriver {
    * Resuming is a click outside the application's own menus, which can close them: `stillThere` is asked
    * after it, so that a pick never lands on what was underneath.
    */
-  captureAt(x: number, y: number, stillThere: () => Promise<boolean>): Promise<void> {
-    return this.control.whole(() => this.pick(x, y, stillThere))
+  captureAt(x: number, y: number, stillThere: () => Promise<boolean>, shielded: Shield): Promise<void> {
+    return this.control.whole(() => this.pick(x, y, stillThere, shielded))
   }
 
-  private async pick(x: number, y: number, stillThere: () => Promise<boolean>): Promise<void> {
+  private async pick(
+    x: number,
+    y: number,
+    stillThere: () => Promise<boolean>,
+    shielded: Shield,
+  ): Promise<void> {
     const before = await this.stepCount()
     await this.resume()
     if (!(await stillThere())) {
@@ -298,7 +308,7 @@ export class StudioDriver {
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.control.acting(async () => {
         await this.hostPage.mouse.move(x - 2, y - 2)
-        await this.hostPage.mouse.click(x, y)
+        await shielded(() => this.hostPage.mouse.click(x, y))
       }, ONE_PRESS)
       const started = Date.now()
       // A pick that was taken pauses capturing. While Studio still says it is capturing, none was.
@@ -492,7 +502,11 @@ export class StudioDriver {
     await this.closeStep()
   }
 
-  async reRecord(order: number, pick: () => Promise<{ x: number; y: number }>): Promise<void> {
+  async reRecord(
+    order: number,
+    pick: () => Promise<{ x: number; y: number }>,
+    shielded: Shield,
+  ): Promise<void> {
     await this.showCanvas()
     await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
     await this.click(MARKERS.workflow.stepReRecord)
@@ -500,7 +514,7 @@ export class StudioDriver {
     await sleep(500, this.signal)
     await this.control.whole(async () => {
       const { x, y } = await pick()
-      await this.control.acting(() => this.hostPage.mouse.click(x, y), ONE_PRESS)
+      await this.control.acting(() => shielded(() => this.hostPage.mouse.click(x, y)), ONE_PRESS)
       await sleep(500, this.signal)
     })
     await this.hostPage.mouse.move(1, 1)

@@ -86,7 +86,11 @@ async function repairSelection(
     }
   }
   if (!live) return
-  await studio.reRecord(order, () => app.aim(live))
+  await studio.reRecord(
+    order,
+    () => app.aim(live),
+    press => app.shielded(press),
+  )
   run.repaired(work.step.id, 'It was captured again.')
 }
 

@@ -130,12 +130,7 @@ class Preview {
 
         const sign = await this.signFor(this.nameOf(stepId), index + 1)
         if (sign?.kind !== 'balloon') {
-          if (!sign && !(await studio.isPreviewing())) {
-            this.skipFrom(index, 'The preview was ended before this step, so it was not tested.')
-            throw new Interrupted(
-              'The preview was ended by something else, most likely another window or tab.',
-            )
-          }
+          if (!sign) await this.assertPlaying(index)
           const why = sign
             ? 'Apty could not find the element and showed its recovery card.'
             : 'Its balloon did not appear.'
@@ -151,7 +146,7 @@ class Preview {
           this.skipFrom(index + 1)
           return { kind: 'element', stepId, target: null }
         }
-        const trouble = await this.judge(stepId, target, sign, before)
+        const trouble = await this.judge(index, target, sign, before)
         if (trouble && !this.accepted.has(`${trouble.kind} ${stepId}`)) {
           this.skipFrom(index)
           return trouble
@@ -176,6 +171,9 @@ class Preview {
         }
         const nextId = captured[index + 1]
         before = nextId ? { hit: await this.hitOf(nextId), screen: await app.screenKey() } : null
+        // Afterwards it could not be told apart any more: the last step ends the preview as well.
+        await this.run.control.hold()
+        await this.assertPlaying(index)
         await this.act(stepId, target, sign, isLast)
         if (this.isTriggerOpen(stepId)) {
           if (!nextId || (await this.signFor(this.nameOf(nextId), index + 2))?.kind === 'balloon') {
@@ -192,6 +190,15 @@ class Preview {
       this.run.currentId = null
       if (!signal.aborted && !app.page.isClosed()) await studio.stopPreview()
     }
+  }
+
+  /** Nothing is held against a step, or for it, once something else has ended the preview. */
+  private async assertPlaying(index: number): Promise<void> {
+    const { studio, signal } = this.run.context
+    // For a moment, a window that is being redrawn looks as if it were over.
+    if (await poll(() => studio.isPreviewing(), { timeout: 1_000, interval: 100, signal })) return
+    this.skipFrom(index, 'The preview was ended before this step, so it was not tested.')
+    throw new Interrupted('The preview was ended by something else, most likely another window or tab.')
   }
 
   private isTriggerOpen(stepId: string): boolean {
@@ -212,12 +219,13 @@ class Preview {
 
   /** What only the preview can show: a hidden balloon, and a control on the old screen that looks the same. */
   private async judge(
-    stepId: string,
+    index: number,
     target: Target,
     sign: Extract<PreviewSign, { kind: 'balloon' }>,
     before: { hit: Target | null; screen: string } | null,
   ): Promise<Trouble | null> {
     const { studio, app, signal } = this.run.context
+    const stepId = this.run.captured[index]!
     if (before?.hit && !isSame(before.hit, target) && (await app.screenKey()) !== before.screen) {
       this.run.check(stepId, [
         {
@@ -241,6 +249,7 @@ class Preview {
       { timeout: 1_500, interval: 100, signal },
     )
     const isSeen = inSight >= IN_SIGHT
+    if (!isSeen) await this.assertPlaying(index)
     this.run.check(stepId, [
       {
         name: 'balloon',

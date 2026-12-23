@@ -53,6 +53,15 @@ const askAbout = (assistant: Assistant, step: PlanStep, candidates: Target[], sc
     screen,
   )
 
+/** Some screens never hold still, so an outdated answer is a reason to look again only this often. */
+const MAX_OUTDATED = 2
+
+const stateOf = async (app: AppDriver): Promise<string> =>
+  JSON.stringify([
+    await app.screenKey(),
+    (await app.inventory()).map(({ info }) => [info.kind, info.label, info.section, info.enabled]),
+  ])
+
 const nameOf = async (app: AppDriver): Promise<string> => {
   const { summary } = (await app.screen()).main
   return summary.heading || summary.title
@@ -135,6 +144,7 @@ const optionsFor = (
  */
 export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | WayThere | null> {
   const { app } = deps
+  let outdated = 0
   for (let attempt = 0; ; attempt++) {
     await app.settle()
     const items = await app.inventoryWith(step.label, { timeout: attempt === 0 ? deps.timeout : 2_000 })
@@ -148,7 +158,13 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
     const { assistant } = deps
     if (decision.kind !== 'twins' && assistant) {
       const candidates = candidatesFor(step, wanted, offered)
+      const before = await stateOf(app)
       const advice = await askAssistant(step, ranked, candidates, { ...deps, assistant })
+      // Answers take seconds. One about a screen that is gone is worth nothing, and neither is a "no".
+      if (outdated < MAX_OUTDATED && (await stateOf(app)) !== before) {
+        outdated++
+        continue
+      }
       suggestion = advice.suggestion
       if (suggestion && advice.agreed) return { target: suggestion, how: 'AI and labels agree' }
       if (suggestion) offered = [suggestion, ...offered.filter(item => item !== suggestion)]

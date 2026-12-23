@@ -1,8 +1,15 @@
 import type { Frame, Locator, Page } from 'playwright'
 import { poll } from '../core/wait.js'
 import { AuthoringError } from '../core/types.js'
-import { BALLOON_SIDES, StudioDriver } from './driver.js'
+import { BALLOON_SIDES, StudioDriver, type Shield } from './driver.js'
 import { MARKERS, STEP_TEXT, TRIGGER_LABELS } from './markers.js'
+
+/** The one element that is picked on the way. */
+export interface TourPick {
+  aim: () => Promise<{ x: number; y: number }>
+  isThere: () => Promise<boolean>
+  shielded: Shield
+}
 
 export interface Sighting {
   place: string
@@ -46,9 +53,7 @@ export class StudioTour extends StudioDriver {
   }
 
   /** What was seen up to where the tour ended, and why it ended early, if it did. */
-  async walk(
-    pick: () => Promise<{ x: number; y: number }>,
-  ): Promise<{ sightings: Sighting[]; problem: string | null }> {
+  async walk(pick: TourPick): Promise<{ sightings: Sighting[]; problem: string | null }> {
     try {
       await this.rounds(pick)
       return { sightings: this.sightings, problem: null }
@@ -59,7 +64,7 @@ export class StudioTour extends StudioDriver {
     }
   }
 
-  private async rounds(pick: () => Promise<{ x: number; y: number }>): Promise<void> {
+  private async rounds({ aim, isThere, shielded }: TourPick): Promise<void> {
     const { home, list, capture, workflow, form, element, position } = MARKERS
     await this.look('Start screen', [home.grid, home.workflowCard, home.connected])
 
@@ -70,8 +75,8 @@ export class StudioTour extends StudioDriver {
     const host = this.hostPage
     await this.look('Capturing', [capture.status, capture.pause, capture.stop], host)
     this.note('Capturing', capture.multiple, (await this.at(capture.multiple, host).count()) > 0)
-    const { x, y } = await pick()
-    await this.captureAt(x, y, async () => true)
+    const { x, y } = await aim()
+    await this.captureAt(x, y, isThere, shielded)
     this.note(
       'Capturing, paused',
       `${capture.resume} or ${capture.record}`,

@@ -466,8 +466,9 @@ document.addEventListener('mousedown', event => {
 // Studio works with the tab in front. When another one comes forward, a preview is over.
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   if (!preview || tabId === hostTab) return
-  const { url } = await chrome.tabs.get(tabId)
-  if (/^https?:|^about:/.test(url)) stopPreview()
+  // A tab that has only just opened has no address yet, and one can be gone again already.
+  const { url } = await chrome.tabs.get(tabId).catch(() => ({}))
+  if (!url?.startsWith('chrome-extension:')) stopPreview()
 })
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.tab?.id !== hostTab) return

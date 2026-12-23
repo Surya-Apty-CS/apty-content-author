@@ -121,7 +121,7 @@ export function renderHtml(report: Report): string {
 <td><span class="tag ${outcome.replace(' ', '-')}">${outcome}</span></td></tr>`
   })
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(report.workflowName)}</title>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="content-security-policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width"><title>${escape(report.workflowName)}</title>
 <style>
 body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#1c2430;background:#fff}
 h1{font-size:24px;margin:0}table{width:100%;border-collapse:collapse;margin-top:16px}td,th{padding:10px 8px;border-top:1px solid #d9dee5;text-align:left;vertical-align:top}
@@ -129,7 +129,7 @@ ul{list-style:none;padding:0;margin:8px 0}.fail{color:#a4161a}.caution{color:#85
 .tag{white-space:nowrap;font-weight:600;font-size:13px}.PASSED{color:#176b3a}.REPAIRED{color:#1d4f91}.NEEDS-YOU{color:#a4161a}summary{cursor:pointer;color:#5b6675}
 </style></head><body>
 <h1>${escape(report.workflowName)}</h1>
-<p>${headline(report)}${report.problem ? ` <span class="fail">${escape(report.problem)}</span> ${escape(report.advice ?? '')}` : ''}</p>
+<p>${escape(headline(report))}${report.problem ? ` <span class="fail">${escape(report.problem)}</span> ${escape(report.advice ?? '')}` : ''}</p>
 <p>${counts.PASSED} passed, ${counts.REPAIRED} repaired, ${counts['NEEDS YOU']} need you. The workflow is a draft. Review it in Studio and publish it there.</p>
 <table><thead><tr><th>#</th><th>Step</th><th>Result</th></tr></thead><tbody>${rows.join('')}</tbody></table>
 <h2>Figures</h2>

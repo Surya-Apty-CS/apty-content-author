@@ -375,9 +375,9 @@ export class RunState {
       } catch (error) {
         if (this.context.signal.aborted) throw new StoppedError()
         if (error instanceof HandedBack || (isRetriable(error) && (await this.wasHandedOver()))) {
-          this.doing(stepId, 'Looking at the screen again', 'You had the application in the meantime.')
           await this.context.app.settle(5_000)
           if ((await onReturn?.()) === 'done') return 'done'
+          this.doing(stepId, 'Looking at the screen again', 'You had the application in the meantime.')
           continue
         }
         if (!isRetriable(error) || this.context.app.page.isClosed()) throw error

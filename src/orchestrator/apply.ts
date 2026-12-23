@@ -117,7 +117,11 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
     const live = await app.renew(target)
     if (!live) throw new AuthoringError(`"${step.label}" is no longer on the page.`)
     work.target = await app.show(live)
-    await studio.reRecord(run.captured.indexOf(stepId) + 1, () => app.aim(work.target))
+    await studio.reRecord(
+      run.captured.indexOf(stepId) + 1,
+      () => app.aim(work.target),
+      press => app.shielded(press),
+    )
     await commit(run, [stepId])
   })
 }

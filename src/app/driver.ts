@@ -434,6 +434,22 @@ export class AppDriver {
     }
   }
 
+  /**
+   * For a press that is meant for Studio's picker alone. If the picker is no longer listening, because a
+   * person pressed something first, the press would go to the application, past the gate.
+   */
+  async shielded(press: () => Promise<void>): Promise<void> {
+    const shield = (up: boolean) =>
+      Promise.allSettled(this.frames.all().map(frame => this.frames.call(frame, 'shield', up)))
+    try {
+      for (const put of await shield(true))
+        if (put.status === 'rejected' && !isGone(put.reason)) throw put.reason
+      await press()
+    } finally {
+      await shield(false)
+    }
+  }
+
   /** Where controls are on the window, with a numbered frame around each until `clearPointer`. */
   async mark(targets: readonly Target[]): Promise<Marked[]> {
     const { width, height } = await this.windowSize()

@@ -60,6 +60,7 @@
     on('[name="close"]', () => show('done'))
     on('[name="save"]', () => {
       window.saves++
+      localStorage.setItem('saves', String(Number(localStorage.getItem('saves')) + 1))
       show('saved')
     })
     for (const tab of main.querySelectorAll('[role="tab"]')) {
