@@ -8,11 +8,10 @@ import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import { reviewPlan, sampleValues } from '../core/plan.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
-import { poll } from '../core/wait.js'
-import { hostAllowed } from '../policy/gate.js'
 import { chooseTrigger } from '../checker/trigger.js'
-import { DEFAULT_STUDIO_TIMING, StudioDriver } from '../studio/driver.js'
+import { StudioDriver } from '../studio/driver.js'
 import { Author } from './author.js'
+import { connect } from './connect.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanQuestion } from './human.js'
 import { previewAll } from './preview.js'
@@ -52,38 +51,6 @@ export interface RunResult {
     blockedPublishes: number
   }
   studioVersion: string
-}
-
-const SIGN_IN = 10 * 60_000
-const SECOND_TAB: HumanQuestion = {
-  stepId: null,
-  title: 'Two tabs show the application',
-  detail: 'Apty can take the wrong one. If you opened the second tab yourself, it may hold work of yours.',
-  options: [
-    { id: 'close', label: 'Close the second tab' },
-    { id: 'keep', label: 'Leave it open' },
-  ],
-}
-
-async function waitForApplication(page: Page, options: RunOptions): Promise<void> {
-  const { config, human } = options
-  const signal = options.control?.signal ?? options.signal
-  const isReady = async () =>
-    hostAllowed(page.url(), config.application.allowedHosts) &&
-    !(await page
-      .locator('input[type="password"]')
-      .first()
-      .isVisible()
-      .catch(() => false))
-  await page.waitForLoadState('domcontentloaded').catch(() => undefined)
-  if (await poll(isReady, { timeout: 5_000, signal })) return
-  human.tell('Sign in to the application in the browser window. The run goes on by itself.')
-  if (!(await poll(isReady, { timeout: SIGN_IN, interval: 500, signal }))) {
-    throw new AuthoringError(
-      'The application did not open.',
-      'Check "application.allowedHosts" and that you are signed in.',
-    )
-  }
 }
 
 /**
@@ -151,8 +118,6 @@ async function catchUp(run: RunState): Promise<Set<string>> {
       events: null,
     })
     if (!permitted) {
-      // It was pressed in the run before, by the one permission there is.
-      run.saveSpent = true
       const answer = await run.ask({
         stepId: step.id,
         title: `"${step.label}" was pressed once and is not pressed again`,
@@ -183,7 +148,7 @@ async function approveSteps(run: RunState): Promise<void> {
       const added = origin === 'screen' ? ' (added on the way)' : ''
       return `${index + 1}. ${name}${added}: ${text}`
     })
-  const answer = await run.ask({
+  const question: HumanQuestion = {
     stepId: null,
     title: 'Are these the right steps?',
     detail: `${list.join('\n')}\n\nType what should be different, or let me play it back.`,
@@ -191,8 +156,9 @@ async function approveSteps(run: RunState): Promise<void> {
       { id: 'go', label: 'Yes, play it back' },
       { id: 'stop', label: 'Stop the run' },
     ],
-  })
-  if (answer === 'stop') throw new StoppedError()
+  }
+  // Something typed goes first. The changed list is shown again after it.
+  if ((await run.ask(question, true)) === 'stop') throw new StoppedError()
 }
 
 /** One whole run: from an approved plan to a checked draft. It never publishes. */
@@ -215,28 +181,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   ledger.write({ type: 'run', event: options.resume ? 'resumed' : 'started' })
   try {
     listener.phase('Opening Studio')
-    const studio = new StudioDriver(
-      await session.openStudio(signal),
-      {
-        ...DEFAULT_STUDIO_TIMING,
-        screen: config.timing.studioSeconds * 1000,
-        save: config.timing.saveSeconds * 1000,
-      },
-      signal,
-      control,
-    )
-    if (!(await poll(() => studio.isSignedIn(), { timeout: 5_000, signal }))) {
-      human.tell('Sign in to Studio in its window. The run goes on by itself.')
-    }
-    await studio.waitForSignIn()
-    await studio.chooseApplication(config.studio.application)
-    const isApplication = (url: string) => hostAllowed(url, config.application.allowedHosts)
-    const page = await studio.adoptHost(
-      isApplication,
-      tab => waitForApplication(tab, options),
-      async () => (await human.ask(SECOND_TAB, signal)) === 'close',
-    )
-
+    const { studio, page } = await connect({ config, session, human, signal, control }, StudioDriver)
     const app = new AppDriver(
       page,
       {
@@ -273,7 +218,11 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       ...(options.conversation ? { conversation: options.conversation } : {}),
     })
     const state = run
-    options.conversation?.attach({ plan: () => ledger.plan, currentId: () => state.currentId })
+    options.conversation?.attach({
+      plan: () => ledger.plan,
+      currentId: () => state.currentId,
+      canSkip: () => state.isAuthoring,
+    })
 
     const handled = options.resume ? await catchUp(run) : new Set<string>()
     if (handled.size === 0 && (await studio.nameIsTaken(ledger.plan.workflowName))) {

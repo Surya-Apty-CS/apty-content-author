@@ -25,7 +25,12 @@ export async function readProcedure(path: string): Promise<string> {
   const data = await readFile(path).catch(() => {
     throw new AuthoringError(`The procedure cannot be read: ${path}`)
   })
-  switch (extname(path).toLowerCase()) {
+  return procedureIn(path, data)
+}
+
+/** The text of a procedure in a file. The name only says which kind of file it is. */
+export async function procedureIn(name: string, data: Buffer): Promise<string> {
+  switch (extname(name).toLowerCase()) {
     case '.txt':
     case '.md':
       return cleanProcedure(data.toString('utf8'))

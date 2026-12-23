@@ -77,6 +77,8 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/athena-form': () => file('athena-form.html'),
       '/lightning': () => file('lightning.html'),
       '/awkward': () => file('awkward.html'),
+      '/office': () => file('office.html'),
+      '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>
         `<!doctype html><title>Changing</title><h1>Changing</h1><button id="${++visits > 2 ? 'beta' : 'alpha'}" name="go">Go on</button>`,

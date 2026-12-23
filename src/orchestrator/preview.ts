@@ -5,9 +5,10 @@ import { squash } from '../core/text.js'
 import { AuthoringError, StoppedError, type CheckResult } from '../core/types.js'
 import { poll } from '../core/wait.js'
 import { BALLOON_SIDES, type PreviewSign } from '../studio/driver.js'
-import { retarget } from './apply.js'
+import { applyCorrections, retarget } from './apply.js'
 import { commit } from './commit.js'
-import type { RunState } from './state.js'
+import type { HumanQuestion } from './human.js'
+import { CORRECTED, type RunState } from './state.js'
 import { decide, rank, sameControl } from './target.js'
 
 const NEXT: ReadonlySet<string> = new Set(['CLICK_NEXT'])
@@ -319,7 +320,7 @@ class Repairs {
       this.sides.set(stepId, at + 1)
       work.settings = { ...work.settings, position: side }
       await commit(run, [stepId])
-      run.repaired(stepId, `Its balloon now goes to the ${side.toLowerCase()} side, where it is in sight.`)
+      run.repaired(stepId, `Its balloon was hidden, so it was moved to the ${side.toLowerCase()} side.`)
       return true
     }
     const { target } = trouble
@@ -349,6 +350,13 @@ class Repairs {
 export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
   const { studio, ledger, listener, signal, conversation, human } = run.context
   const repairs = new Repairs(run)
+  /** Whether what a person typed made a difference. A refused correction is no reason to play again. */
+  const isCorrected = async (): Promise<boolean> => {
+    if (!conversation?.isWaiting) return false
+    const { plan } = ledger
+    await applyCorrections(run)
+    return ledger.plan !== plan
+  }
   let interruptions = 0
   for (let round = 1; ; round++) {
     listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})`)
@@ -368,7 +376,7 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
       if (error instanceof HandedBack || error instanceof Interrupted) {
         problem =
           error instanceof Interrupted ? error.why : 'You had the application while the preview was playing.'
-        if (conversation?.isWaiting) return 'corrected'
+        if (await isCorrected()) return 'corrected'
         if (interruptions++ < REPLAYS) {
           human.tell(`${problem} It is played again from the start.`)
           continue
@@ -376,13 +384,13 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
       } else if (error instanceof AuthoringError) problem = error.message
       else throw error
     }
-    if (conversation?.isWaiting) return 'corrected'
+    if (await isCorrected()) return 'corrected'
     if (!trouble && !problem) return 'done'
     if (trouble && (await repairs.attempt(trouble))) continue
 
     const stepId = trouble?.stepId ?? null
     const detail = stepId ? run.record(stepId).checks.find(({ name }) => name === 'preview')?.detail : problem
-    const answer = await run.ask({
+    const question: HumanQuestion = {
       stepId,
       title: 'The preview did not get through',
       detail: detail ?? '',
@@ -390,8 +398,12 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
         { id: 'again', label: 'Preview again' },
         { id: 'leave', label: 'Finish, and list it as open' },
       ],
-    })
-    if (conversation?.isWaiting) return 'corrected'
+    }
+    let answer: string
+    do {
+      answer = await run.ask(question, true)
+      if (await isCorrected()) return 'corrected'
+    } while (answer === CORRECTED)
     if (answer !== 'again') {
       for (const id of run.captured) {
         if (!run.record(id).checks.some(({ name }) => name === 'preview')) {

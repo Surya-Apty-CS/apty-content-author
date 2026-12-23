@@ -93,10 +93,12 @@ describe('revise', () => {
   })
 
   it('takes a sample value only where one is used', () => {
-    const result = apply({ kind: 'sample-data', stepId: 's2', value: 'Other' })
+    const result = apply({ kind: 'sample-data', stepId: 's2', value: 'Other' }, 'use Other as the name')
     expect(result.ok && result.plan.steps[1]!.sampleData).toBe('Other')
     expect(result.ok && result.text).not.toContain('Other')
-    expect(apply({ kind: 'sample-data', stepId: 's1', value: 'Other' }).ok).toBe(false)
+    expect(apply({ kind: 'sample-data', stepId: 's1', value: 'Other' }, 'use Other').ok).toBe(false)
+    // The AI made this one up.
+    expect(apply({ kind: 'sample-data', stepId: 's2', value: 'Acme' }, 'use a better name').ok).toBe(false)
   })
 
   it('turns to another control, and renames it in the words of the step', () => {
@@ -166,7 +168,7 @@ describe('Conversation', () => {
     const control = new RunControl(new AbortController())
     const assistant = { understand } as unknown as Assistant
     const conversation = new Conversation(control, () => assistant)
-    conversation.attach({ plan: () => plan, currentId: () => 's2' })
+    conversation.attach({ plan: () => plan, currentId: () => 's2', canSkip: () => true })
     return { conversation, control, understand }
   }
 

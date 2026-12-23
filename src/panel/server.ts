@@ -2,21 +2,52 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { RunControl } from '../core/control.js'
 import type { StepRecord } from '../core/ledger.js'
+import { SPEEDS, type Box, type LiveEvent, type RunMode, type Speed } from '../core/live.js'
 import { PlanSchema, reviewPlan, type Plan, type PlanProblem } from '../core/plan.js'
-import { cleanProcedure } from '../core/procedure.js'
+import { cleanProcedure, cleanWish, procedureIn } from '../core/procedure.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
-import type { Human, HumanQuestion } from '../orchestrator/human.js'
+import type { Reply } from '../orchestrator/corrections.js'
+import type { Human, HumanAnswer, HumanQuestion } from '../orchestrator/human.js'
 import type { RunListener } from '../orchestrator/state.js'
+
+/** One line of what was done, said or decided, as it is read from top to bottom. */
+export interface Line {
+  number: number
+  from: 'tool' | 'person'
+  text: string
+  why?: string
+  tone?: 'good' | 'warn'
+}
+
+/** What a workflow is made from. */
+export interface Request {
+  basis: 'procedure' | 'wish'
+  text: string
+}
 
 export interface PanelState {
   stage: 'procedure' | 'planning' | 'plan' | 'running' | 'done'
+  basis: Request['basis']
   phase: string
   procedure: string
   plan: Plan | null
   problems: PlanProblem[]
   records: StepRecord[]
-  messages: string[]
+  lines: Line[]
+  /** The step being worked on. */
+  currentId: string | null
+  mode: RunMode
+  reason: string
+  speed: Speed
+  /** Whether there is a live picture, and what is pointed at on it. */
+  hasPicture: boolean
+  /** Whether the pointer has to be drawn on the picture, because it is not on the page. */
+  drawsPointer: boolean
+  target: Box | null
+  /** Whether typed corrections are understood, not only the four commands. */
+  understands: boolean
   question: (HumanQuestion & { number: number }) | null
   headline: string | null
 }
@@ -28,8 +59,14 @@ export interface Panel extends Human {
   readonly listener: RunListener
   /** Aborted by the Stop button. */
   readonly signal: AbortSignal
-  procedure(): Promise<string>
-  planning(procedure: string): void
+  readonly control: RunControl
+  speed(): Speed
+  /** Who answers what a person types while the run goes on. */
+  converse(say: (text: string) => Promise<Reply>, understands: boolean): void
+  /** The application's window as it is now. Only the last one is kept, and only in memory. */
+  picture(jpeg: Buffer): void
+  request(): Promise<Request>
+  planning(request: Request): void
   approve(plan: Plan, procedure: string): Promise<Plan>
   /** Shows a run that goes on. Its plan was approved when it began. */
   resume(plan: Plan, procedure: string): void
@@ -38,7 +75,10 @@ export interface Panel extends Human {
   close(): Promise<void>
 }
 
-const MAX_BODY = 1_000_000
+const MAX_BODY = 20_000_000
+const MAX_LINES = 200
+/** How long a request for the next picture waits before it comes back empty. */
+const PICTURE_WAIT = 10_000
 const ASSETS: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html'],
   '/panel.js': ['panel.js', 'text/javascript'],
@@ -64,30 +104,64 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   }
 }
 
+const MODES: Partial<Record<RunMode, Pick<Line, 'tone'>>> = { 'person-in-control': { tone: 'warn' } }
+
+/** What an event says in the list, if anything. The rest is shown at the step it belongs to. */
+function lineFor(event: LiveEvent): Omit<Line, 'number'> | null {
+  switch (event.type) {
+    case 'doing':
+      return { from: 'tool', text: event.text, ...(event.why ? { why: event.why } : {}) }
+    case 'repair':
+      return { from: 'tool', text: event.text, tone: 'good' }
+    case 'plan-changed':
+      return { from: 'tool', text: event.text }
+    case 'mode':
+      return { from: 'tool', text: event.reason, ...MODES[event.mode] }
+    default:
+      return null
+  }
+}
+
+export interface PanelOptions {
+  speed?: Speed
+  drawsPointer?: boolean
+}
+
 /** The run panel. It listens on this computer only, and every request needs the key in its address. */
-export async function startPanel(): Promise<Panel> {
+export async function startPanel({
+  speed = 'normal',
+  drawsPointer = false,
+}: PanelOptions = {}): Promise<Panel> {
   const key = randomBytes(24).toString('hex')
   let ticket: string | null = randomBytes(24).toString('hex')
   const opening = ticket
   const expiry = setTimeout(() => (ticket = null), 60_000)
   expiry.unref()
-  const stopper = new AbortController()
   const watchers = new Set<ServerResponse>()
   const state: PanelState = {
     stage: 'procedure',
+    basis: 'procedure',
     phase: '',
     procedure: '',
     plan: null,
     problems: [],
     records: [],
-    messages: [],
+    lines: [],
+    currentId: null,
+    mode: 'running',
+    reason: '',
+    speed,
+    hasPicture: false,
+    drawsPointer,
+    target: null,
+    understands: false,
     question: null,
     headline: null,
   }
   let report = ''
   let questions = 0
-  let answerQuestion: ((id: string) => void) | null = null
-  let giveProcedure: ((text: string) => void) | null = null
+  let answerQuestion: ((answer: string | HumanAnswer) => void) | null = null
+  let giveRequest: ((request: Request) => void) | null = null
   let givePlan: ((plan: Plan) => void) | null = null
 
   const change = (changes: Partial<PanelState> = {}): void => {
@@ -96,10 +170,64 @@ export async function startPanel(): Promise<Panel> {
     for (const watcher of watchers) watcher.write(message)
   }
 
-  const actions: Record<string, (body: Record<string, unknown>) => void> = {
+  let lineNumber = 0
+  const addLine = (line: Omit<Line, 'number'>, changes: Partial<PanelState> = {}): void =>
+    change({ ...changes, lines: [...state.lines, { ...line, number: ++lineNumber }].slice(-MAX_LINES) })
+
+  const control = new RunControl(new AbortController(), (mode, reason) =>
+    addLine(lineFor({ type: 'mode', mode, reason })!, { mode, reason }),
+  )
+
+  let say: ((text: string) => Promise<Reply>) | null = null
+  let shot: { number: number; jpeg: Buffer } | null = null
+  const waitingForPicture = new Set<() => void>()
+  /** Answers with the first picture after `after`, so that the page is never behind and never asks in vain. */
+  const sendPicture = async (after: number, response: ServerResponse): Promise<void> => {
+    if (!shot || shot.number <= after) {
+      await new Promise<void>(resolve => {
+        const done = () => {
+          clearTimeout(timer)
+          waitingForPicture.delete(done)
+          resolve()
+        }
+        const timer = setTimeout(done, PICTURE_WAIT)
+        waitingForPicture.add(done)
+        response.once('close', done)
+      })
+    }
+    if (!shot || shot.number <= after) return void response.writeHead(204).end()
+    response.writeHead(200, { 'content-type': 'image/jpeg', 'x-picture': String(shot.number) }).end(shot.jpeg)
+  }
+
+  /** What an action returns is sent back to the page. */
+  const actions: Record<string, (body: Record<string, unknown>) => unknown> = {
     '/api/procedure': ({ text }) => {
       if (state.stage !== 'procedure') return
-      giveProcedure?.(cleanProcedure(typeof text === 'string' ? text : ''))
+      giveRequest?.({ basis: 'procedure', text: cleanProcedure(typeof text === 'string' ? text : '') })
+    },
+    '/api/wish': ({ text }) => {
+      if (state.stage !== 'procedure') return
+      giveRequest?.({ basis: 'wish', text: cleanWish(typeof text === 'string' ? text : '') })
+    },
+    /** Only reads the file. A person sees its text before anything is made of it. */
+    '/api/file': async ({ name, data }) => {
+      if (typeof name !== 'string' || typeof data !== 'string') return
+      return { text: await procedureIn(name, Buffer.from(data, 'base64')) }
+    },
+    '/api/say': async ({ text }) => {
+      if (state.stage !== 'running' || typeof text !== 'string' || !text.trim()) return
+      addLine({ from: 'person', text: text.trim().slice(0, 600) })
+      const reply = say
+        ? await say(text)
+        : { understood: false, text: 'The run has not started yet. Say it again in a moment.' }
+      addLine({ from: 'tool', text: reply.text, ...(reply.understood ? {} : { tone: 'warn' }) })
+      return reply
+    },
+    '/api/pause': () => control.pause(),
+    '/api/resume': () => control.resume(),
+    '/api/speed': ({ speed: wanted }) => {
+      const found = SPEEDS.find(name => name === wanted)
+      if (found) change({ speed: found })
     },
     '/api/plan': ({ plan, approve }) => {
       if (state.stage !== 'plan') return
@@ -114,12 +242,16 @@ export async function startPanel(): Promise<Panel> {
       change({ plan: parsed.data, problems })
       if (approve === true && !problems.some(({ blocking }) => blocking)) givePlan?.(parsed.data)
     },
-    '/api/answer': ({ number, option }) => {
+    '/api/answer': ({ number, option, text }) => {
       const { question } = state
-      if (question?.number !== number || !question?.options.some(({ id }) => id === option)) return
-      answerQuestion?.(option as string)
+      const chosen = question?.options.find(({ id }) => id === option)
+      if (!question || question.number !== number || !chosen) return
+      addLine({ from: 'person', text: chosen.label })
+      answerQuestion?.(
+        question.input ? { option: chosen.id, text: typeof text === 'string' ? text : '' } : chosen.id,
+      )
     },
-    '/api/stop': () => stopper.abort(),
+    '/api/stop': () => control.stop(),
   }
 
   const allowed = (request: IncomingMessage, url: URL): boolean => {
@@ -135,7 +267,7 @@ export async function startPanel(): Promise<Panel> {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')
     response.setHeader(
       'content-security-policy',
-      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src blob:; frame-ancestors 'none'",
     )
     response.setHeader('referrer-policy', 'no-referrer')
     response.setHeader('cache-control', 'no-store')
@@ -152,6 +284,8 @@ export async function startPanel(): Promise<Panel> {
       request.on('close', () => watchers.delete(response))
       return
     }
+    if (request.method === 'GET' && url.pathname === '/picture')
+      return sendPicture(Number(url.searchParams.get('after')) || 0, response)
     if (request.method === 'GET' && url.pathname === '/report') {
       return void response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(report)
     }
@@ -164,8 +298,9 @@ export async function startPanel(): Promise<Panel> {
     const action = request.method === 'POST' ? actions[url.pathname] : undefined
     if (!action) return void response.writeHead(404).end()
     try {
-      action((await readBody(request)) as Record<string, unknown>)
-      response.writeHead(204).end()
+      const answer = await action((await readBody(request)) as Record<string, unknown>)
+      if (answer === undefined) response.writeHead(204).end()
+      else response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
     } catch (error) {
       const message =
         error instanceof AuthoringError
@@ -185,7 +320,7 @@ export async function startPanel(): Promise<Panel> {
 
   const waitFor = <T>(
     set: (give: ((value: T) => void) | null) => void,
-    signal = stopper.signal,
+    signal = control.signal,
   ): Promise<T> =>
     new Promise((resolve, reject) => {
       const end = () => {
@@ -207,40 +342,76 @@ export async function startPanel(): Promise<Panel> {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/?key=${key}`,
     openingUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/open?ticket=${opening}`,
-    signal: stopper.signal,
+    signal: control.signal,
+    control,
+    speed: () => state.speed,
+    converse(answer, understands) {
+      say = answer
+      change({ understands })
+    },
+    picture(jpeg) {
+      shot = { number: (shot?.number ?? 0) + 1, jpeg }
+      for (const done of [...waitingForPicture]) done()
+      if (!state.hasPicture) change({ hasPicture: true })
+    },
     listener: {
       phase: phase => change({ phase }),
+      plan: plan => change({ plan }),
+      live(event) {
+        if (event.type === 'pointer') {
+          const message = `event: pointer\ndata: ${JSON.stringify(event)}\n\n`
+          if (drawsPointer) for (const watcher of watchers) watcher.write(message)
+          return
+        }
+        const line = lineFor(event)
+        const changes: Partial<PanelState> = {}
+        if (event.type === 'doing') Object.assign(changes, { currentId: event.stepId, target: null })
+        if (event.type === 'target') changes.target = event.box ?? null
+        if (line) addLine(line, changes)
+        else if (event.type === 'target') change(changes)
+      },
       step: record => {
         const others = state.records.filter(({ stepId }) => stepId !== record.stepId)
         change({ records: [...others, structuredClone(record)] })
       },
     },
-    tell: text => change({ messages: [...state.messages.slice(-19), text] }),
+    tell: text => addLine({ from: 'tool', text }),
     async ask(question, signal) {
       change({ question: { ...question, number: ++questions } })
       try {
-        return await waitFor<string>(give => (answerQuestion = give), signal)
+        return await waitFor<string | HumanAnswer>(give => (answerQuestion = give), signal)
       } finally {
         change({ question: null })
       }
     },
-    async procedure() {
+    async request() {
       change({ stage: 'procedure' })
-      return waitFor<string>(give => (giveProcedure = give))
+      return waitFor<Request>(give => (giveRequest = give))
     },
-    planning: procedure => change({ stage: 'planning', procedure }),
+    planning: ({ basis, text }) => change({ stage: 'planning', basis, procedure: text }),
     async approve(plan, procedure) {
-      change({ stage: 'plan', plan, procedure, problems: reviewPlan(plan, procedure) })
+      change({
+        stage: 'plan',
+        basis: plan.basis ?? 'procedure',
+        plan,
+        procedure,
+        problems: reviewPlan(plan, procedure),
+      })
       const approved = await waitFor<Plan>(give => (givePlan = give))
       change({ stage: 'running' })
       return approved
     },
-    resume: (plan, procedure) => change({ stage: 'running', plan, procedure }),
+    resume: (plan, procedure) =>
+      change({ stage: 'running', basis: plan.basis ?? 'procedure', plan, procedure }),
     finish(headline, reportHtml) {
       report = reportHtml
-      change({ stage: 'done', headline, phase: '' })
+      shot = null
+      change({ stage: 'done', headline, phase: '', hasPicture: false, target: null })
     },
-    fail: message => change({ stage: 'done', headline: message, phase: '' }),
+    fail(message) {
+      shot = null
+      change({ stage: 'done', headline: message, phase: '', hasPicture: false, target: null })
+    },
     close: () =>
       new Promise(resolve => {
         for (const watcher of watchers) watcher.end()

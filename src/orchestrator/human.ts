@@ -20,6 +20,7 @@ export interface HumanAnswer {
   option: string
   text: string
 }
+
 /** The consultant, whether they sit at the panel or at the terminal. */
 export interface Human {
   ask(question: HumanQuestion, signal: AbortSignal): Promise<string | HumanAnswer>

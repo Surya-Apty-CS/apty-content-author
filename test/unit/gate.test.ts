@@ -92,3 +92,49 @@ describe('judge', () => {
     expect(judge({ ...base, step, info: info({ kind: 'filter', label: 'Name' }) }).kind).toBe('allow')
   })
 })
+
+describe('the one press of "Save" a person can allow', () => {
+  const base = {
+    profile: generic,
+    pageUrl: 'https://app.test/',
+    allowedHosts: ['app.test'],
+    saveAllowed: true,
+  }
+  const button = (changes: Parameters<typeof info>[0]) => info({ consequence: 'final', ...changes })
+  const kindFor = (changes: Parameters<typeof info>[0], profile = generic) =>
+    judge({ ...base, profile, step: planStep({ final: true }), info: button(changes) }).kind
+
+  it('covers a plain save, in any language, and by its LN command', () => {
+    expect(kindFor({ label: 'Save' })).toBe('allow')
+    expect(kindFor({ label: 'Speichern' })).toBe('allow')
+    expect(kindFor({ label: 'Save', code: 'std-file.save' }, ln)).toBe('allow')
+  })
+
+  it.each([
+    'Delete',
+    'Approve',
+    'Post',
+    'Send',
+    'Submit',
+    'Confirm',
+    'Save and post',
+    'Save & Close',
+    'Publish',
+  ])('never covers "%s"', label => expect(kindFor({ label })).toBe('capture-only'))
+
+  it('goes by what the button really is', () => {
+    expect(kindFor({ label: 'Save', code: 'std-edit.delete' }, ln)).toBe('capture-only')
+    // The label is the plan's word here. The real one is withheld, and it is not a plain save.
+    expect(kindFor({ label: 'Save', isRecordData: true })).toBe('capture-only')
+    expect(kindFor({ label: 'Save', labelSource: 'nearby text' })).toBe('capture-only')
+    expect(kindFor({ label: 'Save', kind: 'link' })).toBe('capture-only')
+  })
+
+  it('does not reach further than one press on this application', () => {
+    const save = button({ label: 'Save' })
+    const step = planStep({ final: true })
+    expect(judge({ ...base, step, info: save, saveAllowed: false }).kind).toBe('capture-only')
+    expect(judge({ ...base, step, info: save, pageUrl: 'https://other.test/' }).kind).toBe('refuse')
+    expect(judge({ ...base, step: { ...step, action: 'press-enter' }, info: save }).kind).toBe('capture-only')
+  })
+})

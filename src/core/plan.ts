@@ -137,7 +137,7 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
       add(
         step.id,
         proposed
-          ? `"${step.label}" needs a sample value. Take the suggested "${proposed}", or enter your own.`
+          ? `"${step.label}" needs a sample value. Take the proposed "${proposed}", or enter your own.`
           : `"${step.label}" needs a sample value.`,
         true,
       )

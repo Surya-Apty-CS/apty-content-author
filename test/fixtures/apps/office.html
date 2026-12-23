@@ -1,0 +1,75 @@
+<!doctype html>
+<title>Offices</title>
+<style>
+  body {
+    margin: 0;
+    padding: 90px 20px 20px;
+    font: 14px sans-serif;
+  }
+  label {
+    display: block;
+    margin: 10px 0;
+  }
+  nav {
+    margin-bottom: 20px;
+  }
+</style>
+<nav>
+  <button id="settings" aria-expanded="false" aria-controls="inside">Settings</button>
+  <div id="inside" hidden><button id="regions">Regions</button></div>
+</nav>
+<main id="main"></main>
+<script>
+  const main = document.getElementById('main')
+  const settings = document.getElementById('settings')
+  settings.onclick = () => {
+    const open = settings.getAttribute('aria-expanded') !== 'true'
+    settings.setAttribute('aria-expanded', String(open))
+    document.getElementById('inside').hidden = !open
+  }
+  document.getElementById('regions').onclick = () => show('regions')
+  window.saves = 0
+
+  const screens = {
+    list: `<h1>Offices</h1>
+      <button name="new">New</button>
+      <button name="close">Close</button>`,
+    form: `<h1>New office</h1>
+      <div role="tablist">
+        <button role="tab" aria-selected="true" id="general">General</button>
+        <button role="tab" aria-selected="false" id="address">Address</button>
+      </div>
+      <section id="page-general" aria-label="General">
+        <label>Office name <input name="office-name" required></label>
+        <label>Country code <input name="country" required></label>
+      </section>
+      <section id="page-address" aria-label="Address" hidden>
+        <label>City <input name="city"></label>
+      </section>
+      <button name="save">Save</button>
+      <button name="close" data-testid="close-form">Close</button>`,
+    saved: `<h1>Office stored</h1><p>It is ready.</p><button name="print-label">Labels</button>`,
+    regions: `<h1>Regions</h1><button name="add-region">Add region</button>`,
+    done: `<h1>Closed</h1>`,
+  }
+  const on = (selector, act) => main.querySelector(selector)?.addEventListener('click', act)
+  function show(name) {
+    location.hash = name
+    main.innerHTML = screens[name]
+    on('[name="new"]', () => show('form'))
+    on('[name="close"]', () => show('done'))
+    on('[name="save"]', () => {
+      window.saves++
+      show('saved')
+    })
+    for (const tab of main.querySelectorAll('[role="tab"]')) {
+      tab.addEventListener('click', () => {
+        for (const other of main.querySelectorAll('[role="tab"]')) {
+          other.setAttribute('aria-selected', String(other === tab))
+          main.querySelector(`#page-${other.id}`).hidden = other !== tab
+        }
+      })
+    }
+  }
+  show('list')
+</script>

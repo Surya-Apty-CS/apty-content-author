@@ -71,7 +71,12 @@ export const isFinalWord = (label: string): boolean =>
   FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
 
 /** The one final control a person can allow to be pressed, once per run. */
-export function isPlainSave(info: Pressable, profile: AppProfile): boolean {
+export function isPlainSave(
+  info: Pressable & Pick<ElementInfo, 'isRecordData' | 'consequence'>,
+  profile: AppProfile,
+): boolean {
+  // In a record, the label is the plan's own word for it, and says nothing about the button.
+  if (info.isRecordData || info.consequence !== 'final') return false
   if (info.kind !== 'button' || BORROWED.has(info.labelSource) || !SAVE_WORDS.has(normalise(info.label)))
     return false
   const code = info.code?.toLowerCase() ?? ''

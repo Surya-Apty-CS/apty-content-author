@@ -1,6 +1,6 @@
 const { key } = document.body.dataset
-const main = document.getElementById('main')
-const stop = document.getElementById('stop')
+const at = id => document.getElementById(id)
+const main = at('main')
 const STATES = {
   planned: 'Waiting',
   'target-found': 'Found',
@@ -23,6 +23,14 @@ const ACTIONS = [
   'hover',
   'right-click',
 ]
+const MODES = {
+  running: 'I am working',
+  pausing: 'Finishing this one action',
+  paused: 'Paused',
+  'person-in-control': 'You are in control',
+  stopping: 'Stopping',
+}
+let latest = null
 let draft = null
 let shownStage = null
 let error = ''
@@ -38,33 +46,81 @@ const el = (tag, props = {}, ...children) => {
   return node
 }
 
-async function post(path, body = {}) {
+async function post(path, body = {}, place = 'error') {
   const answer = await fetch(`${path}?key=${key}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-  })
-  error = answer.ok ? '' : await answer.text()
-  const place = document.getElementById('error')
-  if (place) place.textContent = error
+  }).catch(() => null)
+  error = answer?.ok ? '' : answer ? await answer.text() : 'The tool does not answer. It may have ended.'
+  const line = at(place)
+  if (line) line.textContent = error
+  return answer?.status === 200 ? answer.json() : null
 }
 
 const errorLine = () => el('p', { id: 'error', className: 'bad', role: 'alert' }, error)
 
+async function readFile(file, into) {
+  if (!file) return
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
+  const read = await post('/api/file', { name: file.name, data })
+  if (read) into.value = read.text
+}
+
 function procedureView() {
   const text = el('textarea', { className: 'long', id: 'procedure' })
+  const wish = el('input', { id: 'wish', maxLength: 600, autocomplete: 'off' })
+  const sent = 'The text is sent to the AI you chose in the settings.'
   return [
-    el('h2', {}, 'Paste the procedure'),
+    el('h2', {}, 'Say what you want'),
     el(
-      'p',
-      { className: 'muted' },
-      'One task, step by step, with a made-up sample value for every field. The text is sent to the AI you chose in the settings.',
+      'form',
+      {
+        className: 'card',
+        onsubmit: event => {
+          event.preventDefault()
+          post('/api/wish', { text: wish.value }, 'wish-error')
+        },
+      },
+      el('label', { htmlFor: 'wish' }, 'What should the workflow show?'),
+      wish,
+      el('p', { className: 'muted' }, `Such as: show how to create a business partner. ${sent}`),
+      el('p', { id: 'wish-error', className: 'bad', role: 'alert' }),
+      el('button', { className: 'main' }, 'Make an outline'),
     ),
+    el('h2', {}, 'Or paste a procedure'),
     el(
       'div',
-      { className: 'card' },
+      {
+        className: 'card',
+        ondragover: event => event.preventDefault(),
+        ondrop: event => {
+          event.preventDefault()
+          readFile(event.dataTransfer.files[0], text)
+        },
+      },
       el('label', { htmlFor: 'procedure' }, 'Procedure'),
       text,
+      el(
+        'label',
+        {},
+        'Or open a file (.txt, .md, .docx or .pdf). You can also drop it here.',
+        el('input', {
+          type: 'file',
+          accept: '.txt,.md,.docx,.pdf',
+          onchange: event => readFile(event.target.files[0], text),
+        }),
+      ),
+      el(
+        'p',
+        { className: 'muted' },
+        `One task, step by step, with a made-up sample value for every field. ${sent}`,
+      ),
       errorLine(),
       el(
         'button',
@@ -97,6 +153,14 @@ const tick = (step, name, label) =>
     label,
   )
 
+/** Where a step comes from, so that nobody has to guess what was asked for and what was added. */
+function sourceOf({ origin, source, reason }) {
+  if (origin === 'screen') return `Added. ${reason ?? ''}`
+  if (origin === 'person') return `You said: ${source}`
+  if (origin === 'wish') return reason ? `For your wish: ${reason}` : 'For your wish'
+  return source
+}
+
 function planView(state) {
   const problemsOf = id =>
     state.problems
@@ -108,9 +172,29 @@ function planView(state) {
     draft.steps.splice(index + by, 0, step)
     redraw()
   }
+  const isWish = state.basis === 'wish'
+  const proposed = draft.steps.filter(step => step.proposedData && !step.sampleData)
+  const take = steps => {
+    for (const step of steps) step.sampleData = step.proposedData
+    redraw()
+  }
   return [
-    el('h2', {}, 'Check the plan'),
+    el('h2', {}, isWish ? 'Is this what you want?' : 'Check the plan'),
     el('p', { className: 'muted' }, 'Nothing happens in the application until you approve it.'),
+    isWish &&
+      el(
+        'p',
+        { className: 'muted' },
+        'This is an outline for: "',
+        state.procedure,
+        '". Nobody has looked at the screens yet. Steps they make necessary are added on the way, and you see the finished list before it is played.',
+      ),
+    proposed.length > 1 &&
+      el(
+        'p',
+        {},
+        el('button', { onclick: () => take(proposed) }, `Use all ${proposed.length} proposed sample values`),
+      ),
     el(
       'div',
       { className: 'card' },
@@ -138,7 +222,7 @@ function planView(state) {
       el(
         'section',
         { className: 'card', 'aria-label': `Step ${index + 1}` },
-        el('p', { className: 'source' }, `${index + 1}. ${step.source}`),
+        el('p', { className: 'source' }, `${index + 1}. ${sourceOf(step)}`),
         el(
           'div',
           { className: 'grid' },
@@ -174,6 +258,13 @@ function planView(state) {
           field('Step name', input(step, 'name')),
           field('What the user reads', input(step, 'text'), true),
         ),
+        proposed.includes(step) &&
+          el(
+            'p',
+            { className: 'row' },
+            `Proposed sample value: "${step.proposedData}"`,
+            el('button', { onclick: () => take([step]) }, 'Use it'),
+          ),
         problemsOf(step.id),
         el(
           'div',
@@ -214,23 +305,30 @@ function planView(state) {
   ]
 }
 
-function questionView({ question }) {
-  if (!question) return null
+function questionView(question) {
+  const text = question.input && el('input', { id: 'answer-text', value: question.input.value })
   return el(
     'section',
     { className: 'card question', role: 'alertdialog', 'aria-label': question.title },
     el('h2', {}, question.title),
     el('p', { className: 'detail' }, question.detail),
+    text && field(question.input.label, text),
     el(
       'div',
       { className: 'options' },
-      question.options.map(({ id, label }) =>
+      question.options.map(({ id, label, box }, index) =>
         el(
           'button',
           {
             className: id === 'stop' ? 'danger' : '',
-            onclick: () => post('/api/answer', { number: question.number, option: id }),
+            onclick: () =>
+              post(
+                '/api/answer',
+                { number: question.number, option: id, ...(text ? { text: text.value } : {}) },
+                'say-error',
+              ),
           },
+          box && el('span', { className: 'badge' }, String(index + 1)),
           label,
         ),
       ),
@@ -238,13 +336,34 @@ function questionView({ question }) {
   )
 }
 
-function stepList(state) {
-  const records = new Map(state.records.map(record => [record.stepId, record]))
+const opened = new Set()
+const MARKS = { pass: '✓', caution: '!', fail: '✗', 'not-tested': '–' }
+
+function checksOf({ stepId, checks }) {
+  if (checks.length === 0) return null
+  const passed = checks.filter(({ status }) => status === 'pass').length
+  return el(
+    'details',
+    {
+      open: opened.has(stepId),
+      ontoggle: event => opened[event.target.open ? 'add' : 'delete'](stepId),
+    },
+    el('summary', { className: 'muted' }, `${passed} of ${checks.length} checks passed`),
+    el(
+      'ul',
+      { className: 'checks' },
+      checks.map(({ status, detail }) => el('li', { className: status }, `${MARKS[status]} ${detail}`)),
+    ),
+  )
+}
+
+function stepList({ plan, records, currentId }) {
+  const byId = new Map(records.map(record => [record.stepId, record]))
   return el(
     'ol',
     { className: 'steps' },
-    (state.plan?.steps ?? []).map((step, index) => {
-      const record = records.get(step.id)
+    (plan?.steps ?? []).map((step, index) => {
+      const record = byId.get(step.id)
       const failed = record?.checks.filter(({ status }) => status === 'fail') ?? []
       const tone =
         record?.outcome === 'NEEDS YOU' || record?.state === 'blocked'
@@ -254,15 +373,17 @@ function stepList(state) {
             : 'muted'
       return el(
         'li',
-        {},
+        step.id === currentId ? { 'aria-current': 'step' } : {},
         el('span', { className: 'muted' }, String(index + 1)),
         el(
           'div',
           {},
           step.name,
+          step.origin === 'screen' && el('div', { className: 'muted' }, `Added. ${step.reason ?? ''}`),
           failed.map(({ detail }) => el('div', { className: 'bad' }, detail)),
           record?.repairs.map(text => el('div', { className: 'muted' }, text)),
           record?.note && el('div', { className: 'muted' }, record.note),
+          record && checksOf(record),
         ),
         el('span', { className: tone }, record?.outcome ?? STATES[record?.state ?? 'planned']),
       )
@@ -270,52 +391,184 @@ function stepList(state) {
   )
 }
 
-const messages = state =>
-  state.messages.length > 0 &&
-  el(
-    'div',
-    { className: 'card' },
-    state.messages.slice(-3).map(text => el('p', {}, text)),
-  )
-
 const views = {
   procedure: procedureView,
-  planning: () => [
-    el('h2', {}, 'Reading the procedure'),
+  planning: ({ basis }) => [
+    el('h2', {}, basis === 'wish' ? 'Making an outline' : 'Reading the procedure'),
     el('p', { className: 'muted' }, 'This can take a minute.'),
   ],
   plan: planView,
-  running: state => [
-    questionView(state),
-    el('h2', {}, state.phase || 'Starting'),
-    messages(state),
-    el('div', { className: 'card' }, stepList(state)),
-  ],
   done: state => [
     el('h2', {}, state.headline),
     state.records.length > 0 && el('p', {}, el('a', { href: `/report?key=${key}` }, 'Open the full report')),
     el('p', { className: 'muted' }, 'The workflow is a draft. Review it in Studio and publish it there.'),
-    messages(state),
-    el('div', { className: 'card' }, stepList(state)),
+    el('div', { className: 'card' }, stepList({ ...state, currentId: null })),
   ],
 }
 
-function draw(state, force = false) {
-  if (state.stage === 'plan' && !force) draft = structuredClone(state.plan)
-  // Typing in the first form must survive messages that arrive meanwhile.
-  if (state.stage === 'procedure' && shownStage === 'procedure') return
-  const asked = document.querySelector('.question')?.getAttribute('aria-label')
-  shownStage = state.stage
-  stop.hidden = !['running', 'planning'].includes(state.stage)
-  main.replaceChildren(...views[state.stage](state).flat().filter(Boolean))
-  document.title = state.question ? `Needs you: ${state.question.title}` : 'Apty content author'
-  if (state.question && state.question.title !== asked) main.querySelector('.question button')?.focus()
+/** Draws a part only when what it shows has changed, so that nothing jumps while someone reads or types. */
+const shown = new Map()
+function part(name, data, render) {
+  const now = JSON.stringify(data)
+  if (shown.get(name) === now) return
+  shown.set(name, now)
+  render()
 }
 
-stop.addEventListener('click', () => post('/api/stop'))
+let lastLine = 0
+function drawLines(lines) {
+  const list = at('lines')
+  const isAtEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60
+  for (const { number, from, text, why, tone } of lines) {
+    if (number <= lastLine) continue
+    lastLine = number
+    list.append(
+      el(
+        'li',
+        { className: [from, tone].filter(Boolean).join(' ') },
+        from === 'person' && el('b', {}, 'You: '),
+        text,
+        why && el('div', { className: 'muted' }, why),
+      ),
+    )
+  }
+  if (isAtEnd) list.scrollTop = list.scrollHeight
+}
+
+const percent = value => `${value * 100}%`
+let pointer = null
+function drawMarks({ target, question, drawsPointer }) {
+  if (!drawsPointer) return
+  const boxes = question ? question.options.map(({ box }) => box) : [target]
+  at('marks').replaceChildren(
+    ...boxes.flatMap((box, index) => {
+      if (!box) return []
+      const frame = el(
+        'div',
+        { className: 'frame' },
+        question && el('span', { className: 'badge' }, String(index + 1)),
+      )
+      Object.assign(frame.style, {
+        left: percent(box.x),
+        top: percent(box.y),
+        width: percent(box.width),
+        height: percent(box.height),
+      })
+      return [frame]
+    }),
+    ...(pointer ? [pointer] : []),
+  )
+}
+
+let isWatching = false
+async function watchPicture() {
+  if (isWatching) return
+  isWatching = true
+  const shot = at('shot')
+  let after = 0
+  while (latest.hasPicture) {
+    const answer = await fetch(`/picture?key=${key}&after=${after}`).catch(() => null)
+    if (!answer?.ok) break
+    if (answer.status === 204) continue
+    after = Number(answer.headers.get('x-picture'))
+    const url = URL.createObjectURL(await answer.blob())
+    const before = shot.src
+    shot.src = url
+    await shot.decode().catch(() => undefined)
+    if (before) URL.revokeObjectURL(before)
+    shot.hidden = false
+    at('no-picture').hidden = true
+  }
+  isWatching = false
+}
+
+/** The keyboard goes to a new question, but never out from under someone who is typing. */
+function focusQuestion() {
+  const { activeElement } = document
+  if (activeElement?.matches('input, textarea') && activeElement.value) return
+  at('question').querySelector('input, button')?.focus()
+}
+
+function drawLive(state) {
+  const { question, plan, records, currentId, mode, understands } = state
+  at('phase').textContent = state.phase || 'Starting'
+  part('steps', [plan, records, currentId], () => {
+    at('steps').replaceChildren(stepList(state))
+    at('steps').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
+  })
+  part('question', question, () => {
+    at('question').replaceChildren(...(question ? [questionView(question)] : []))
+    if (question) focusQuestion()
+  })
+  part('marks', [state.target, question], () => drawMarks(state))
+  at('say-help').textContent = understands
+    ? 'Such as: use "Partner name" as the wording. Or just: pause, continue, skip, stop.'
+    : 'Without an AI, I understand: pause, continue, skip, stop.'
+  drawLines(state.lines)
+  if (state.hasPicture) void watchPicture()
+
+  const isHeld = mode === 'paused' || mode === 'person-in-control'
+  part('pause', isHeld, () =>
+    at('pause').replaceChildren(isHeld ? 'Continue ' : 'Pause ', el('kbd', {}, 'F8')),
+  )
+  at('pause').disabled = mode === 'pausing' || mode === 'stopping'
+  at('speed').value = state.speed
+}
+
+function draw(state, force = false) {
+  latest = state
+  const { stage, question, mode } = state
+  const isLive = stage === 'running'
+  const isNew = stage !== shownStage
+  if (stage === 'plan' && !force) draft = structuredClone(state.plan)
+  at('live').hidden = !isLive
+  main.hidden = isLive
+  at('controls').hidden = !['running', 'planning'].includes(stage)
+  at('pause').hidden = !isLive
+  at('speed').parentElement.hidden = !isLive
+  const status = at('mode')
+  const says = !isLive ? '' : question && mode === 'running' ? 'I need an answer' : MODES[mode]
+  if (status.textContent !== says) status.textContent = says
+  status.className = question || ['paused', 'person-in-control'].includes(mode) ? 'warn' : ''
+  if (isLive) drawLive(state)
+  // Typing in the first form must survive messages that arrive meanwhile.
+  else if (stage !== 'procedure' || isNew) main.replaceChildren(...views[stage](state).flat().filter(Boolean))
+  shownStage = stage
+  document.title = question ? `Needs you: ${question.title}` : 'Apty content author'
+}
+
+const pause = () => post(at('pause').textContent.startsWith('Continue') ? '/api/resume' : '/api/pause')
+const stop = () => post('/api/stop')
+at('pause').addEventListener('click', pause)
+at('stop').addEventListener('click', stop)
+at('speed').addEventListener('change', event => post('/api/speed', { speed: event.target.value }))
+document.addEventListener('keydown', event => {
+  if (at('controls').hidden) return
+  if (event.key === 'F8' && !at('pause').hidden && !at('pause').disabled) void pause()
+  else if (event.key === 'F9') void stop()
+  else return
+  event.preventDefault()
+})
+at('say').addEventListener('submit', async event => {
+  event.preventDefault()
+  const said = at('said')
+  const text = said.value.trim()
+  if (!text) return
+  said.value = ''
+  await post('/api/say', { text }, 'say-error')
+  if (error && !said.value) said.value = text
+})
+
 const events = new EventSource(`/api/events?key=${key}`)
 events.onmessage = event => draw(JSON.parse(event.data))
+events.addEventListener('pointer', event => {
+  const { x, y } = JSON.parse(event.data)
+  pointer ??= el('div', { className: 'pointer' })
+  Object.assign(pointer.style, { left: percent(x), top: percent(y) })
+  if (!pointer.isConnected) at('marks').append(pointer)
+})
 events.onerror = () => {
-  stop.hidden = true
+  at('controls').hidden = true
+  at('mode').textContent = 'Disconnected'
   document.title = 'Disconnected'
 }

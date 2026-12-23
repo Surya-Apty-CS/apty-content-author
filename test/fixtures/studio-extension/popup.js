@@ -37,7 +37,10 @@ const el = (tag, props = {}, ...children) => {
   for (const [key, value] of Object.entries(props)) {
     if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
     else if (value !== null && value !== undefined && value !== false)
-      node.setAttribute(key, value === true ? '' : value)
+      node.setAttribute(
+        key,
+        value === true ? '' : config.without && String(value).endsWith(config.without) ? 'renamed' : value,
+      )
   }
   node.append(...children.filter(child => child !== null && child !== undefined))
   return node
@@ -379,7 +382,9 @@ async function chooseApp(name) {
   application = name
   menu = null
   draw()
-  if (name === config.application) hostTab = (await chrome.tabs.create({ url: config.url })).id
+  if (name !== config.application) return
+  hostTab = (await chrome.tabs.create({ url: config.url })).id
+  if (config.opensTwice) await chrome.tabs.create({ url: config.url, active: false })
 }
 async function openList() {
   listing = await api('GET', '/workflow/content/items')
@@ -452,6 +457,12 @@ function stopPreview() {
   draw()
 }
 
+// A press beside an open menu closes it, as Studio's menus do.
+document.addEventListener('mousedown', event => {
+  if (!menu || event.target.closest('button, [role]')) return
+  menu = null
+  draw()
+})
 // Studio works with the tab in front. When another one comes forward, a preview is over.
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   if (!preview || tabId === hostTab) return

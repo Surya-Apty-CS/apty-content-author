@@ -1,0 +1,236 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { Assistant } from '../../src/ai/assistant.js'
+import type { Plan } from '../../src/core/plan.js'
+import { readStoredWorkflow } from '../../src/studio/stored.js'
+import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
+import { openBench, step, type Bench } from './harness.js'
+
+const TIMEOUT = 120_000
+let apps: FixtureApps
+beforeAll(async () => {
+  apps = await startFixtureApps()
+})
+afterAll(() => apps.close())
+
+const draftOf = (name: string) =>
+  readStoredWorkflow([...apps.drafts.values()].find(({ locales }) => locales[0]?.name === name))!
+const outcomes = (records: Array<{ outcome: unknown }>) => records.map(({ outcome }) => outcome)
+const statusOf = (record: { checks: Array<{ name: string; status: string }> }, check: string) =>
+  record.checks.find(({ name }) => name === check)?.status
+
+const withBench = async (bench: Promise<Bench>, work: (bench: Bench) => Promise<void>) => {
+  const open = await bench
+  try {
+    await work(open)
+  } finally {
+    await open.close()
+  }
+}
+
+it.concurrent(
+  'turns a wish into steps: opens what is in the way, uses the real labels, and shows the list first',
+  () =>
+    withBench(
+      openBench(apps, '/office', ({ title }) => (title === 'Are these the right steps?' ? 'go' : 'stop')),
+      async bench => {
+        const offered: string[][] = []
+        const assistant: Assistant = {
+          plan: () => Promise.reject(new Error('not used')),
+          choose: async () => ({ choice: null, reason: '' }),
+          wayTo: async (_step, candidates) => {
+            offered.push(candidates.map(({ label }) => label))
+            return {
+              choice: candidates.findIndex(({ label }) => label === 'Settings') + 1,
+              reason: 'Regions are a setting.',
+            }
+          },
+        }
+        const plan: Plan = {
+          workflowName: 'By wish',
+          basis: 'wish',
+          questions: [],
+          steps: [
+            step({
+              id: 's1',
+              label: 'regions',
+              origin: 'wish',
+              source: 'show the regions',
+              name: 'Open regions',
+              text: 'Open the regions.',
+            }),
+          ],
+        }
+        const result = await bench.run(plan, { assistant, procedure: 'show the regions' })
+        expect(result.problem).toBeNull()
+        // The gate has the last word on what may be opened: only menus and tabs that are closed.
+        expect(offered).toEqual([['Settings']])
+        expect(result.ledger.plan.steps).toMatchObject([
+          {
+            origin: 'screen',
+            label: 'Settings',
+            reason: '"regions" is not on the screen and is most likely inside.',
+          },
+          { origin: 'wish', label: 'Regions', name: 'Open Regions' },
+        ])
+        expect(draftOf('By wish').steps.map(({ name }) => name)).toEqual(['Open Settings', 'Open Regions'])
+        const [approval] = bench.questions
+        expect(approval!.detail).toContain('1. Open Settings (added on the way)')
+        expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'asks for a mandatory field nobody mentioned, and only a person gives its value',
+  () =>
+    withBench(
+      openBench(apps, '/office', ({ title }) =>
+        title === '"Country code" is mandatory and empty' ? { option: 'add', text: 'XX' } : 'stop',
+      ),
+      async bench => {
+        const result = await bench.run({
+          workflowName: 'Mandatory',
+          questions: [],
+          steps: [
+            step({ id: 's1', label: 'New' }),
+            step({ id: 's2', label: 'Office name', action: 'type', sampleData: 'Example Office' }),
+            step({ id: 's3', label: 'Save', final: true }),
+          ],
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.questions).toHaveLength(1)
+        expect(result.ledger.plan.steps[2]).toMatchObject({
+          label: 'Country code',
+          origin: 'screen',
+          sampleData: 'XX',
+        })
+        expect(result.records.map(({ performed }) => performed)).toEqual([true, true, true, false])
+        expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+      },
+    ),
+  TIMEOUT,
+)
+
+const throughSave = (workflowName: string): Plan => ({
+  workflowName,
+  questions: [],
+  steps: [
+    step({ id: 's1', label: 'New' }),
+    step({ id: 's2', label: 'Office name', action: 'type', sampleData: 'Example Office' }),
+    step({ id: 's3', label: 'Country code', action: 'type', sampleData: 'XX' }),
+    step({ id: 's4', label: 'Save', final: true }),
+    step({ id: 's5', label: 'Labels' }),
+  ],
+})
+
+it.concurrent(
+  'presses a plain Save once when a person allows it at that moment, and never again',
+  () =>
+    withBench(
+      openBench(
+        apps,
+        '/office',
+        ({ title }) => (title.startsWith('Press "Save" once') ? 'press' : 'leave'),
+        {},
+        { allowSave: 'once' },
+      ),
+      async bench => {
+        const plan = throughSave('Through Save')
+        let after = -1
+        const result = await bench.run(plan, {
+          onLive: (event, { page }) => {
+            if (event.type === 'doing' && event.text === 'Clicking "Labels"')
+              void page()
+                .evaluate(() => (window as unknown as { saves: number }).saves)
+                .then(count => (after = count))
+          },
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.questions.map(({ title }) => title)).toEqual(['Press "Save" once on the test system?'])
+        expect(after).toBe(1)
+        expect(result.records.map(({ performed }) => performed)).toEqual([true, true, true, true, true])
+        expect(statusOf(result.records[3]!, 'trigger')).toBe('pass')
+        // Playing it would press Save again, so the preview ends there and says so.
+        expect(result.records[4]!.checks).toContainEqual({
+          name: 'preview',
+          status: 'not-tested',
+          detail: 'The step before was pressed once and is not pressed again, so the preview stops there.',
+        })
+        expect(result.ledger.entries().filter(({ type }) => type === 'save-spent')).toHaveLength(1)
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not even offer to press Save when the settings do not allow it',
+  () =>
+    withBench(
+      openBench(apps, '/office', () => 'skip'),
+      async bench => {
+        const result = await bench.run(throughSave('Without Save'))
+        expect(bench.questions.map(({ title }) => title).join()).not.toContain('once on the test system')
+        expect(result.records[3]).toMatchObject({ performed: false })
+        expect(result.records[4]).toMatchObject({ outcome: 'NEEDS YOU', state: 'blocked' })
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'moves a balloon that lies behind something, and only then',
+  () =>
+    withBench(openBench(apps, '/covered'), async bench => {
+      const result = await bench.run({
+        workflowName: 'Covered',
+        questions: [],
+        steps: [step({ id: 's1', label: 'Choose' })],
+      })
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      expect(statusOf(result.records[0]!, 'balloon')).toBe('pass')
+      expect(draftOf('Covered').steps[0]!.position).toBe('TOP')
+      expect(result.records[0]!.repairs.join()).toContain('top side')
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'notices that a selector also finds a control on the screen before, and takes a better one',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const result = await bench.run({
+        workflowName: 'Look-alike',
+        questions: [],
+        steps: [step({ id: 's1', label: 'New' }), step({ id: 's2', label: 'Close' })],
+      })
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      expect(statusOf(result.records[1]!, 'next-screen')).toBe('pass')
+      expect(draftOf('Look-alike').steps[1]!.selection!.selector).toContain('close-form')
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'asks before it closes a second tab of the application',
+  () =>
+    withBench(
+      openBench(apps, '/office', () => 'keep', { opensTwice: true }),
+      async bench => {
+        const result = await bench.run({
+          workflowName: 'Two tabs',
+          questions: [],
+          steps: [step({ id: 's1', label: 'New' })],
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.questions.map(({ title }) => title)).toEqual(['Two tabs show the application'])
+      },
+    ),
+  TIMEOUT,
+)

@@ -168,9 +168,13 @@
     if (stopped) return
     balloon = document.createElement('apty-balloon')
     const box = element?.getBoundingClientRect()
-    const top = step.autoPosition || step.toolPosition !== 'TOP' ? (box?.bottom ?? 20) + 4 : box.top - 60
-    const left = step.autoPosition || step.toolPosition !== 'RIGHT' ? (box?.left ?? 20) : box.right + 8
-    balloon.style.cssText = `position:fixed;z-index:2147483646;background:#ffd;border:1px solid;padding:4px;left:${Math.max(4, Math.min(innerWidth - 220, left))}px;top:${Math.min(innerHeight - 60, top)}px`
+    const { autoPosition, toolPosition } = step
+    const left = autoPosition || toolPosition !== 'RIGHT' ? (box?.left ?? 20) : box.right + 8
+    const vertical =
+      !autoPosition && toolPosition === 'TOP'
+        ? `bottom:${innerHeight - box.top + 6}px`
+        : `top:${Math.min(innerHeight - 60, (box?.bottom ?? 20) + 4)}px`
+    balloon.style.cssText = `position:fixed;z-index:2147483646;background:#ffd;border:1px solid;padding:4px;left:${Math.max(4, Math.min(innerWidth - 220, left))}px;${vertical}`
     balloon.attachShadow({ mode: 'open' }).innerHTML = element
       ? `<div data-qa="studio-recording-step-balloon"><p></p><button data-qa="studio-recording-step-balloon-${last ? 'done' : 'next'}-button">${last ? 'Done' : 'Next'}</button></div>`
       : `<div data-qa="workflow-recovery[${workflow}]-step[${step.order}]"><button>Next</button></div>`

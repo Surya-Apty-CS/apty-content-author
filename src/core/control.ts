@@ -3,8 +3,8 @@ import { StoppedError } from './types.js'
 
 /** A person had the application in their hands. Nothing read before that may be relied on. */
 export class HandedBack extends Error {
-  constructor() {
-    super('The application was in other hands.')
+  constructor(why = 'You had the application in the meantime.') {
+    super(why)
     this.name = 'HandedBack'
   }
 }
@@ -14,6 +14,12 @@ export interface PersonInput {
   at: number
   what: 'press' | 'key'
 }
+
+/** How many presses and keys a piece of work sends to the application. */
+export type Sends = Record<PersonInput['what'], number>
+export const ONE_PRESS: Partial<Sends> = { press: 1 }
+/** Keys come in rows, and which of them the page sees depends on the field. */
+export const KEYS: Partial<Sends> = { key: Number.POSITIVE_INFINITY }
 
 /** The tool's own input is reported by the page a moment after it was sent. */
 const SLACK = 40
@@ -32,7 +38,7 @@ export class RunControl {
   private invited = 0
   private skipping = false
   private waiters: Array<() => void> = []
-  private own: Array<{ from: number; to: number }> = []
+  private own: Array<{ from: number; to: number; press: number; key: number }> = []
   private breaks = 0
 
   constructor(
@@ -154,9 +160,12 @@ export class RunControl {
     }
   }
 
-  /** Marks input as the tool's own, so that it is not taken for the person's. */
-  async acting<T>(work: () => Promise<T>): Promise<T> {
-    const span = { from: Date.now(), to: Number.POSITIVE_INFINITY }
+  /**
+   * Marks input as the tool's own, so that it is not taken for the person's. It is counted, because a person
+   * can press at the very same moment: one press more than the tool sends is theirs.
+   */
+  async acting<T>(work: () => Promise<T>, { press = 0, key = 0 }: Partial<Sends> = {}): Promise<T> {
+    const span = { from: Date.now(), to: Number.POSITIVE_INFINITY, press, key }
     this.own.push(span)
     if (this.own.length > REMEMBERED) this.own.shift()
     try {
@@ -167,9 +176,10 @@ export class RunControl {
   }
 
   /** Input the page saw. Only what the tool did not send itself means that a person took over. */
-  heard({ at }: PersonInput): void {
-    if (this.own.some(({ from, to }) => at >= from - SLACK && at <= to + SLACK)) return
-    this.takeOver()
+  heard({ at, what }: PersonInput): void {
+    const own = this.own.find(span => span[what] > 0 && at >= span.from - SLACK && at <= span.to + SLACK)
+    if (own) own[what]--
+    else this.takeOver()
   }
 
   requestSkip(): void {

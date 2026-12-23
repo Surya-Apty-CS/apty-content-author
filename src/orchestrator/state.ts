@@ -25,6 +25,9 @@ import type { Conversation } from './corrections.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 
 /** A captured step while it is being worked on. */
+/** What is answered when a person typed something else instead of choosing. */
+export const CORRECTED = 'corrected'
+
 export interface Work {
   step: PlanStep
   target: Target
@@ -92,6 +95,8 @@ export class RunState {
   /** Step IDs in Studio's order. */
   readonly captured: string[] = []
   stored: StoredWorkflow | null = null
+  /** Whether steps are being made, not played. */
+  isAuthoring = false
   /** The step being worked on. */
   currentId: string | null = null
   /** Captured steps that belong to another control, whose screen is gone. The preview gets there again. */
@@ -108,6 +113,7 @@ export class RunState {
   readonly control: RunControl
 
   constructor(readonly context: RunContext) {
+    this.saveSpent = context.ledger.entries?.().some(({ type }) => type === 'save-spent') ?? false
     this.control = context.control ?? RunControl.from(context.signal)
     for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
   }
@@ -185,11 +191,12 @@ export class RunState {
     } else this.context.human.tell(text)
   }
 
-  async ask(question: HumanQuestion): Promise<string> {
-    return (await this.askFor(question)).option
+  async ask(question: HumanQuestion, orCorrection = false): Promise<string> {
+    return (await this.askFor(question, orCorrection)).option
   }
 
-  async askFor(question: HumanQuestion): Promise<HumanAnswer> {
+  /** With `orCorrection`, something typed meanwhile ends the question, and the answer is `CORRECTED`. */
+  async askFor(question: HumanQuestion, orCorrection = false): Promise<HumanAnswer> {
     const { human, signal } = this.context
     const { control } = this
     await control.hold()
@@ -198,11 +205,21 @@ export class RunState {
     if (question.stepId) this.record(question.stepId).questions++
     this.say({ type: 'question', number: this.questions, title: question.title })
     // What a person does in the application to answer is no reason to stop.
-    const given = await control.invite(async () => human.ask(question, signal))
+    const heard = new AbortController()
+    const forget = orCorrection ? this.context.conversation?.onInput(() => heard.abort()) : undefined
+    const given = await control
+      .invite(async () =>
+        heard.signal.aborted ? CORRECTED : human.ask(question, AbortSignal.any([signal, heard.signal])),
+      )
+      .catch((error: unknown) => {
+        if (heard.signal.aborted && !signal.aborted) return CORRECTED
+        throw error
+      })
+      .finally(forget)
     const { option: answer, text } = typeof given === 'string' ? { option: given, text: '' } : given
     const milliseconds = Date.now() - started
     this.waited += milliseconds
-    const label = question.options.find(({ id }) => id === answer)?.label ?? answer
+    const label = question.options.find(({ id }) => id === answer)?.label ?? 'Typed something else'
     this.context.ledger.write({
       type: 'question',
       stepId: question.stepId,
@@ -316,6 +333,7 @@ export class RunState {
     if (answer !== 'press') return false
     const allowed = approvalOf(info)
     this.saveSpent = true
+    this.context.ledger.write({ type: 'save-spent', stepId: step.id })
     this.note(step.id, `"${info.label}" was allowed once by a person.`)
     await app.perform(live, 'click', null, async now => {
       const verdict = await this.judged(step, now, true)

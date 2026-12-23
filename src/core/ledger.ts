@@ -37,6 +37,8 @@ export type LedgerEvent =
   | { type: 'question'; stepId: string | null; title: string; answer: string; milliseconds: number }
   | { type: 'note'; stepId: string | null; text: string }
   | { type: 'live'; event: RecordedEvent }
+  /** The one permission to press a "Save" is used up. Written before the press. */
+  | { type: 'save-spent'; stepId: string }
   | {
       type: 'ai'
       name: string

@@ -1,35 +1,42 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { createAssistant, type AiCallRecord } from './ai/assistant.js'
 import { createProvider } from './ai/index.js'
 import { AppDriver, DEFAULT_TIMING } from './app/driver.js'
+import { streamPicture } from './app/picture.js'
 import { startSession } from './browser/session.js'
 import { lastingProblems } from './checker/selection.js'
 import { loadConfig, type Config } from './core/config.js'
 import { Ledger } from './core/ledger.js'
 import { PlanSchema, type Plan } from './core/plan.js'
-import { readProcedure } from './core/procedure.js'
+import { SPEEDS } from './core/live.js'
+import { cleanWish, readProcedure } from './core/procedure.js'
 import { AuthoringError, StoppedError } from './core/types.js'
+import { Conversation } from './orchestrator/corrections.js'
 import { runPlan } from './orchestrator/run.js'
-import { startPanel, type Panel } from './panel/server.js'
+import { survey } from './orchestrator/survey.js'
+import { startPanel, type Panel, type Request } from './panel/server.js'
 import { buildReport, headline, renderHtml, writeReport } from './report/report.js'
 
-const HELP = `apty-author: turns a written procedure into a checked draft workflow in Apty Studio 5.x
+const HELP = `apty-author: turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
 
   apty-author init                         Write an example settings file
   apty-author doctor                       Check the settings, the AI, the browser and Studio
+  apty-author doctor --live                Walk through Studio on your application, without saving anything
   apty-author models                       List the models your AI provider offers
   apty-author run [procedure]              Plan, approve and build (.txt, .md, .docx or .pdf)
+  apty-author run --wish "what to show"    The same from one sentence; the steps are found on the way
   apty-author run --plan plan.json procedure
                                            Build from a plan you already have; you still approve it
   apty-author resume <run>                 Go on with a run that was stopped
   apty-author inspect                      Open the application and list what can be read on each screen
 
   --config <file>   Settings file (default: author.config.json)
+  --speed <speed>   watch, normal or fast (default: "live.speed" in the settings)
   --no-open         Do not open the panel in your browser
 `
 
@@ -58,8 +65,13 @@ function openInBrowser(url: string): void {
     .unref()
 }
 
-async function withPanel(open: boolean, work: (panel: Panel) => Promise<void>): Promise<void> {
-  const panel = await startPanel()
+async function withPanel(
+  config: Config,
+  open: boolean,
+  work: (panel: Panel) => Promise<void>,
+): Promise<void> {
+  const { speed, pointer } = config.live
+  const panel = await startPanel({ speed, drawsPointer: pointer === 'panel' })
   print(`Panel: ${panel.url}`)
   if (open) openInBrowser(panel.openingUrl)
   try {
@@ -80,12 +92,22 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
   const provider = createProvider(config.ai)
   const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
   try {
+    const assistant = createAssistant(provider, panel.signal, call => ledger.recordAi(call))
+    const conversation = new Conversation(panel.control, () => assistant)
+    panel.converse(text => conversation.say(text), true)
     const result = await runPlan({
       config,
       ledger,
-      procedure: readFileSync(join(ledger.folder, 'procedure.txt'), 'utf8'),
+      procedure: ledger.procedure,
       session,
-      assistant: createAssistant(provider, panel.signal, call => ledger.recordAi(call)),
+      assistant,
+      control: panel.control,
+      conversation,
+      speed: () => panel.speed(),
+      onPage: async page => {
+        // The run does not depend on the picture.
+        if (config.live.picture) await streamPicture(page, jpeg => panel.picture(jpeg)).catch(() => undefined)
+      },
       human: panel,
       listener: panel.listener,
       signal: panel.signal,
@@ -111,22 +133,29 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
 
 async function run(
   config: Config,
-  procedurePath: string | undefined,
-  planPath: string | undefined,
+  given: { procedurePath?: string; planPath?: string; wish?: string },
   open: boolean,
 ): Promise<void> {
-  await withPanel(open, async panel => {
-    const procedure = procedurePath ? await readProcedure(procedurePath) : await panel.procedure()
-    panel.planning(procedure)
+  const { procedurePath, planPath } = given
+  let request: Request | null = null
+  if (given.wish !== undefined) request = { basis: 'wish', text: cleanWish(given.wish) }
+  else if (procedurePath) request = { basis: 'procedure', text: await readProcedure(procedurePath) }
+  await withPanel(config, open, async panel => {
+    const { basis, text } = request ?? (await panel.request())
+    panel.planning({ basis, text })
     const calls: AiCallRecord[] = []
     let plan: Plan
     if (planPath) plan = PlanSchema.parse(JSON.parse(readFileSync(planPath, 'utf8')))
     else {
       const assistant = createAssistant(createProvider(config.ai), panel.signal, call => calls.push(call))
-      plan = await assistant.plan(procedure, config.studio.application)
+      const { application } = config.studio
+      plan =
+        basis === 'wish' && assistant.outline
+          ? await assistant.outline(text, application)
+          : await assistant.plan(text, application)
     }
-    const approved = await panel.approve(plan, procedure)
-    const ledger = Ledger.create(config.runsDir, approved, procedure)
+    const approved = await panel.approve(plan, text)
+    const ledger = Ledger.create(config.runsDir, approved, text)
     for (const call of calls) ledger.recordAi(call)
     await build(config, panel, ledger, false)
   })
@@ -166,6 +195,40 @@ async function doctor(config: Config): Promise<void> {
     }
   })
   if (failed) process.exitCode = 1
+}
+
+/** Finds out before a run whether this version of Studio still has everything the tool works with. */
+async function doctorLive(config: Config): Promise<void> {
+  const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
+  const stopper = new AbortController()
+  process.once('SIGINT', () => stopper.abort())
+  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const { studioVersion, sightings, problem, stoppedWrites } = await survey(
+      config,
+      session,
+      {
+        tell: print,
+        ask: async ({ title, options }) => {
+          const list = options.map(({ label }, index) => `  ${index + 1}  ${label}`).join('\n')
+          const answer = process.stdin.isTTY ? await terminal.question(`${title}\n${list}\n> `) : ''
+          return (options[Number(answer) - 1] ?? options.at(-1)!).id
+        },
+      },
+      stopper.signal,
+    )
+    const missing = sightings.filter(({ seen }) => !seen)
+    for (const { place, what } of missing) print(`MISSING  ${place}: ${what}`)
+    if (problem) print(`The walk ended early. ${problem}`)
+    if (stoppedWrites > 0) print(`${stoppedWrites} attempts to change a workflow were stopped.`)
+    print(
+      `Studio ${studioVersion}: ${sightings.length - missing.length} of ${sightings.length} things are where they belong. Nothing was saved.`,
+    )
+    if (missing.length > 0 || problem || stoppedWrites > 0) process.exitCode = 1
+  } finally {
+    terminal.close()
+    await session.close()
+  }
 }
 
 /** Read only: a person moves through the application, and each screen is described as the tool sees it. */
@@ -222,6 +285,9 @@ async function main(): Promise<void> {
     options: {
       config: { type: 'string', default: 'author.config.json' },
       plan: { type: 'string' },
+      wish: { type: 'string' },
+      speed: { type: 'string' },
+      live: { type: 'boolean', default: false },
       'no-open': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -235,21 +301,35 @@ async function main(): Promise<void> {
     return print(`Wrote ${path}. Fill it in, then run "apty-author doctor".`)
   }
   const config = loadConfig(path)
+  if (values.speed) {
+    const speed = SPEEDS.find(name => name === values.speed)
+    if (!speed) throw new AuthoringError(`There is no speed "${values.speed}".`, `Use ${SPEEDS.join(', ')}.`)
+    config.live.speed = speed
+  }
   const open = !values['no-open']
   switch (command) {
     case 'doctor':
-      return doctor(config)
+      return values.live ? doctorLive(config) : doctor(config)
     case 'models':
       return print((await createProvider(config.ai).models(AbortSignal.timeout(60_000))).join('\n'))
     case 'run':
       if (values.plan && !argument) throw new AuthoringError('Give the procedure along with the plan.')
-      return run(config, argument, values.plan, open)
+      if (values.wish !== undefined && argument)
+        throw new AuthoringError('Give a wish or a procedure, not both.')
+      return run(
+        config,
+        {
+          ...(argument ? { procedurePath: argument } : {}),
+          ...(values.plan ? { planPath: values.plan } : {}),
+          ...(values.wish === undefined ? {} : { wish: values.wish }),
+        },
+        open,
+      )
     case 'resume': {
       if (!argument) throw new AuthoringError('Name the run to go on with.')
       const ledger = Ledger.open(config.runsDir, argument)
-      return withPanel(open, async panel => {
-        const procedure = readFileSync(join(ledger.folder, 'procedure.txt'), 'utf8')
-        panel.resume(ledger.plan, procedure)
+      return withPanel(config, open, async panel => {
+        panel.resume(ledger.plan, ledger.procedure)
         await build(config, panel, ledger, true)
       })
     }

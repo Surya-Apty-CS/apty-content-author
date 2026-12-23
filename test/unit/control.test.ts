@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { HandedBack, RunControl } from '../../src/core/control.js'
+import { HandedBack, KEYS, ONE_PRESS, RunControl } from '../../src/core/control.js'
 import type { RunMode } from '../../src/core/live.js'
 import { StoppedError } from '../../src/core/types.js'
 
@@ -81,11 +81,31 @@ it('does not take its own input for a person, even when the page reports it late
   let at = 0
   await control.acting(async () => {
     at = Date.now()
-  })
+  }, ONE_PRESS)
   await new Promise(resolve => setTimeout(resolve, 80))
   control.heard({ at, what: 'press' })
   expect(control.mode).toBe('running')
   control.heard({ at: Date.now(), what: 'press' })
+  expect(control.mode).toBe('person-in-control')
+})
+
+it('notices a person who presses at the very moment it does itself', async () => {
+  const { control } = make()
+  await control.acting(async () => {
+    control.heard({ at: Date.now(), what: 'press' })
+    expect(control.mode).toBe('running')
+    control.heard({ at: Date.now(), what: 'press' })
+  }, ONE_PRESS)
+  expect(control.mode).toBe('person-in-control')
+})
+
+it('notices a press while it types', async () => {
+  const { control } = make()
+  await control.acting(async () => {
+    for (let i = 0; i < 20; i++) control.heard({ at: Date.now(), what: 'key' })
+    expect(control.mode).toBe('running')
+    control.heard({ at: Date.now(), what: 'press' })
+  }, KEYS)
   expect(control.mode).toBe('person-in-control')
 })
 

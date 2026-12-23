@@ -51,6 +51,8 @@ export async function startSession(options: BrowserOptions): Promise<Session> {
         : ['--start-maximized']),
     ],
   })
+  // Without it, a call that names no limit waits forever for something that has just gone.
+  context.setDefaultTimeout(30_000)
 
   let blocked = 0
   await context.route(mentionsPublishing, async route => {

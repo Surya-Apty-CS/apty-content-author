@@ -1,5 +1,5 @@
 import type { Frame, Locator, Page, Request, Response } from 'playwright'
-import { RunControl } from '../core/control.js'
+import { ONE_PRESS, RunControl } from '../core/control.js'
 import { squash } from '../core/text.js'
 import { AuthoringError, type Trigger } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
@@ -50,32 +50,45 @@ const WORKFLOW = /\/workflow(?:\/[0-9a-f-]{36})?(?:\?|$)/i
 const isSave = (request: Request): boolean =>
   ['POST', 'PUT'].includes(request.method()) && WORKFLOW.test(request.url())
 
+/** Anything that could change a workflow on the server, for when nothing at all may be changed. */
+export const isWorkflowWrite = (method: string, url: string): boolean =>
+  !['GET', 'HEAD', 'OPTIONS'].includes(method) && /workflow/i.test(new URL(url).pathname)
+
 /** Works Studio through its own screens. There is no publish function here, and there must never be one. */
 export class StudioDriver {
   private host: Page | null = null
+  /** Tabs from before Studio opened the application. */
+  private readonly earlier: ReadonlySet<Page>
 
   constructor(
     readonly popup: Page,
     private readonly timing: StudioTiming,
-    private readonly signal: AbortSignal,
+    protected readonly signal: AbortSignal,
     private readonly control: RunControl = RunControl.from(signal),
-  ) {}
+  ) {
+    this.earlier = new Set(
+      popup
+        .context()
+        .pages()
+        .filter(page => !/^https?:/.test(page.url())),
+    )
+  }
 
-  private at(marker: string, root: Page | Locator | Frame = this.popup): Locator {
+  protected at(marker: string, root: Page | Locator | Frame = this.popup): Locator {
     return root.locator(`[data-qa="${marker}"]`)
   }
 
-  private shown(marker: string, root: Page | Locator | Frame = this.popup): Locator {
+  protected shown(marker: string, root: Page | Locator | Frame = this.popup): Locator {
     return this.at(marker, root).filter({ visible: true }).first()
   }
 
-  private isShown(marker: string, root: Page | Locator | Frame = this.popup): Promise<boolean> {
+  protected isShown(marker: string, root: Page | Locator | Frame = this.popup): Promise<boolean> {
     return this.shown(marker, root)
       .isVisible()
       .catch(() => false)
   }
 
-  private async until(
+  protected async until(
     what: string,
     ask: () => Promise<boolean>,
     timeout = this.timing.screen,
@@ -92,9 +105,12 @@ export class StudioDriver {
     if (!reached) throw new AuthoringError(`Studio did not get to this point: ${what}.`)
   }
 
-  private async click(marker: string, root?: Page | Locator): Promise<void> {
+  protected async click(marker: string, root?: Page | Locator): Promise<void> {
     await this.control.hold()
-    await this.control.acting(() => this.shown(marker, root).click({ timeout: this.timing.action }))
+    await this.control.acting(
+      () => this.shown(marker, root).click({ timeout: this.timing.action }),
+      root === this.host ? ONE_PRESS : {},
+    )
   }
 
   /** Bringing a window to the front would take it from a person who is at work in another. */
@@ -103,7 +119,7 @@ export class StudioDriver {
     await page.bringToFront()
   }
 
-  private get hostPage(): Page {
+  protected get hostPage(): Page {
     if (!this.host || this.host.isClosed()) throw new AuthoringError('The application tab is closed.')
     return this.host
   }
@@ -161,10 +177,18 @@ export class StudioDriver {
         .filter(page => !page.isClosed() && page !== this.popup && /^https?:/.test(page.url()))
       return open.toSorted((a, b) => Number(isApplication(b.url())) - Number(isApplication(a.url())))
     }
-    let found = await poll(async () => tabs()[0] ?? null, { timeout: 8_000, signal: this.signal })
+    /** The first tab that is new is Studio's own, even when one that came later has loaded sooner. */
+    const first = () => {
+      const opened = this.popup
+        .context()
+        .pages()
+        .find(page => !page.isClosed() && page !== this.popup && !this.earlier.has(page))
+      return (opened ? tabs().find(page => page === opened) : tabs()[0]) ?? null
+    }
+    let found = await poll(async () => first(), { timeout: 8_000, signal: this.signal })
     if (!found && (await this.isShown(MARKERS.home.launchHost))) {
       await this.click(MARKERS.home.launchHost)
-      found = await poll(async () => tabs()[0] ?? null, { timeout: this.timing.screen, signal: this.signal })
+      found = await poll(async () => first(), { timeout: this.timing.screen, signal: this.signal })
     }
     if (!found) throw new AuthoringError('Studio did not open the application.')
     await ready(found)
@@ -185,7 +209,7 @@ export class StudioDriver {
     }
   }
 
-  private async openList(): Promise<void> {
+  protected async openList(): Promise<void> {
     if (await this.isShown(MARKERS.list.title)) return
     await this.click(MARKERS.home.workflowCard)
     await this.until('the workflow list is open', () => this.isShown(MARKERS.list.title))
@@ -215,7 +239,7 @@ export class StudioDriver {
   private async captureOneAtATime(): Promise<void> {
     const input = this.at(MARKERS.capture.multiple, this.hostPage).locator('input')
     if ((await input.count()) > 0 && (await input.isChecked())) {
-      await this.control.acting(() => input.click({ timeout: this.timing.action, force: true }))
+      await this.control.acting(() => input.click({ timeout: this.timing.action, force: true }), ONE_PRESS)
       if (await input.isChecked()) throw new AuthoringError('"Capture multiple" could not be turned off.')
     }
   }
@@ -251,7 +275,7 @@ export class StudioDriver {
     const hide = this.hostPage.getByRole('button', { name: HIDE_BALLOON, exact: true })
     if ((await hide.count()) > 0)
       await this.control
-        .acting(() => hide.first().click({ timeout: 3_000, force: true }))
+        .acting(() => hide.first().click({ timeout: 3_000, force: true }), ONE_PRESS)
         .catch(() => undefined)
   }
 
@@ -275,7 +299,7 @@ export class StudioDriver {
       await this.control.acting(async () => {
         await this.hostPage.mouse.move(x - 2, y - 2)
         await this.hostPage.mouse.click(x, y)
-      })
+      }, ONE_PRESS)
       const started = Date.now()
       // A pick that was taken pauses capturing. While Studio still says it is capturing, none was.
       const added = await poll(
@@ -304,7 +328,7 @@ export class StudioDriver {
     await this.until('the workflow is open', () => this.isShown(MARKERS.workflow.canvas))
   }
 
-  private async showCanvas(): Promise<void> {
+  protected async showCanvas(): Promise<void> {
     await this.bringToFront(this.popup)
     if (await this.isShown(MARKERS.workflow.stepDone)) await this.closeStep()
     if (!(await this.isShown(MARKERS.workflow.canvas))) await this.click(MARKERS.form.back)
@@ -315,13 +339,13 @@ export class StudioDriver {
     }
   }
 
-  private stepCard(order: number): Locator {
+  protected stepCard(order: number): Locator {
     return this.at(MARKERS.workflow.step).filter({
       has: this.at(MARKERS.workflow.stepLabel).filter({ hasText: new RegExp(`^\\s*${order}\\.\\s`) }),
     })
   }
 
-  private async openStep(order: number): Promise<void> {
+  protected async openStep(order: number): Promise<void> {
     await this.showCanvas()
     const card = this.stepCard(order)
     await this.until(`step ${order} is on the drawing`, async () => (await card.count()) === 1)
@@ -338,7 +362,7 @@ export class StudioDriver {
   }
 
   /** `changed` is false when nothing was entered: "Done" then stays grey for good, so waiting for it is idle. */
-  private async closeStep(changed = true): Promise<void> {
+  protected async closeStep(changed = true): Promise<void> {
     const done = this.shown(MARKERS.workflow.stepDone)
     if (!(await done.isVisible().catch(() => false))) return
     // Studio notices changes with a delay, and "Done" stays grey until it has.
@@ -354,7 +378,7 @@ export class StudioDriver {
     )
   }
 
-  private async tab(tab: 'general' | 'settings'): Promise<void> {
+  protected async tab(tab: 'general' | 'settings'): Promise<void> {
     const [button, panel] =
       tab === 'general'
         ? [MARKERS.form.generalTab, MARKERS.form.generalPanel]
@@ -414,7 +438,7 @@ export class StudioDriver {
     return true
   }
 
-  private async setPosition(side: BalloonSide): Promise<boolean> {
+  protected async setPosition(side: BalloonSide): Promise<boolean> {
     const auto = this.at(MARKERS.position.auto).locator('input').or(this.at(MARKERS.position.auto)).last()
     const dot = this.at(MARKERS.position.dot(side))
     const wasAuto = await auto.isChecked({ timeout: this.timing.action })
@@ -476,7 +500,7 @@ export class StudioDriver {
     await sleep(500, this.signal)
     await this.control.whole(async () => {
       const { x, y } = await pick()
-      await this.control.acting(() => this.hostPage.mouse.click(x, y))
+      await this.control.acting(() => this.hostPage.mouse.click(x, y), ONE_PRESS)
       await sleep(500, this.signal)
     })
     await this.hostPage.mouse.move(1, 1)
@@ -613,10 +637,18 @@ export class StudioDriver {
     if (!(await poll(() => search.isVisible(), { timeout: 5_000, signal: this.signal }))) return false
     const input = search.locator('input').or(search).last()
     await input.fill(workflowName)
-    await sleep(1_500, this.signal)
-    const taken = (await this.rowNamed(workflowName).count()) > 0
+    // The list follows the search after a pause. An empty list settles it at once.
+    const settled = await poll(
+      async () =>
+        (await this.rowNamed(workflowName).count()) > 0
+          ? 'taken'
+          : (await this.isShown(MARKERS.list.empty))
+            ? 'free'
+            : null,
+      { timeout: 1_500, interval: 100, signal: this.signal },
+    )
     await input.fill('')
-    return taken
+    return settled === 'taken'
   }
 
   /** A preview left over from before would answer in place of this one. */
@@ -659,12 +691,18 @@ export class StudioDriver {
       try {
         const balloon = this.shown(MARKERS.playback.balloon, frame)
         if (await balloon.isVisible()) {
-          const holder = balloon.locator(`xpath=descendant-or-self::*[@${MARKERS.playback.stepName}]`).first()
-          const stepName =
-            (await holder.count()) > 0 ? await holder.getAttribute(MARKERS.playback.stepName) : null
+          // Read in one go and with a short limit: a balloon can go at any moment.
+          const stepName = await balloon.evaluate(
+            (element, name) => {
+              const holder = element.hasAttribute(name) ? element : element.querySelector(`[${name}]`)
+              return holder?.getAttribute(name) ?? (element as HTMLElement).innerText
+            },
+            MARKERS.playback.stepName,
+            { timeout: 500 },
+          )
           return {
             kind: 'balloon',
-            stepName: squash(stepName ?? (await balloon.innerText())),
+            stepName: squash(stepName),
             frame,
             hasNext: await this.isShown(MARKERS.playback.next, frame),
             hasDone: await this.isShown(MARKERS.playback.done, frame),
@@ -712,8 +750,9 @@ export class StudioDriver {
 
   async pressPreviewButton(frame: Frame, button: 'next' | 'done'): Promise<void> {
     await this.control.checkpoint()
-    await this.control.acting(() =>
-      this.shown(MARKERS.playback[button], frame).click({ timeout: this.timing.action }),
+    await this.control.acting(
+      () => this.shown(MARKERS.playback[button], frame).click({ timeout: this.timing.action }),
+      ONE_PRESS,
     )
   }
 }

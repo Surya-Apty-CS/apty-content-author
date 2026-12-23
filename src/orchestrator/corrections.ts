@@ -89,6 +89,10 @@ export function insertStep(
   return { plan: { ...plan, steps: plan.steps.toSpliced(at, 0, { ...step, id, name }) }, id }
 }
 
+/** A sample value is always a person's own, never one the AI came up with. */
+const isSaid = (value: string, said: string): boolean =>
+  Boolean(normalise(value)) && ` ${normalise(said)} `.includes(` ${normalise(value)} `)
+
 /** Works out what a correction does to the plan. Pure: nothing is changed in Studio or the application here. */
 export function revise(plan: Plan, { said, correction }: Pending, progress: Progress): Revision {
   const { steps } = plan
@@ -130,9 +134,8 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
       origin: 'person',
       reason: null,
       proposedData: null,
-      // Only a person's own words can be a sample value.
       sampleData:
-        correction.step.sampleData && normalise(said).includes(normalise(correction.step.sampleData))
+        correction.step.sampleData && isSaid(correction.step.sampleData, said)
           ? correction.step.sampleData
           : null,
     }
@@ -163,6 +166,8 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
     case 'sample-data':
       if (step.sampleData === null && !['type', 'select', 'date', 'lookup'].includes(step.action))
         return no(`Step ${number} takes no value.`)
+      if (!isSaid(correction.value, said))
+        return no('The sample value has to be in your own words. Say the correction again with it.')
       return checked(
         withStep(stepId, { sampleData: correction.value, proposedData: null }),
         stepId,
@@ -218,17 +223,36 @@ export interface Reply {
 }
 
 /** What a person types while a run goes on. */
+/** What the conversation has to know about the run. */
+export interface RunView {
+  plan(): Plan
+  currentId(): string | null
+  canSkip(): boolean
+}
+
 export class Conversation {
   private pending: Pending[] = []
-  private context: { plan: () => Plan; currentId: () => string | null } | null = null
+  private context: RunView | null = null
+  private readonly listeners = new Set<() => void>()
 
   constructor(
     private readonly control: RunControl,
     private readonly assistant: () => Assistant | null,
   ) {}
 
-  attach(context: { plan: () => Plan; currentId: () => string | null }): void {
+  attach(context: RunView): void {
     this.context = context
+  }
+
+  /** Calls back once something typed waits to be carried out, at once if it does already. */
+  onInput(listener: () => void): () => void {
+    this.listeners.add(listener)
+    if (this.isWaiting) listener()
+    return () => this.listeners.delete(listener)
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener()
   }
 
   async say(input: string): Promise<Reply> {
@@ -244,7 +268,13 @@ export class Conversation {
         this.control.resume()
         return { understood: true, text: 'Going on.' }
       case 'skip':
+        if (this.context && !this.context.canSkip())
+          return {
+            understood: true,
+            text: 'No step is being made just now, so there is nothing to leave out.',
+          }
         this.control.requestSkip()
+        this.notify()
         return { understood: true, text: 'Leaving this step out.' }
     }
     const refusal = refusalFor(input)
@@ -269,7 +299,9 @@ export class Conversation {
     if (correction.kind === 'not-allowed') return { understood: true, text: NOT_ALLOWED }
     if (correction.kind === 'unclear') return { understood: false, text: correction.question }
     this.pending.push({ said, correction })
-    return { understood: true, text: describeCorrection(correction, this.context.plan()) }
+    const text = describeCorrection(correction, this.context.plan())
+    this.notify()
+    return { understood: true, text }
   }
 
   get isWaiting(): boolean {
@@ -293,7 +325,7 @@ function describeCorrection(correction: Pending['correction'], plan: Plan): stri
       return `Step ${at(correction.stepId)} gets the ${parts.filter(Boolean).join(' and the ')}. ${later}`
     }
     case 'sample-data':
-      return `Step ${at(correction.stepId)} gets another sample value. ${later}`
+      return `Step ${at(correction.stepId)} gets the sample value "${correction.value}". ${later}`
     case 'other-control':
       return `Step ${at(correction.stepId)} is about "${correction.description}". ${later}`
     case 'add-step':

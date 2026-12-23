@@ -17,11 +17,9 @@ export const MARKERS = {
     create: popup('content-list-create-button'),
     row: popup('content-list-row'),
     search: popup('content-list-search-input'),
-    count: popup('content-list-item-count'),
     empty: popup('content-list-empty-state'),
   },
   capture: {
-    pill: recording('recording-pill'),
     status: recording('recording-status'),
     record: recording('record-button'),
     pause: recording('pause-recording-button'),
@@ -56,7 +54,6 @@ export const MARKERS = {
     previewStop: workflow('preview-stop-button'),
   },
   element: {
-    status: element('status-indicator'),
     edit: element('edit-selector-button'),
     editor: element('selector-editor-popup'),
     back: element('back-to-settings-button'),
@@ -66,7 +63,6 @@ export const MARKERS = {
     dot: (side: string) => popup(`common-preset-position-dot-${side}`),
   },
   form: {
-    title: form('title'),
     close: form('close-button'),
     back: form('back-button'),
     generalTab: form('general-tab'),
@@ -77,7 +73,6 @@ export const MARKERS = {
   common: {
     discard: popup('common-discard-dialog'),
     discardYes: popup('common-discard-dialog-confirm-btn'),
-    snackbar: 'studio-snackbar-alert',
     snackbarClose: 'studio-snackbar-alert-close-button',
     signInAgain: 'studio-session-ended-sign-in-button',
   },

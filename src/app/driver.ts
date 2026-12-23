@@ -1,5 +1,5 @@
 import type { Dialog, Download, Frame, Page } from 'playwright'
-import { RunControl } from '../core/control.js'
+import { KEYS, ONE_PRESS, RunControl, type Sends } from '../core/control.js'
 import type { Box, LiveEvent, Speed } from '../core/live.js'
 import { normalise, similarity } from '../core/text.js'
 import type {
@@ -509,7 +509,11 @@ export class AppDriver {
    * Presses something, and only that. Every frame is on guard meanwhile: the one with the element lets the
    * press through if the element is still what `target` says, and the others let none through.
    */
-  private async press({ frame, info }: Target, action: () => Promise<void>): Promise<void> {
+  private async press(
+    { frame, info }: Target,
+    action: () => Promise<void>,
+    sends: Partial<Sends> = ONE_PRESS,
+  ): Promise<void> {
     const { fingerprint, consequence } = info
     const inAll = <T>(work: (each: Frame) => Promise<T>): Promise<Array<T | null>> =>
       Promise.all(
@@ -521,7 +525,7 @@ export class AppDriver {
     await this.frames.call(frame, 'arm', info.id, { fingerprint, consequence })
     const results = new Map<Frame, PressResult>()
     try {
-      await this.live.control.acting(action)
+      await this.live.control.acting(action, sends)
     } finally {
       await inAll(async each => results.set(each, await this.frames.call(each, 'disarm')))
     }
@@ -596,7 +600,7 @@ export class AppDriver {
         break
       case 'press-enter':
         await (await this.frames.handle(now.frame, now.info.id))?.focus()
-        await this.press(now, () => keyboard.press('Enter'))
+        await this.press(now, () => keyboard.press('Enter'), KEYS)
         break
       case 'check':
       case 'uncheck':
@@ -633,18 +637,20 @@ export class AppDriver {
       await control.acting(async () => {
         await this.page.keyboard.press('ControlOrMeta+A')
         await this.page.keyboard.press('Delete')
-      })
+      }, KEYS)
       const { dataEntry } = getProfile(
         (await this.frames.call(frame, 'summary')).profileId,
         this.settings.overrides,
       )
-      await control.acting(() =>
-        dataEntry === 'type'
-          ? this.page.keyboard.type(value, { delay: TRAVEL[speed()].key })
-          : this.page.keyboard.insertText(value),
+      await control.acting(
+        () =>
+          dataEntry === 'type'
+            ? this.page.keyboard.type(value, { delay: TRAVEL[speed()].key })
+            : this.page.keyboard.insertText(value),
+        KEYS,
       )
     }
-    await this.live.control.acting(() => this.page.keyboard.press('Tab'))
+    await this.live.control.acting(() => this.page.keyboard.press('Tab'), KEYS)
   }
 
   private async choose(target: Target, value: string, x: number, y: number): Promise<void> {
@@ -669,7 +675,7 @@ export class AppDriver {
       { timeout: 5_000, interval: 200, signal: this.signal },
     )
     if (!option) {
-      await this.live.control.acting(() => this.page.keyboard.press('Escape'))
+      await this.live.control.acting(() => this.page.keyboard.press('Escape'), KEYS)
       throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
     }
     const chosen = await this.exactly(option)

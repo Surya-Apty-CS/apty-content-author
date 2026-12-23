@@ -9,9 +9,47 @@
   <body data-key="{{key}}">
     <header>
       <h1>Apty content author</h1>
-      <button id="stop" class="danger" hidden>Stop the run</button>
+      <p id="mode" role="status"></p>
+      <div id="controls" class="row" hidden>
+        <label class="inline"
+          >Speed
+          <select id="speed">
+            <option value="watch">Slow, to watch</option>
+            <option value="normal">Normal</option>
+            <option value="fast">Fast</option>
+          </select>
+        </label>
+        <button id="pause" aria-keyshortcuts="F8"></button>
+        <button id="stop" class="danger" aria-keyshortcuts="F9">Stop <kbd>F9</kbd></button>
+      </div>
     </header>
-    <main id="main" aria-live="polite"></main>
+    <main id="main"></main>
+    <div id="live" hidden>
+      <section class="column" aria-label="Steps">
+        <h2 id="phase"></h2>
+        <div id="steps"></div>
+      </section>
+      <section class="column" aria-label="Application">
+        <div id="picture" class="picture">
+          <img id="shot" alt="The application as it is now" hidden />
+          <p id="no-picture" class="muted">The application runs in its own window.</p>
+          <div id="marks" aria-hidden="true"></div>
+        </div>
+      </section>
+      <section class="column talk" aria-label="What happens">
+        <div id="question"></div>
+        <ol id="lines" class="lines" role="log" tabindex="0" aria-label="What was done and said"></ol>
+        <form id="say">
+          <label for="said">Tell me what to change</label>
+          <div class="row">
+            <input id="said" autocomplete="off" maxlength="600" />
+            <button class="main">Send</button>
+          </div>
+          <p id="say-help" class="muted"></p>
+          <p id="say-error" class="bad" role="alert"></p>
+        </form>
+      </section>
+    </div>
     <script src="/panel.js?key={{key}}"></script>
   </body>
 </html>

@@ -9,7 +9,7 @@ import { applyCorrections } from './apply.js'
 import { commit } from './commit.js'
 import { insertStep, renamed } from './corrections.js'
 import { find, lookAhead, place, type Found, type WayThere } from './finder.js'
-import type { RunState, Work } from './state.js'
+import { CORRECTED, type RunState, type Work } from './state.js'
 
 /** Menus and tabs opened in a row without getting on with the plan. After that, a person has to say. */
 const MAX_OPENED = 3
@@ -89,6 +89,7 @@ export class Author {
   async all(): Promise<void> {
     const { run } = this
     const { ledger, listener, app } = run.context
+    run.isAuthoring = true
     for (;;) {
       await run.control.hold()
       this.open = await applyCorrections(run, this.open)
@@ -105,11 +106,13 @@ export class Author {
           this.handled.add(step.id)
       } catch (error) {
         if (!(error instanceof HandedBack)) throw error
-        run.doing(step.id, 'Looking at the screen again', 'You had the application in the meantime.')
+        run.doing(step.id, 'Looking at the screen again', error.message)
         await app.settle(5_000)
       }
     }
     run.currentId = null
+    run.isAuthoring = false
+    run.control.takeSkip()
     listener.phase('All steps are captured')
     await this.save()
   }
@@ -148,7 +151,11 @@ export class Author {
       ask: async question => {
         // After a person had the application, the question can be out of date.
         await run.control.checkpoint()
-        return run.control.takeSkip() ? 'skip' : run.ask(question)
+        if (run.control.takeSkip()) return 'skip'
+        const answer = await run.ask(question, true)
+        if (answer !== CORRECTED) return answer
+        if (run.control.takeSkip()) return 'skip'
+        throw new HandedBack('You corrected something.')
       },
       timeout: config.timing.findSeconds * 1000,
       usable: async ({ frame, info }) =>

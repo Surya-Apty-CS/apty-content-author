@@ -83,7 +83,7 @@ async function askAssistant(
   let left = candidates
   for (let tries = 0; tries < 2 && left.length > 0; tries++) {
     const { choice } = await askAbout(deps.assistant, step, left, screen)
-    const suggestion = choice === null ? null : left[choice - 1]!
+    const suggestion = choice === null ? null : (left[choice - 1] ?? null)
     if (!suggestion) break
     if ((await deps.usable?.(suggestion)) ?? true) return { suggestion, agreed: agrees(ranked, suggestion) }
     // It chose something no step can be made for. Without that one, the right one may stand out.
@@ -114,9 +114,8 @@ async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps)
     closed.map(({ info }) => info),
     await nameOf(app),
   )
-  return choice === null
-    ? null
-    : { open: closed[choice - 1]!, reason: `"${step.label}" is not on the screen and is most likely inside.` }
+  const open = choice === null ? null : closed[choice - 1]
+  return open ? { open, reason: `"${step.label}" is not on the screen and is most likely inside.` } : null
 }
 
 const optionsFor = (
@@ -173,7 +172,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
           : listed.length > 0
             ? 'Nothing carries exactly this label.'
             : 'Nothing on this screen fits. Bring the application to the right screen, then choose "Look again".'
-    const answer = await deps.ask({
+    const question: HumanQuestion = {
       stepId: step.id,
       title: `Where is "${step.label}"?`,
       detail: why,
@@ -183,8 +182,8 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
         { id: 'skip', label: 'Leave this step out' },
         { id: 'stop', label: 'Stop the run' },
       ],
-    })
-    await app.clearPointer()
+    }
+    const answer = await deps.ask(question).finally(() => app.clearPointer())
     if (answer === 'stop') throw new StoppedError()
     if (answer === 'skip') return null
     if (answer.startsWith('pick:')) {

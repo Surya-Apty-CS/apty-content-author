@@ -14,7 +14,9 @@ export interface Report {
   workflowId: string | null
   counts: Record<Outcome, number>
   metrics: RunResult['metrics'] & { aiCalls: number; tokensIn: number; tokensOut: number }
-  versions: { node: string; tool: string }
+  /** How long each kind of work took, in milliseconds. */
+  phases: Array<{ phase: string; times: number; median: number; longest: number }>
+  versions: { node: string; tool: string; studio: string }
   steps: Array<{ name: string; label: string; record: StepRecord }>
 }
 
@@ -43,10 +45,32 @@ export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Repo
       tokensIn: ai.reduce((sum, { input }) => sum + input, 0),
       tokensOut: ai.reduce((sum, { output }) => sum + output, 0),
     },
-    versions: { node: process.version, tool: TOOL_VERSION },
+    phases: phasesOf(ledger),
+    versions: { node: process.version, tool: TOOL_VERSION, studio: result.studioVersion },
     steps,
   }
 }
+
+function phasesOf(ledger: Ledger): Report['phases'] {
+  const all = new Map<string, number[]>()
+  for (const entry of ledger.entries()) {
+    if (entry.type !== 'live' || entry.event.type !== 'timing' || entry.event.stepId === 'preview') continue
+    const { phase, milliseconds } = entry.event
+    all.set(phase, [...(all.get(phase) ?? []), milliseconds])
+  }
+  return [...all].map(([phase, unsorted]) => {
+    const times = unsorted.toSorted((a, b) => a - b)
+    return { phase, times: times.length, median: times[times.length >> 1]!, longest: times.at(-1)! }
+  })
+}
+
+const PHASES: Record<string, string> = {
+  find: 'finding the control',
+  capture: 'capturing it',
+  save: 'saving and checking',
+  act: 'carrying it out',
+}
+const seconds = (milliseconds: number): string => `${(milliseconds / 1000).toFixed(1)} s`
 
 const escape = (text: string): string => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
 
@@ -57,8 +81,25 @@ const minutes = (seconds: number): string =>
 
 export function headline({ status, counts, steps }: Report): string {
   if (status !== 'finished') return 'The run ended before the draft was complete.'
-  if (counts['NEEDS YOU'] === 0) return `All ${steps.length} steps are ready for your review.`
-  return `${counts['NEEDS YOU']} of ${steps.length} steps need you.`
+  const open = steps.filter(({ record }) => record.outcome === 'NEEDS YOU')
+  const [first] = open
+  const unpressed = steps.filter(({ record }) => record.order !== null && !record.performed)
+  // Said even when all is well: nobody should think that it was tried.
+  const limits = unpressed.map(
+    ({ label }) => ` "${label}" is never pressed, so what happens after it is not tested.`,
+  )
+  if (!first) return `All ${steps.length} steps are ready for your review.${limits.join('')}`
+  const others =
+    open.length > 1 ? ` So ${open.length === 2 ? 'does one more' : `do ${open.length - 1} more`}.` : ''
+  return `${counts.PASSED + counts.REPAIRED} of ${steps.length} steps are ready. Step ${steps.indexOf(first) + 1}, "${first.name}", needs you: ${reasonFor(first.record)}${others}${limits.join('')}`
+}
+
+/** The one thing to look at first. */
+function reasonFor({ checks, note }: StepRecord): string {
+  const problem =
+    checks.find(({ status }) => status === 'fail') ??
+    (note ? undefined : checks.find(({ status }) => status === 'not-tested'))
+  return problem?.detail ?? note ?? 'It was not finished.'
 }
 
 export function renderHtml(report: Report): string {
@@ -93,7 +134,8 @@ ul{list-style:none;padding:0;margin:8px 0}.fail{color:#a4161a}.caution{color:#85
 <table><thead><tr><th>#</th><th>Step</th><th>Result</th></tr></thead><tbody>${rows.join('')}</tbody></table>
 <h2>Figures</h2>
 <p>${minutes(metrics.wallSeconds)} in all, ${minutes(metrics.activeSeconds)} without waiting for a person. ${metrics.retries} retries, ${metrics.questions} questions, ${metrics.aiCalls} AI calls (${metrics.tokensIn} tokens in, ${metrics.tokensOut} out).</p>
-<p>Run ${escape(report.runId)}, version ${report.versions.tool}, Node ${report.versions.node}.</p>
+<p>${report.phases.map(({ phase, median, longest }) => `${PHASES[phase] ?? escape(phase)}: ${seconds(median)}, at most ${seconds(longest)}`).join('; ')}</p>
+<p>Run ${escape(report.runId)}, version ${report.versions.tool}, Studio ${escape(report.versions.studio)}, Node ${report.versions.node}.</p>
 </body></html>`
 }
 
