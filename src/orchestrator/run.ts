@@ -14,6 +14,7 @@ import { Author } from './author.js'
 import { connect } from './connect.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanQuestion } from './human.js'
+import { addEntryRules } from './commit.js'
 import { previewAll } from './preview.js'
 import { catchUp } from './resume.js'
 import { productOf, StartScreen } from './start.js'
@@ -180,6 +181,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       if (ledger.plan.basis === 'wish') await approveSteps(run)
       // A correction can add steps, so the authoring goes on before anything is played.
     } while (options.conversation?.isWaiting || (await previewAll(run)) === 'corrected')
+    await addEntryRules(run)
   } catch (error) {
     if (signal.aborted || error instanceof StoppedError) status = 'stopped'
     else if (error instanceof HandedBack) {

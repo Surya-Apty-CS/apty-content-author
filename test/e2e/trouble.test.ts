@@ -35,6 +35,36 @@ it.concurrent(
 )
 
 it.concurrent(
+  'renames a frame for all of its steps when only the preview shows that its name does not last',
+  async () => {
+    const bench = await openBench(apps, '/portal-words')
+    try {
+      const { problem, records } = await bench.run({
+        workflowName: 'Frame of another name',
+        questions: [],
+        steps: [
+          step({ id: 's1', label: 'Common' }),
+          step({ id: 's2', label: 'Master Data', menuPath: ['Common'] }),
+        ],
+      })
+      expect({ problem, questions: bench.questions }).toEqual({ problem: null, questions: [] })
+      const renamed = 'The frame in its selector was replaced after the preview.'
+      expect(
+        records.map(({ repairs }) => repairs.filter(text => text.includes('after the preview'))),
+      ).toEqual([[renamed], [renamed]])
+      const draft = [...apps.drafts.values()].find(
+        ({ locales }) => locales[0]?.name === 'Frame of another name',
+      )
+      for (const { selection } of readStoredWorkflow(draft)!.steps)
+        expect(selection!.framePath[0]).toBe('[name="ln_app"]')
+    } finally {
+      await bench.close()
+    }
+  },
+  120_000,
+)
+
+it.concurrent(
   'never calls a step good when the server stored something else',
   async () => {
     const bench = await openBench(apps, '/awkward', () => 'leave', { losesTriggers: true })

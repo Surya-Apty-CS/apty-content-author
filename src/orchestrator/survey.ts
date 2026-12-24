@@ -133,6 +133,7 @@ export async function survey(
         const { connected, rendered } = await app.state(target)
         return connected && rendered
       },
+      isFramed: target.frame.parentFrame() !== null,
       shielded: press => app.shielded(press),
     })
     return { studioVersion: session.studioVersion, sightings, problem, stoppedWrites }

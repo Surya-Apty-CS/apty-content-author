@@ -423,6 +423,13 @@ const branchRules = ({ step, at }) => {
   )
 }
 
+/** While it slides shut, a panel still lies over the form and takes every press. */
+const slideShut = () => {
+  const shade = el('div', { style: 'position:fixed;inset:0;z-index:9' })
+  document.body.append(shade)
+  setTimeout(() => shade.remove(), 250)
+}
+
 const panels = () => [
   side?.kind === 'library'
     ? el(
@@ -430,10 +437,12 @@ const panels = () => [
         { 'data-qa': 'rule-library-panel' },
         button('rule-library-close-button', 'Close', () => {
           side = null
+          slideShut()
           draw()
         }),
         ...ruleCards(side.use, () => {
           side = null
+          slideShut()
         }),
       )
     : null,

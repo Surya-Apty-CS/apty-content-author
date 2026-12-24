@@ -19,6 +19,8 @@ import {
 export interface TourPick {
   aim: () => Promise<{ x: number; y: number }>
   isThere: () => Promise<boolean>
+  /** Whether it sits in a frame, so that the frames around it can be looked at. */
+  isFramed: boolean
   shielded: Shield
 }
 
@@ -30,6 +32,9 @@ export interface Sighting {
 
 /** Only shown once a draft is saved or played, which the tour never does, or while something is not as usual. */
 export const NOT_TOURED: readonly string[] = [
+  MARKERS.workflow.preview,
+  // Only in a narrow window. In a wide one, the settings stand beside the drawing.
+  MARKERS.workflow.settings,
   MARKERS.workflow.previewDraft,
   MARKERS.workflow.previewStop,
   MARKERS.playback.balloon,
@@ -86,7 +91,7 @@ export class StudioTour extends StudioDriver {
     }
   }
 
-  private async rounds({ aim, isThere, shielded }: TourPick): Promise<void> {
+  private async rounds({ aim, isThere, isFramed, shielded }: TourPick): Promise<void> {
     const { home, list, capture, workflow, form, element, position, rule } = MARKERS
     await this.look('Start screen', [home.grid, home.workflowCard, home.connected])
 
@@ -109,12 +114,10 @@ export class StudioTour extends StudioDriver {
 
     await this.look('Workflow', [
       workflow.canvas,
-      workflow.settings,
       workflow.plus,
       workflow.step,
       workflow.stepLabel,
       workflow.stepMore,
-      workflow.preview,
     ])
     this.note('Workflow', workflow.balloons, (await this.at(workflow.balloons).count()) > 0)
 
@@ -157,20 +160,24 @@ export class StudioTour extends StudioDriver {
       await this.popup.keyboard.press('Escape')
     }
     await this.lookAtButtonForm()
-    await this.click(element.edit)
+    await this.openEditor(false)
     await this.look('Selector editor', [element.editor, element.back])
+    if (isFramed) {
+      await this.click(element.back)
+      await works('correcting the frame of a selector', this.openEditor(true))
+    }
     await this.click(element.back)
     await this.tab('settings')
     await this.look('Step, settings', [form.settingsPanel])
     const switches = [workflow.optional, workflow.scroll, workflow.offScreen, workflow.entryPoint]
     for (const marker of switches) this.note('Step, settings', marker, (await this.input(marker).count()) > 0)
-    await this.input(workflow.optional).setChecked(true, { force: true })
+    await this.input(workflow.optional).setChecked(true)
     await poll(async () => (await this.input(workflow.wait).count()) > 0, {
       timeout: 1_500,
       signal: this.signal,
     })
     this.note('Step, settings', workflow.wait, (await this.input(workflow.wait).count()) > 0)
-    await this.input(workflow.entryPoint).setChecked(true, { force: true })
+    await this.input(workflow.entryPoint).setChecked(true)
     await this.look('Step, settings', [
       rule.entrySection,
       rule.entryLibrary,
@@ -181,14 +188,14 @@ export class StudioTour extends StudioDriver {
     await this.look('Rule library', [rule.library, rule.libraryClose])
     this.note('Rule library', rule.search, (await this.input(rule.search).count()) > 0)
     await this.click(rule.libraryClose)
-    await this.input(workflow.entryPoint).setChecked(false, { force: true })
+    await this.input(workflow.entryPoint).setChecked(false)
     await this.closeStep()
 
-    await this.click(workflow.settings)
+    await this.openSettings()
     await this.look('Save', [workflow.name, workflow.save, form.back])
     await this.showCanvas()
 
-    await this.click(workflow.plus)
+    await this.openPlusMenu(0, workflow.addSteps)
     await this.look('Menu between steps', [workflow.addSteps, workflow.addMessage, workflow.addBranch])
     // Beside the menu, which closes it.
     await this.popup.mouse.click(1, 1)

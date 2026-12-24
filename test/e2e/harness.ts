@@ -74,7 +74,7 @@ export async function openBench(
     question: HumanQuestion,
     session: Session,
   ) => string | HumanAnswer | Promise<string | HumanAnswer> = () => 'stop',
-  extensionConfig: Record<string, unknown> = {},
+  { pickHold = 4_000, ...extensionConfig }: Record<string, unknown> & { pickHold?: number } = {},
   application: Record<string, unknown> = {},
 ): Promise<Bench> {
   const folder = mkdtempSync(join(tmpdir(), 'author-'))
@@ -83,7 +83,7 @@ export async function openBench(
   const url = `${apps.outer}${path}`
   writeFileSync(
     join(extension, 'config.json'),
-    JSON.stringify({ api: apps.inner, url, application: 'Test application', ...extensionConfig }),
+    JSON.stringify({ api: apps.inner, url, application: 'Test application', pickHold, ...extensionConfig }),
   )
   const config = parseConfig(
     {
@@ -103,6 +103,7 @@ export async function openBench(
         saveSeconds: 15,
         previewSeconds: 8,
         quietMilliseconds: 200,
+        pickHoldSeconds: (pickHold + 400) / 1000,
       },
     },
     folder,

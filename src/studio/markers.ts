@@ -4,6 +4,8 @@ const workflow = (name: string) => popup(`workflow-${name}`)
 const element = (name: string) => popup(`element-selection-${name}`)
 const form = (name: string) => popup(`tool-form-${name}`)
 const recording = (name: string) => `studio-recording-${name}`
+/** Studio writes every marker in small letters with hyphens, also where it puts a value like TOP_LEFT into one. */
+const spelled = (value: string) => value.toLowerCase().replaceAll('_', '-')
 
 export const MARKERS = {
   home: {
@@ -76,8 +78,8 @@ export const MARKERS = {
   },
   position: {
     auto: popup('common-auto-positioning-checkbox'),
-    dot: (side: string) => popup(`common-preset-position-dot-${side}`),
-    preset: popup('common-position-mode-option-PRESET'),
+    dot: (side: string) => popup(`common-preset-position-dot-${spelled(side)}`),
+    preset: popup('common-position-mode-option-preset'),
     distance: popup('common-distance-input'),
     place: (place: string) => popup(`common-placement-preset-cell-${place}`),
   },
@@ -116,12 +118,17 @@ export const MARKERS = {
   },
   common: {
     discard: popup('common-discard-dialog'),
-    discardYes: popup('common-discard-dialog-confirm-btn'),
+    discardNo: popup('common-discard-dialog-cancel-btn'),
     snackbarClose: 'studio-snackbar-alert-close-button',
     signInAgain: 'studio-session-ended-sign-in-button',
     deleteYes: 'studio-delete-confirmation-modal-confirm-button',
   },
 } as const
+
+/** The frames around an element in the selector editor. */
+export const SHOWS_FRAMES = 'apty-dom-hierarchy'
+export const FRAMES_OPENER = 'Expand DOM hierarchy'
+export const frameFieldName = (level: number): string => `iFrame selector ${level + 1}`
 
 export const CAPTURING = 'Capturing...'
 export const PAUSED = 'Paused'
@@ -133,7 +140,7 @@ export const TRIGGER_LABELS = {
   CHANGE_ELEMENT: 'Change in element',
 } as const
 export const HIGHLIGHT_LABELS = { highlight: 'Highlight', blink: 'Blink', focus: 'Focus' } as const
-export const colourOption = (colour: number): string => workflow(`highlight-color-option-COLOR_${colour}`)
+export const colourOption = (colour: number): string => workflow(`highlight-color-option-color-${colour}`)
 /** What each kind of content is called in the form of a custom action, and which list it is chosen from. */
 export const LAUNCH_TILES = {
   workflow: { tile: 'Workflow', list: 'launch-action-workflow' },

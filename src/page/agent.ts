@@ -28,7 +28,7 @@ import {
 } from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
-import { propose, selectorProblems } from './selectors.js'
+import { isPassingFrame, propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
   contains,
@@ -692,13 +692,15 @@ function createAgent(): PageAgent {
       }
     },
 
-    frameSelector: element =>
-      propose(
+    frameSelector: element => {
+      const names = propose(
         element,
         'other',
         { profile: { ...profile(), attributePriority: ['name', 'id', 'title', 'data-testid'] }, samples: [] },
-        1,
-      )[0]?.selector ?? element.localName,
+        4,
+      ).map(({ selector }) => selector)
+      return names.find(name => !isPassingFrame(name)) ?? names[0] ?? element.localName
+    },
   }
 }
 

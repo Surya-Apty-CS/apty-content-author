@@ -35,10 +35,5 @@ function from(steps: readonly PlanStep[], at: number, passed: Way['branches'] = 
 /** The ways after the step at `at`. */
 export const waysAfter = (steps: readonly PlanStep[], at: number): Way[] => from(steps, at + 1)
 
-/** The ways a workflow can start: at its first step, or at any entry point whose rule holds. */
-export const waysIn = (steps: readonly PlanStep[]): Way[] => [
-  ...from(steps, 0),
-  ...steps.flatMap(({ settings }, index) =>
-    index > 0 && settings.entryRule ? [{ to: index, branches: [] }] : [],
-  ),
-]
+/** The ways a preview can start. Entry points are not among them, because they are put in after it. */
+export const waysIn = (steps: readonly PlanStep[]): Way[] => from(steps, 0)

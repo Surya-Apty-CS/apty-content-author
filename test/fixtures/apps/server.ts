@@ -81,17 +81,22 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       return
     }
     const { port } = server.address() as AddressInfo
-    const session = Math.random().toString(36).slice(2)
-    const pages: Record<string, () => string> = {
-      '/portal':
-        () => `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:560px}</style>
+    const session = `k7x${Math.random().toString(36).slice(2)}`
+    const word = Array.from({ length: 9 }, () => 'bdfgklmnprst'[Math.floor(Math.random() * 12)]).join('')
+    const portal =
+      (frameId: string) =>
+      () => `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:560px}</style>
         <portal-root></portal-root>
-        <iframe name="ln_app" id="frame-${session}" title="LN" src="http://localhost:${port}/ln-shell?inforSessionId=${session}"></iframe>
+        <iframe name="ln_app" id="${frameId}" title="LN" src="http://localhost:${port}/ln-shell?inforSessionId=${session}"></iframe>
         <iframe name="hidden_app" style="display:none" src="http://localhost:${port}/ln-shell?old=1"></iframe>
         <script>
           customElements.define('ids-button', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<button><slot></slot></button>' } })
           customElements.define('portal-root', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<h1>Infor OS Portal</h1><ids-button data-automation-id="apps"><span class="audible">Applications</span></ids-button>' } })
-        </script>`,
+        </script>`
+    const pages: Record<string, () => string> = {
+      '/portal': portal(`frame-${session}`),
+      // Nothing about this name gives away that it is another one on the next visit.
+      '/portal-words': portal(`frame-${word}`),
       '/portal-home': () => portalHome(port),
       '/portal-home/ln': () => portalHome(port, "openApp('/ln-shell')"),
       '/portal-home/m3': () => portalHome(port, "openApp('/m3')"),

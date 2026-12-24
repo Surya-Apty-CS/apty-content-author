@@ -126,7 +126,7 @@ const highlightOf = step => {
           'div',
           { class: 'menu' },
           ...[1, 2, 3, 4, 5].map(at =>
-            button(`${W}highlight-color-option-COLOR_${at}`, `Colour ${at}`, () => {
+            button(`${W}highlight-color-option-color-${at}`, `Colour ${at}`, () => {
               menu = null
               step.highlightColor = `COLOR_${at}`
               touch()
@@ -171,10 +171,14 @@ const attachedGeneral = step => [
     'div',
     {},
     ...SIDES.map(side =>
-      pressable(`${P}preset-position-dot-${side}`, step.toolPosition === side, () => {
-        step.toolPosition = side
-        touch()
-      }),
+      pressable(
+        `${P}preset-position-dot-${side.toLowerCase().replace('_', '-')}`,
+        step.toolPosition === side,
+        () => {
+          step.toolPosition = side
+          touch()
+        },
+      ),
     ),
   ),
   number(`${P}distance-input`, step.distance, value => {
@@ -243,8 +247,30 @@ const stepForm = () => {
     if (!step.enableEntryPoint || step.entryPointRuleId) leave()
   })
   done.disabled = isUnchanged()
+  const hasFrames =
+    Boolean(step.element?.iframesPath.length) && localStorage.getItem('apty-dom-hierarchy') === 'true'
   const code = el('div', { class: 'cm-content', contenteditable: 'true' })
   code.textContent = step.element?.pickedSelector ?? ''
+  const frames = el('div', {})
+  const opener = el('button', {
+    'aria-label': 'Expand DOM hierarchy',
+    onclick: () => {
+      opener.setAttribute('aria-label', 'Collapse DOM hierarchy')
+      frames.replaceChildren(
+        ...step.element.iframesPath.map((name, level) => {
+          const field = el('textarea', {
+            'aria-label': `iFrame selector ${level + 1}`,
+            oninput: () => {
+              step.element.iframesPath[level] = field.value
+              touched()
+            },
+          })
+          field.value = name
+          return field
+        }),
+      )
+    },
+  })
   const toTab = name => () => {
     tab = name
     draw()
@@ -280,6 +306,7 @@ const stepForm = () => {
           'div',
           { 'data-qa': `${E}selector-editor-popup` },
           code,
+          ...(hasFrames ? [opener, frames] : []),
           button(`${E}back-to-settings-button`, 'Back', () => {
             editor = null
             step.element.pickedSelector = code.textContent

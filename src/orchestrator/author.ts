@@ -455,11 +455,12 @@ export class Author {
       if (next && (await run.canSaveOnce(work.target))) await this.saveOnce(work)
       return true
     }
-    if (mayLeave(step.action, info)) {
+    const leaves = mayLeave(step.action, info)
+    if (leaves || (run.context.studio.isHolding && !isPassing(info))) {
       run.doing(
         step.id,
         'Saving the draft and checking what was stored',
-        'The next click can leave this screen.',
+        leaves ? 'The next click can leave this screen.' : 'Studio needs a pause before the next step.',
       )
       await this.save()
     }

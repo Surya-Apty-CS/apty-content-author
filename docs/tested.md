@@ -2,14 +2,15 @@
 
 Run everything with `npm run check`.
 
-There are three states, and they are kept apart here: **tested on copies**, **seen on the real system**, and **not
-tested**. Only the very start has been seen on the real system. It is listed further down.
+There are four states, and they are kept apart here: **tested on copies**, **tried on a build of the real Studio**, **seen
+on the real system**, and **not tested**.
 
 ## Tested on copies
 
 These tests run automatically in a real Chromium. The applications are small copies made for the tests, and **Studio is a
-stand-in** (`test/fixtures/studio-extension`) written from what Studio's source shows. It is made worse than Studio on
-purpose: it picks poor selectors and drops the first pick.
+stand-in** (`test/fixtures/studio-extension`) written from what Studio's source shows, and corrected after the runs on the
+real one. It is made worse than Studio on purpose: it picks poor selectors, names frames by IDs that change, drops the first
+pick, and takes no other pick for a while in frames within frames of another site.
 
 **Applications**
 
@@ -30,10 +31,13 @@ purpose: it picks poor selectors and drops the first pick.
   draft; Ctrl+C in the middle of a run
 - A step that cannot be carried out in the preview, which must not count as passed
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
+- Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
+  too late for Studio
+- Studio in a wide and in a narrow window
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
-- Messages and branches: put in at their places, played with the rule holding and not holding, into another workflow, and
-  from an entry point; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
+- Messages and branches: put in at their places, played with the rule holding and not holding, and into another workflow;
+  entry points put in after the preview, also when a run is resumed; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
 - Ctrl+C in `doctor --live` and `inspect`, asked or not; text pasted while nothing is asked is not taken for an answer
@@ -61,6 +65,20 @@ purpose: it picks poor selectors and drops the first pick.
 - Damaged Word and PDF files, text in other encodings, broken settings and plan files, a run record that ends in half a line
 - Letters outside English that arrive in two parts, a panel that stops reading, and a plan that is half edited when the page
   is loaded again
+
+## Tried on a build of the real Studio
+
+By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real Chromium, with a made-up server and the copies of
+the applications. Each run went from an empty Studio to the end of the preview without a question, and nothing was published.
+
+| What                                                                            | Result                       |
+| ------------------------------------------------------------------------------- | ---------------------------- |
+| `doctor --live` on the LN copy                                                  | 100 of 100 found             |
+| 7 steps in the LN copy: portal, frame within a frame, menu tree, form           | All played, 134 seconds      |
+| 4 steps on a page without frames                                                | All played, 45 seconds       |
+| A message, an extra button, colour, side, distance, a branch and an entry point | Played both ways, 57 seconds |
+
+In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN.
 
 ## How fast it is on the copies
 
@@ -90,20 +108,21 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 
 ## Not tested
 
-- **The real Studio 5.x and a real LN.** Start here, with a short procedure that has no Save.
+- **A whole run with the real server and a real LN.** Start here, with a short procedure that has no Save.
 - A real AI provider: how good its plans, choices and readings of corrections are, and how long they take. The tests use
   answers written for them.
 - The question about the application's own preset for balloons
-- **Settings, messages and branches in the real Studio.** Their forms were rebuilt from its source, and that is where a
-  difference would show first. `doctor --live` opens each of these forms, so run it before anything else.
+- **Settings, messages and branches with the real server.** `doctor --live` opens each of these forms, so run it before
+  anything else.
 - Infor FSM, HR Talent and CSD, athena, Salesforce, Workday, Dynamics, ServiceNow and Oracle: their profiles come from
   general knowledge, not from a live system. Run `inspect` on them first.
-- Windows. On a Mac, installing, building and opening Studio 5.2.6 work, and nothing after that has been tried.
+- Windows
 
 ## Seen on the real system
 
 With Studio 5.2.6 on a Mac: Studio opens in the tool's browser, the tool notices that the person has signed in, and it
-reads the list of applications.
+reads the list of applications. In a real LN, `doctor --live` recognised the application and its type, picked an element, and
+found 65 of 70 things before it ended early. What was missing has been corrected since, and not been run there again.
 
 ## The first real run
 

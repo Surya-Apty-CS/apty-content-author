@@ -168,7 +168,7 @@ describe('settings in a plan', () => {
     ])
     expect(waysAfter([one!, branch({}), two!], 0).map(({ to }) => to)).toEqual([2, 'end'])
     const entry = planStep({ id: 's3', settings: { entryRule: 'Is new' } })
-    expect(waysIn([one!, two!, entry]).map(({ to }) => to)).toEqual([0, 2])
+    expect(waysIn([one!, two!, entry]).map(({ to }) => to)).toEqual([0])
     const optional = planStep({ id: 'o', optional: true })
     expect(waysIn([optional, two!]).map(({ to }) => to)).toEqual([0, 1])
   })

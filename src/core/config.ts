@@ -121,6 +121,8 @@ const ConfigSchema = z.strictObject({
       studioSeconds: z.number().positive().default(60),
       saveSeconds: z.number().positive().default(90),
       previewSeconds: z.number().positive().default(25),
+      /** How long Studio can take no other pick in a frame within a frame, because it misses its own answer. */
+      pickHoldSeconds: z.number().positive().default(10.4),
     })
     .prefault({}),
   profiles: z.record(z.string(), ProfileSchema).default({}),

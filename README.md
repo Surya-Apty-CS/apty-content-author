@@ -133,7 +133,7 @@ them while the run works.
 | Scroll to the control                  | On, as in Studio                                                                       |
 | Show the balloon off the screen        | Off, as in Studio                                                                      |
 | Optional, and how long to wait for it  | In seconds                                                                             |
-| Entry point, and starting by itself    | By the name of a rule in Studio's library                                              |
+| Entry point, and starting by itself    | By the name of a rule in Studio's library. Entry points go in after the preview        |
 | Extra buttons and links in the balloon | Open a workflow, video, link, image, document or layout that is in Studio, by its name |
 | Messages without a control             | At one of nine places on the screen                                                    |
 | Branches                               | While a rule holds, go to a later step, end the workflow, or go on in another workflow |

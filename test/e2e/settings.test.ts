@@ -222,7 +222,7 @@ it.concurrent(
 )
 
 it.concurrent(
-  'starts the preview at an entry point whose rule holds, and leads into another workflow',
+  'previews from the first step in spite of an entry point, and leads into another workflow',
   () =>
     withBench(
       openBench(apps, '/office', () => 'stop', { holds: ['User is an approver'] }),
@@ -234,14 +234,20 @@ it.concurrent(
           step(COUNTRY),
           step(CLOSE),
         ])
-        const { records, problem } = await bench.run(plan)
+        const { records, problem, ledger } = await bench.run(plan)
         expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
-        const first = records[0]!.checks.find(({ name }) => name === 'preview')
-        expect(first).toMatchObject({
-          status: 'not-tested',
-          detail: 'The workflow started at a later step, so it was not played.',
-        })
-        expect(records.slice(1).map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED'])
+        const isDone = (done: typeof records) => {
+          expect(done.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED', 'PASSED'])
+          expect(done.map(({ state }) => state)).toEqual(Array(4).fill('previewed'))
+          expect(done[1]!.note).toContain('went in after the preview')
+          const entries = draftOf('Second door').steps.map(({ look }) => look.hasEntryRule)
+          expect(entries).toEqual([false, true, false, false])
+        }
+        isDone(records)
+        // Now the draft has the entry point from the start.
+        const resumed = await bench.run(plan, { resume: ledger.runId })
+        expect(resumed.problem).toBeNull()
+        isDone(resumed.records)
 
         const steps = [step(NEW), step(COUNTRY), step(CLOSE)]
         const away = branch('b1', planOf('x', steps), {
@@ -256,6 +262,22 @@ it.concurrent(
           'another workflow',
         )
         expect(draftOf('Elsewhere').steps[1]!.branch).toEqual({ hasRule: true, to: 'workflow', order: null })
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'works in a narrow window as well, where the workflow settings are a screen of their own',
+  () =>
+    withBench(
+      openBench(apps, '/office', () => 'stop', { narrow: true }),
+      async bench => {
+        const { records, problem } = await bench.run(
+          planOf('Narrow', [step(NEW), step(COUNTRY), step(CLOSE)]),
+        )
+        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        expect(records.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED'])
       },
     ),
   TIMEOUT,
@@ -328,8 +350,8 @@ it.concurrent(
         expect(bench.questions.map(({ title }) => title)).toEqual([
           'Studio does not offer "Lost film"',
           'Studio does not offer "Unfinished film"',
-          'Studio does not offer "Nobody made this"',
           'Studio does not offer "Also missing"',
+          'Studio does not offer "Nobody made this"',
         ])
         expect(bench.questions[1]!.detail).toContain('in grey')
         expect(records[0]!.note).toContain('left out')

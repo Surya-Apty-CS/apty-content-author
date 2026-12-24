@@ -11,6 +11,8 @@ export interface StudioTiming {
   save: number
   /** How long a person gets to sign in. */
   signIn: number
+  /** How long Studio holds on to a pick when its own answer to it gets lost. */
+  pickHold: number
 }
 
 export const DEFAULT_STUDIO_TIMING: StudioTiming = {
@@ -18,6 +20,7 @@ export const DEFAULT_STUDIO_TIMING: StudioTiming = {
   screen: 60_000,
   save: 90_000,
   signIn: 10 * 60_000,
+  pickHold: 10_400,
 }
 
 /** The plan names something that is not in Studio. A person can make it there, or do without it. */

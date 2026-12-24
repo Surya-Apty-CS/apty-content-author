@@ -73,7 +73,7 @@ if the labels support it too. What the application shows is passed to the AI as 
 1. **Meaning**: the control is the one the procedure means
 2. **Identity**: the saved selector finds that very element
 3. **Only one**: it finds nothing else that is visible, in any frame
-4. **Right place**: the frame, shadow root and screen are right
+4. **Right place**: the frame, shadow root and screen are right, and no frame is named by something that changes
 5. **Lasting**: it uses nothing that changes, such as counters, hover or animation classes, or positions
 6. **Trigger**: the event that moves the guide on was seen to happen
 7. **Saved**: the server stored what was asked
@@ -95,6 +95,12 @@ The preview plays one way through the workflow: the one the rules give at that m
 came through, what it passed over, and which way was not played. A step that was passed over is never reported as tested.
 What starts by itself isn't tested either, because the preview is started by hand.
 
+Studio starts a preview at an entry point, whether its rule holds or not. So entry points go in once the preview is done,
+and the report says that they were not played.
+
+To correct the name of a frame, the tool needs a part of Studio's selector editor that is shown only in a browser that
+asked for it. It asks for that in its own browser while the editor is open, and takes it back afterwards.
+
 ## Situations it handles
 
 | Situation                                                       | What happens                                                                               |
@@ -114,7 +120,10 @@ What starts by itself isn't tested either, because the preview is started by han
 | A rule or content that is not in Studio                         | You are asked: make it now, do without it, or stop                                         |
 | A preview ended by another window or tab                        | Played again from the start, twice at most                                                 |
 | Screens that are only drawn, with no elements                   | **NEEDS YOU**: there is nothing a selector could name                                      |
+| A frame that a portal names anew on each visit                  | Named by what lasts, on Studio's own screen, for every step in it                          |
+| A step in a frame that Studio's preview calls missing too soon  | The preview is started again, and nothing in the step is changed                           |
 | Studio dropping the first pick, or a session that ends          | Tried again, or you are asked to sign in                                                   |
+| Studio taking no other pick for a while in some nested frames   | The tool waits, and saves and checks in that time (`timing.pickHoldSeconds`)               |
 
 ## Safety
 

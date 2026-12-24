@@ -32,6 +32,15 @@ export const isVolatileValue = (value: string, profile: AppProfile): boolean =>
   !patterns(profile.steadyValues).some(pattern => pattern.test(value)) &&
   [...VOLATILE, ...patterns(profile.volatileValues)].some(pattern => pattern.test(value))
 
+/** Portals number their frames, often in letters and digits. A code like tccom100 has its digits at the end. */
+const FRAME_NUMBER = /(?:^|[^a-z0-9])(?=[a-z0-9]*\d[a-z])[a-z0-9]{8,}(?:$|[^a-z0-9])/i
+
+/** Whether the name of a frame, as a selector has it, can be another one after the page has loaded again. */
+export const isPassingFrame = (selector: string): boolean =>
+  [...selector.matchAll(/"((?:[^"\\]|\\.)*)"|[#.]([\w-]+)/g)]
+    .map(([, quoted, bare]) => quoted ?? bare ?? '')
+    .some(value => [...VOLATILE, FRAME_NUMBER].some(pattern => pattern.test(value)))
+
 export const isPassingClass = (name: string, profile: AppProfile): boolean =>
   STATE_CLASS.test(name) || patterns(profile.stateClasses).some(p => p.test(name))
 

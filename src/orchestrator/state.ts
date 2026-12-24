@@ -117,6 +117,11 @@ export class RunState {
   private sourceId: string | null
   /** Whether steps are being made, not played. */
   isAuthoring = false
+  /**
+   * A preview in Studio starts at the last step with an entry rule, whether the rule holds or not. So these
+   * rules are kept back until everything has been played.
+   */
+  keepsEntryRules = true
   /** The step being worked on. */
   currentId: string | null = null
   /** Captured steps that belong to another control, whose screen is gone. The preview gets there again. */

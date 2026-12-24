@@ -8,7 +8,7 @@ import { AuthoringError, StoppedError, type CheckResult } from '../core/types.js
 import { poll } from '../core/wait.js'
 import type { PreviewSign } from '../studio/driver.js'
 import { applyCorrections, retarget } from './apply.js'
-import { commit } from './commit.js'
+import { commit, keepEntryRules } from './commit.js'
 import type { HumanQuestion } from './human.js'
 import { CORRECTED, firstLine, isRetriable, type RunState } from './state.js'
 import { decide, rank, sameControl } from './target.js'
@@ -21,6 +21,11 @@ const IN_SIGHT = 6
 const REPLAYS = 2
 /** How much longer than for any other step Apty may take, because it waits for the rule of a branch. */
 const FOR_A_RULE = 10_000
+/**
+ * How often a step may be missing for no reason of its own. When a preview starts, Studio's parts in the frames need
+ * a while to find each other, and that can be longer than it waits for an element. A new start finds them ready.
+ */
+const LATE_STARTS = 2
 
 /** What was wrong in a play, and what can be done about it before the next one. */
 type Trouble =
@@ -208,6 +213,12 @@ class Preview {
       }
       const index = arrival ? arrival.index : expected
       const step = steps[index]!
+      if (arrival?.kind === 'broken' && (await this.wasLate(step.id))) {
+        if (at >= 0) throw new Interrupted('Studio was not ready in time for a frame.')
+        // Nothing was pressed yet, so this is still a fresh start.
+        await studio.startPreview()
+        continue
+      }
       if (arrival?.kind !== 'step') return this.notArrived(index, arrival?.kind === 'broken')
       triggerWorked()
       const passed = this.noteWay(ways, index, `"${step.name}"`)
@@ -275,6 +286,13 @@ class Preview {
     }
   }
 
+  /** Whether a step that Studio calls missing is there all the same, in a frame, and is worth another start. */
+  private async wasLate(stepId: string): Promise<boolean> {
+    if (!this.run.record(stepId).selection?.framePath.length) return false
+    const { target, problem } = await this.targetOf(stepId)
+    return target !== null && problem === null && this.repairs.mayStartAgain(stepId)
+  }
+
   private async notArrived(index: number, isBroken: boolean): Promise<Trouble> {
     const stepId = this.run.captured[index]!
     const why = isBroken
@@ -306,15 +324,10 @@ class Preview {
   }
 
   private passOver(from: number, to: number, passed: ReadonlySet<string>): void {
-    const isEntry = from === 0 && Boolean(this.steps()[to]?.settings.entryRule)
     for (const id of this.run.captured.slice(from, to)) {
       if (passed.has(id)) continue
       const why =
-        passed.size > 0
-          ? 'A branch led past this step'
-          : isEntry
-            ? 'The workflow started at a later step'
-            : 'It is optional and its control did not come up'
+        passed.size > 0 ? 'A branch led past this step' : 'It is optional and its control did not come up'
       this.run.check(id, [result('not-tested', `${why}, so it was not played.`)])
     }
   }
@@ -484,8 +497,16 @@ class Preview {
 class Repairs {
   private readonly selectors = new Map<string, Set<string>>()
   private readonly sides = new Map<string, number>()
+  private readonly starts = new Map<string, number>()
+  private readonly renamed = new Set<string>()
 
   constructor(private readonly run: RunState) {}
+
+  mayStartAgain(stepId: string): boolean {
+    const count = this.starts.get(stepId) ?? 0
+    this.starts.set(stepId, count + 1)
+    return count < LATE_STARTS
+  }
 
   /** Returns whether playing again can have another result. */
   async attempt(trouble: Trouble): Promise<boolean> {
@@ -501,16 +522,44 @@ class Repairs {
       return true
     }
     if (trouble.kind === 'hidden-balloon') return this.show(stepId)
+    if (trouble.kind === 'element' && trouble.target && (await this.renameFrames(stepId, trouble.target)))
+      return true
     const better =
       trouble.kind === 'look-alike'
         ? trouble.better
         : trouble.target && (await this.better(stepId, trouble.target))
     if (!better) return false
     this.selectors.get(stepId)?.add(better.selection.selector)
-    await studio.editSelector(order, better.selection.selector)
+    await studio.editSelection(order, { selector: better.selection.selector })
     const stored = await run.save()
     run.record(stepId).selection = stored.steps[order - 1]?.selection ?? null
     run.repaired(stepId, 'Its selector was replaced after the preview.')
+    return true
+  }
+
+  /**
+   * After the page has loaded again, a frame can have another name than the one Studio stored. Then no selector for the
+   * element helps. All steps in that frame have the same path, so they are put right together.
+   */
+  private async renameFrames(stepId: string, target: Target): Promise<boolean> {
+    const { run } = this
+    const { app, studio } = run.context
+    const { selection } = run.record(stepId)
+    if (!selection || this.renamed.has(stepId)) return false
+    if ((await app.lookUp(selection)).frames > 0) return false
+    const framePath = await app.frames.path(target.frame)
+    const key = selection.framePath.join('\n')
+    if (framePath.length !== selection.framePath.length || framePath.join('\n') === key) return false
+    const ids = run.captured.filter(id => run.record(id).selection?.framePath.join('\n') === key)
+    for (const id of ids) {
+      this.renamed.add(id)
+      await studio.editSelection(run.captured.indexOf(id) + 1, { framePath })
+    }
+    const stored = await run.save()
+    for (const id of ids) {
+      run.record(id).selection = stored.steps[run.captured.indexOf(id)]?.selection ?? null
+      run.repaired(id, 'The frame in its selector was replaced after the preview.')
+    }
     return true
   }
 
@@ -573,7 +622,9 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
     listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})`)
     let count = 0
     await run.attempt(first, 'The draft could not be opened again', async () => {
-      count = (await run.reopen()).steps.length
+      const stored = await run.reopen()
+      count = stored.steps.length
+      if (count === run.captured.length) await keepEntryRules(run, stored)
     })
     if (count !== run.captured.length)
       throw new AuthoringError(`The saved draft has ${count} steps, not ${run.captured.length}.`)

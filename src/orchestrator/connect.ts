@@ -61,6 +61,7 @@ export async function connect<Driver extends StudioDriver>(
       ...DEFAULT_STUDIO_TIMING,
       screen: config.timing.studioSeconds * 1000,
       save: config.timing.saveSeconds * 1000,
+      pickHold: config.timing.pickHoldSeconds * 1000,
     },
     signal,
     control,

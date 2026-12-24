@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkBranch, checkMessage, checkSaved } from '../../src/checker/saved.js'
-import { reviewSelection, type SelectionFacts } from '../../src/checker/selection.js'
+import { lastingPath, reviewPath, reviewSelection, type SelectionFacts } from '../../src/checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../../src/checker/trigger.js'
 import { SettingsSchema, STUDIO_DEFAULTS } from '../../src/core/settings.js'
 import type { LookupResult, WatchedEvents } from '../../src/core/types.js'
@@ -28,6 +28,48 @@ const review = (results: LookupResult[], changes: Partial<SelectionFacts> = {}) 
   })
   return Object.fromEntries(checks.map(({ name, status }) => [name, status]))
 }
+
+describe('the frames around an element', () => {
+  const PASSING = 'iframe[id="frame-6mvy5rxpyqt"]'
+  const review = (status: 'pass' | 'fail') => ({
+    passed: status === 'pass',
+    checks: [{ name: 'right-place' as const, status, detail: '' }],
+  })
+  const placeOf = (stored: string[], own: string[]) => {
+    const { passed, checks } = reviewPath(review('pass'), stored, own)
+    return { passed, status: checks[0]!.status }
+  }
+
+  it.each([
+    PASSING,
+    'iframe[id="frame-w2xalpykig9"]',
+    'iframe[id="12345678"]',
+    '#app_0b1c2d3e4f5a6b7c',
+    'iframe[id="fafe-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"]',
+  ])('takes %s for a name that changes', name => {
+    expect(lastingPath([name], ['[name="app"]'])).toEqual({ path: ['[name="app"]'], isPassing: false })
+  })
+
+  it.each(['[name="ln_app"]', 'iframe', 'iframe[id="tccom100"]', '[name="GlobalWrapper"]', '#frameContent'])(
+    'leaves %s as it is',
+    name => {
+      expect(lastingPath([name], ['[title="Other"]'])).toEqual({ path: [name], isPassing: false })
+    },
+  )
+
+  it('fails a name that changes when there is a better one, and only then', () => {
+    expect(placeOf([PASSING, 'iframe'], ['[name="ln_app"]', '[name="servlet"]'])).toEqual({
+      passed: false,
+      status: 'fail',
+    })
+    expect(placeOf([PASSING], [PASSING])).toEqual({ passed: true, status: 'caution' })
+    expect(placeOf(['[name="ln_app"]'], ['[title="LN"]'])).toEqual({ passed: true, status: 'pass' })
+  })
+
+  it('never turns a failed place into a better one', () => {
+    expect(reviewPath(review('fail'), [PASSING], [PASSING])).toEqual(review('fail'))
+  })
+})
 
 describe('reviewSelection', () => {
   it('passes a single match on the right element', () => {

@@ -12,6 +12,9 @@ export type BranchWay =
 
 /** The drawing of the workflow: its steps, messages and branches. */
 export class Drawing extends StepForm {
+  /** Whether Studio may still be busy with the last save. */
+  protected hasSaved = false
+
   /** Steps and messages. Branches are no cards, although they count in Studio's numbers. */
   stepCount(): Promise<number> {
     return this.at(MARKERS.workflow.step).count()
@@ -28,14 +31,35 @@ export class Drawing extends StepForm {
     return this.at(MARKERS.workflow.branch).count()
   }
 
+  /**
+   * The answer to a save takes the place of what is on the screen, and a change made just before that is lost.
+   * After a pause, Studio also compares the two, and until then it takes the draft for one with changes.
+   */
+  protected async letSaveSettle(): Promise<void> {
+    if (!this.hasSaved) return
+    this.hasSaved = false
+    const save = this.shown(MARKERS.workflow.save)
+    let greySince = 0
+    await poll(
+      async () => {
+        if (!(await save.isVisible())) return true
+        if (await save.isEnabled()) greySince = 0
+        else greySince ||= Date.now()
+        return greySince > 0 && Date.now() - greySince > 500
+      },
+      { timeout: 5_000, interval: 50, signal: this.signal },
+    )
+  }
+
   protected async showCanvas(balloons = false): Promise<void> {
     await this.bringToFront(this.popup)
+    await this.letSaveSettle()
     if (await this.isShown(MARKERS.workflow.stepDone)) await this.closeStep()
     if (!(await this.isShown(MARKERS.workflow.canvas))) await this.click(MARKERS.form.back)
     await this.until('the workflow drawing is open', () => this.isShown(MARKERS.workflow.canvas))
     const input = this.input(MARKERS.workflow.balloons)
     if ((await input.count()) > 0 && (await input.isChecked()) !== balloons)
-      await input.click({ timeout: this.timing.action, force: true })
+      await input.click({ timeout: this.timing.action })
   }
 
   protected stepCard(order: number): Locator {
@@ -86,8 +110,11 @@ export class Drawing extends StepForm {
     )
   }
 
-  /** Opens the menu between two steps: `index` steps stand above it. Without one, it is the last place. */
-  protected async openPlus(index: number | null, item: string): Promise<void> {
+  /**
+   * Opens the menu between two steps, until `item` is in sight: `index` steps stand above it. Without one, it is
+   * the last place. Studio draws anew after a change, and a menu that opened just before that is gone again.
+   */
+  protected async openPlusMenu(index: number | null, item: string): Promise<Locator> {
     await this.showCanvas()
     const entry = this.at(item)
     const opened = await poll(
@@ -95,12 +122,16 @@ export class Drawing extends StepForm {
         const places = await this.fromTheTop(this.at(MARKERS.workflow.plus))
         const place = index === null ? places.at(-1) : places[index]
         if (place && !(await entry.isVisible())) await place.click({ timeout: 3_000 }).catch(() => undefined)
-        return poll(() => entry.isVisible(), { timeout: 2_000, signal: this.signal })
+        return poll(() => entry.isVisible(), { timeout: 1_000, interval: 50, signal: this.signal })
       },
       { timeout: this.timing.screen, interval: 300, signal: this.signal },
     )
     if (!opened) throw new AuthoringError('Studio offers no place to add the next step.')
-    await entry.click({ timeout: this.timing.action })
+    return entry
+  }
+
+  protected async openPlus(index: number | null, item: string): Promise<void> {
+    await (await this.openPlusMenu(index, item)).click({ timeout: this.timing.action })
   }
 
   /** Puts a balloon without a control in as number `order`. What it says is entered afterwards. */

@@ -158,7 +158,7 @@ export class StepForm extends StudioWindow {
   private async setSwitch(marker: string, on: boolean, usual: boolean, what: string): Promise<boolean> {
     const input = this.input(marker)
     if (!(await this.offers(input, on === usual, what)) || (await input.isChecked()) === on) return false
-    await input.setChecked(on, { timeout: this.timing.action, force: true })
+    await input.setChecked(on, { timeout: this.timing.action })
     return true
   }
 
@@ -190,7 +190,7 @@ export class StepForm extends StudioWindow {
     const kind = this.popup.getByRole('radio', { name: HIGHLIGHT_LABELS[highlight], exact: true })
     await this.until('the kinds of highlight are shown', async () => (await kind.count()) > 0)
     if (!(await kind.isChecked())) {
-      await kind.check({ timeout: this.timing.action, force: true })
+      await kind.check({ timeout: this.timing.action })
       changed = true
     }
     // The screen around a control in focus goes dark. There is no colour to it.
@@ -208,7 +208,7 @@ export class StepForm extends StudioWindow {
     const auto = this.input(MARKERS.position.auto)
     if (!side) return this.setSwitch(MARKERS.position.auto, true, true, 'placing the balloon by itself')
     const wasAuto = await auto.isChecked({ timeout: this.timing.action })
-    if (wasAuto) await auto.setChecked(false, { timeout: this.timing.action, force: true })
+    if (wasAuto) await auto.setChecked(false, { timeout: this.timing.action })
     const dot = this.at(MARKERS.position.dot(side))
     if ((await dot.count()) === 0 && (await this.isShown(MARKERS.position.preset)))
       await this.click(MARKERS.position.preset)
