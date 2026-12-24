@@ -275,6 +275,35 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
   return { label: '', source: 'none' }
 }
 
+const LOOKUP = /zoom|look-?up|search|browse|find|magnif/i
+const NAMES = ['id', 'class', 'title', 'aria-label', 'name', 'src', 'href', 'data-icon']
+/** Whether a part of the page calls itself a lookup. A button's picture often is the only one to say so. */
+const saysLookup = (part: Element): boolean =>
+  !isField(part) && NAMES.some(name => LOOKUP.test(part.getAttribute(name) ?? ''))
+
+/**
+ * The label of the field a lookup button belongs to. A button with a name of its own, such as "Save", belongs
+ * to no field, and one without any only where the field has no lookup button that says what it is.
+ */
+function besideOf(
+  element: Element,
+  { kind, label }: { kind: ElementKind; label: string },
+  profile: AppProfile,
+) {
+  if (!['button', 'link', 'other'].includes(kind) || isField(element)) return ''
+  const says = [element, ...element.querySelectorAll('*')].some(saysLookup)
+  if (label && !says) return ''
+  let holder = element.parentElement
+  for (let level = 0; holder && level < 3; level++, holder = holder.parentElement) {
+    if (holdsSeveralFields(holder)) return ''
+    const field = holder.querySelector('input:not([type="hidden"]), select, textarea')
+    if (!field) continue
+    const isMeant = says || ![...holder.querySelectorAll('*')].some(saysLookup)
+    return isMeant ? labelOf(field, profile).label : ''
+  }
+  return ''
+}
+
 const SECTION =
   'fieldset, [role="group"], [role="region"], [role="dialog"], [role="alertdialog"], [role="tabpanel"], [role="toolbar"], [role="navigation"], nav, section, form, article, aside, dialog, table, [role="grid"], .panel, .card, .group-box, .GroupBox, .WindowBase'
 
@@ -545,6 +574,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     row !== null && element !== row && element.matches('button, [role="button"]') && found.source !== 'text'
   const isRecordData = holdsRecord && !ownControl
   const column = isRecordData ? columnOf(element) : ''
+  const label = isRecordData ? (element === row ? 'a row of the list' : column) : found.label
   let shadowDepth = 0
   let behindClosedShadow = false
   for (let root = element.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
@@ -557,8 +587,9 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     type: element instanceof HTMLInputElement ? element.type : '',
     role: element.getAttribute('role') ?? '',
     kind,
-    label: isRecordData ? (element === row ? 'a row of the list' : column) : found.label,
+    label,
     labelSource: isRecordData ? 'list column (contents withheld)' : found.source,
+    beside: isRecordData ? '' : besideOf(element, { kind, label }, profile),
     section: sectionOf(element),
     menuPath: menuPathOf(element, profile),
     code: codeOf(element, profile),

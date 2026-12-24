@@ -59,6 +59,23 @@ it('takes a menu row that is drawn as a box in a box for one control, and two ro
   expect(best.map(([first]) => first?.selector)).toEqual(['[id="node-one"]', '[id="node-two"]'])
 })
 
+it('knows which field a lookup button belongs to, and that "Save" belongs to none', async () => {
+  const app = await open(browser, `${apps.outer}/awkward`)
+  await app.page.evaluate(() => {
+    const field = (name: string, buttons: string) =>
+      `<div><label for="f-${name}">${name}</label><span><input id="f-${name}">${buttons}</span></div>`
+    document.body.innerHTML = `<main>${[
+      field('Address', '<button title="Zoom">?</button><button title="Clear">x</button>'),
+      field('Contact', '<button><i class="icon-search"></i></button><button><i class="icon-x"></i></button>'),
+      field('Phone', '<button><i class="icon-7"></i></button>'),
+      field('Remark', '<button>Save</button>'),
+    ].join('')}<button title="Search">?</button></main>`
+  })
+  await app.settle()
+  const buttons = (await app.inventory()).filter(({ info }) => info.kind === 'button')
+  expect(buttons.map(({ info }) => info.beside)).toEqual(['Address', '', 'Contact', '', 'Phone', '', ''])
+})
+
 describe('what pressing something would do', () => {
   it('sees through withheld record labels, and takes record names for names', async () => {
     const app = await open(browser, `${apps.outer}/awkward`)

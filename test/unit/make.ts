@@ -10,6 +10,7 @@ export const info = (changes: Partial<ElementInfo> = {}): ElementInfo => ({
   kind: 'button',
   label: 'New',
   labelSource: 'text',
+  beside: '',
   section: '',
   menuPath: [],
   code: null,

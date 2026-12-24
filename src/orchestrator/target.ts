@@ -43,6 +43,14 @@ const samePath = (wanted: string[], found: string[]): boolean => {
 const isFilter = (step: PlanStep): boolean =>
   step.kind === 'filter' || /\bfilter\b/i.test(`${step.label} ${step.section ?? ''}`)
 
+const LOOKUP_WORDS = /\b(zoom|look ?up|search|browse|magnif\w+|glass|button|icon)\b/g
+
+/** How well a step's label names the field a lookup button belongs to. */
+const matchBeside = ({ action, label }: PlanStep, { beside }: ElementInfo): number =>
+  action === 'click' && beside ? similarity(normalise(label).replace(LOOKUP_WORDS, ''), beside) : 0
+/** A control that carries the name itself comes before a button beside a field of that name. */
+const BESIDE = 0.95
+
 /** Orders what is on the screen by how well it fits a step. Uses no AI. */
 export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) => ElementInfo): Ranked<T>[] {
   const wantsFilter = isFilter(step)
@@ -56,10 +64,11 @@ export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) =
     if ((info.kind === 'filter') !== wantsFilter) continue
     if (info.isRecordData && !wantsRecord) continue
     const found = info.kind === 'filter' ? info.label.replace(/\bfilter\b/i, '') : info.label
-    const match = info.code && normalise(info.code) === normalise(step.label) ? 1 : similarity(label, found)
-    if (match === 0) continue
-    let score = match
-    let exact = match === 1
+    const own = info.code && normalise(info.code) === normalise(step.label) ? 1 : similarity(label, found)
+    const beside = matchBeside(step, info)
+    let score = Math.max(own, beside * BESIDE)
+    if (score === 0) continue
+    let exact = own === 1 || beside === 1
     if (step.menuPath.length > 0) {
       if (info.menuPath.length > 0 && !samePath(step.menuPath, info.menuPath)) continue
       if (info.kind !== 'menu-item') score -= 0.15
@@ -72,7 +81,7 @@ export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) =
       score += place * 0.2 - 0.1
       if (place < 0.6) exact = false
     }
-    if (step.kind && step.kind !== info.kind) score -= 0.05
+    if (step.kind && step.kind !== info.kind) score -= 0.1
     if (!info.enabled) score -= 0.02
     ranked.push({ item, info, score, exact })
   }
@@ -110,6 +119,10 @@ export function agrees<T>(ranked: readonly Ranked<T>[], picked: T): boolean {
   if (!first || first.item !== picked || first.score < 0.55) return false
   return !second || first.score - second.score >= 0.1
 }
+
+/** Whether a control has anything to do with a step's label at all. */
+export const resembles = (step: PlanStep, info: ElementInfo): boolean =>
+  similarity(step.label, info.label) > 0 || matchBeside(step, info) > 0
 
 /** Whether an element found again later is still the control a step was made for. Record data has no label. */
 export const sameControl = (

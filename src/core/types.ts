@@ -95,6 +95,8 @@ export interface ElementInfo {
   label: string
   /** Where the label came from, so a guess (a nearby text) can be told from a real label. */
   labelSource: string
+  /** For a button that belongs to a field, such as the magnifying glass beside it: the label of that field. */
+  beside: string
   section: string
   menuPath: string[]
   code: string | null

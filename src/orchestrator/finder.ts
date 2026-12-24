@@ -4,7 +4,7 @@ import type { Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
 import { AuthoringError, StoppedError, type ElementInfo } from '../core/types.js'
-import { fits, agrees, decide, MAX_CANDIDATES, rank, type Ranked } from './target.js'
+import { agrees, decide, fits, MAX_CANDIDATES, rank, resembles, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
 
 export interface Found {
@@ -31,7 +31,8 @@ export interface FinderDeps {
 
 export const place = ({ info }: Target): string =>
   [
-    `${info.kind} "${info.label}"`,
+    info.label ? `${info.kind} "${info.label}"` : info.kind,
+    info.beside && `beside "${info.beside}"`,
     info.section && `in ${info.section}`,
     info.menuPath.length > 0 && `under ${info.menuPath.join(' > ')}`,
   ]
@@ -42,7 +43,10 @@ export const place = ({ info }: Target): string =>
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {
   const others = wanted.filter(
     item =>
-      !offered.includes(item) && item.info.label && !item.info.isRecordData && fits(step.action, item.info),
+      !offered.includes(item) &&
+      (item.info.label || item.info.beside) &&
+      !item.info.isRecordData &&
+      fits(step.action, item.info),
   )
   return [...offered, ...others].slice(0, MAX_CANDIDATES)
 }
@@ -174,9 +178,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
     }
 
     const { main } = await app.screen()
-    const listed = offered
-      .filter(item => item === suggestion || similarity(step.label, item.info.label) > 0)
-      .slice(0, 6)
+    const listed = offered.filter(item => item === suggestion || resembles(step, item.info)).slice(0, 6)
     const options = optionsFor(listed, suggestion, await app.mark(listed))
     const why = main.summary.passwordField
       ? 'The application asks for a sign-in. Sign in, then choose "Look again".'

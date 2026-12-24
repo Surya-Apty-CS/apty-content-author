@@ -48,6 +48,33 @@ describe('choosing a control without AI', () => {
     expect(decided(step, [filter]).kind).toBe('nothing')
   })
 
+  it('takes the field a lookup button stands beside for its name', () => {
+    const items = [
+      info({ id: 1, label: 'Zoom', beside: 'Address' }),
+      info({ id: 2, label: 'Zoom', beside: 'Contact' }),
+      info({ id: 3, label: 'Address', kind: 'text' }),
+    ]
+    for (const label of ['Address', 'Address lookup', 'magnifying glass next to Address'])
+      expect(decided(planStep({ label }), items).kind).toBe(label.includes('next') ? 'unsure' : 'certain')
+    expect(decided(planStep({ label: 'Address' }), items)).toEqual({ kind: 'certain', item: items[0] })
+    expect(decided(planStep({ label: 'Address', action: 'type' }), items)).toMatchObject({ item: items[2] })
+  })
+
+  it('prefers what carries the name itself, unless the plan speaks of a button', () => {
+    const tab = info({ id: 1, label: 'Address', kind: 'tab' })
+    const lookup = info({ id: 2, label: 'Zoom', beside: 'Address' })
+    for (const items of [
+      [tab, lookup],
+      [lookup, tab],
+    ]) {
+      expect(decided(planStep({ label: 'Address' }), items)).toEqual({ kind: 'certain', item: tab })
+      expect(decided(planStep({ label: 'Address', kind: 'button' }), items)).toEqual({
+        kind: 'certain',
+        item: lookup,
+      })
+    }
+  })
+
   it('never types into a button or clicks a record nobody asked for', () => {
     expect(decided(planStep({ action: 'type' }), [info()]).kind).toBe('nothing')
     expect(decided(planStep(), [info({ isRecordData: true })]).kind).toBe('nothing')
