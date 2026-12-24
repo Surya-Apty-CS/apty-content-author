@@ -47,6 +47,8 @@ export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_0
 
 /** A screen on which nothing has moved for this long is not about to show something new. */
 const STILL = 5_000
+/** How long a list may be scrolled through for one thing. */
+const SCROLLING = 40_000
 
 export interface LiveOptions {
   control: RunControl
@@ -236,16 +238,21 @@ export class AppScreen {
   /**
    * Looks for something with this label, scrolling lists that only draw the rows in view. Everything seen on
    * the way is returned, so that the caller chooses from the whole list and not from its last page.
-   * `isEnough` says what else ends the search, because a record never carries a label of its own.
+   * `isEnough` ends the search in place of the label, because a record never carries one of its own.
    */
   async inventoryWith(
     label: string,
-    { scroll = true, timeout = 0, isEnough = async () => false }: Search = {},
+    { scroll = true, timeout = 0, isEnough }: Search = {},
   ): Promise<Target[]> {
     const looksRight = async (items: Target[]): Promise<boolean> =>
-      items.some(
-        ({ info }) => similarity(label, info.label) >= 0.6 || normalise(info.code ?? '') === normalise(label),
-      ) || isEnough(items)
+      isEnough
+        ? isEnough(items)
+        : items.some(
+            ({ info }) =>
+              similarity(label, info.label) >= 0.6 || normalise(info.code ?? '') === normalise(label),
+          )
+    // Whoever allows more time for a slow application means this wait, too.
+    const still = Math.max(STILL, timeout / 3)
     let seenAt = { version: -1, time: 0 }
     let changedAt = Date.now()
     const inPlace = await poll(
@@ -256,27 +263,46 @@ export class AppScreen {
         else if (Date.now() - seenAt.time < 1_000) return null
         seenAt = { version: this.version, time: Date.now() }
         const items = await this.inventory()
-        return (await looksRight(items)) || Date.now() - changedAt > STILL ? items : null
+        if (await looksRight(items)) return items
+        if (Date.now() - changedAt <= still) return null
+        if (!(await this.isLoading())) return items
+        changedAt = Date.now()
+        return null
       },
       { timeout, interval: 250, signal: this.signal },
     )
     if (inPlace && (await looksRight(inPlace))) return inPlace
     const seen = inPlace ?? (await this.inventory())
     if (!scroll) return seen
-    await this.scrollLists('start')
-    for (let page = 0; page < 25; page++) {
-      await sleep(120, this.signal)
+    const deadline = Date.now() + SCROLLING
+    let isAtEnd = !(await this.scrollLists('start'))
+    let samePages = 0
+    while (Date.now() < deadline) {
       const items = await this.inventory()
       if (await looksRight(items)) return items
-      if (!(await this.scrollLists('next'))) break
+      // Rows that did not change on several pages are all there already, and the end is all that can bring more.
+      const hasMoved = await this.scrollLists(samePages < 3 ? 'next' : 'end')
+      if (!hasMoved && isAtEnd) break
+      isAtEnd = !hasMoved
+      const { version } = this
+      // Some lists fetch their next rows only now, and more of them only at their end.
+      await this.nextChange(isAtEnd ? 1_500 : this.timing.quiet)
+      await this.settle(2_000)
+      samePages = version === this.version ? samePages + 1 : 0
     }
     await this.scrollLists('start')
     return seen
   }
 
-  private async scrollLists(direction: 'start' | 'next'): Promise<boolean> {
+  private async scrollLists(direction: 'start' | 'next' | 'end'): Promise<boolean> {
     const moved = await this.inShown(frame => this.frames.call(frame, 'scrollList', direction))
     return moved.some(({ answer }) => answer)
+  }
+
+  /** Whether a frame shows a loading sign, or is too busy to answer. */
+  private async isLoading(): Promise<boolean> {
+    const pulses = await this.inShown(frame => this.look(frame))
+    return pulses.some(({ answer }) => !answer || answer.busy)
   }
 
   state(target: Target): Promise<ElementState> {

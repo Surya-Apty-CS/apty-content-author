@@ -27,12 +27,16 @@ pick, and takes no other pick for a while in frames within frames of another sit
   when the run is resumed
 - A person pressing Save in the middle, in the first pass and in the preview; a person who does not want to press it
 - Made-up values, also one that the application refuses; lookup buttons known only by the field beside them; a record in a
-  list, named with and without saying that it is one
+  list, named with and without saying that it is one, below a record with a longer name, and in a list that draws or fetches
+  its rows only while it is scrolled
 - A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview if asked to
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
+- Stopping in the middle of a correction: it is carried out when the run is resumed, and what was seen before it no longer counts
+- A step that is said to be about another control which is not there: it does not pass on the old one
+- A final button that the person presses before being asked, while the draft is being saved or the text is being read
 - Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
   draft
 - A step that cannot be carried out in the preview, which must not count as passed
@@ -48,7 +52,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
   entry points put in after the preview, also when a run is resumed; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
-- Ctrl+C and closing the terminal window in the middle of a run
+- Ctrl+C and closing the terminal window in the middle of a run, the latter with a real shell in a real terminal
 - Ctrl+C in `doctor --live` and `inspect`, asked or not; text pasted while nothing is asked is not taken for an answer
 
 **Working together**
@@ -68,13 +72,13 @@ pick, and takes no other pick for a while in frames within frames of another sit
 **The AI providers**
 
 - All five, against a local server that answers in their form
-- An answer that takes too long, an answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
+- An answer that takes too long, one that breaks off in the middle, an answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
 
 **Documents, rules and the setup**
 
 - Word with numbered lists and tables, a PDF that a browser printed, Excel with dates, formulas and joined cells, PowerPoint, OpenDocument, rich text, CSV and
   web pages; 13 files made by LibreOffice and three other programs were read by hand as well, but none from Microsoft Office itself
-- Hidden words, rows, sheets and slides, files that unpack to far more than they seem, and files with the wrong ending
+- Hidden words, rows, sheets, slides and text boxes, files that unpack to far more than they seem, and files with the wrong ending
 - Rules for all steps, for a kind of control, for one label and for the last step, in a run from start to end; rules that
   cannot be carried out, and rules that ask for something forbidden
 - The guided setup with wrong answers and a pasted key; choosing the application from Studio's list; allowing a second address

@@ -104,7 +104,7 @@ export interface PageAgent {
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
   framed(boxes: ReadonlyArray<PointerPlace['box']>): void
-  scrollList(direction: 'start' | 'next'): boolean
+  scrollList(direction: 'start' | 'next' | 'end'): boolean
   /** Whether anything had to move. */
   scrollIntoView(id: number): boolean
   frameMatches(element: Element, selector: string): boolean
@@ -479,16 +479,27 @@ function createAgent(): PageAgent {
 
     recordsWith(ids, expected) {
       const wanted = normalise(expected)
+      const current = profile()
       const found: Array<{ element: Element; id: number; whole: boolean }> = []
       for (const id of wanted ? ids : []) {
         const element = elementOf(id)
         if (!element || found.some(outer => contains(outer.element, element))) continue
         const says = (part: Element) =>
           normalise(isField(part) ? (part as HTMLInputElement).value : visibleText(part, { limit: 4_000 }))
-        const parts = [element, ...element.querySelectorAll('td, [role="gridcell"], [role="cell"], input')]
-        const whole = parts.some(part => says(part) === wanted)
+        const text = says(element)
         // In whole words, because "BP10" is not "BP100".
-        if (whole || ` ${says(element)} `.includes(` ${wanted} `)) found.push({ element, id, whole })
+        const isPart = ` ${text} `.includes(` ${wanted} `)
+        const isRow = kindOf(element, current) === 'row'
+        // One column says it, and not just any part: a search result marks what was looked for.
+        const isColumn = (part: Element) =>
+          part.matches('td, [role="gridcell"], [role="cell"]') ||
+          (isRow && part.parentElement === element) ||
+          kindOf(part, current) === 'cell'
+        const whole =
+          text === wanted ||
+          [...element.querySelectorAll('input')].some(field => says(field) === wanted) ||
+          (isPart && [...element.querySelectorAll('*')].some(part => isColumn(part) && says(part) === wanted))
+        if (whole || isPart) found.push({ element, id, whole })
       }
       return found.map(({ id, whole }) => ({ id, whole }))
     },
@@ -518,6 +529,7 @@ function createAgent(): PageAgent {
       for (const element of scrollers()) {
         const before = element.scrollTop
         if (direction === 'start') element.scrollTop = 0
+        else if (direction === 'end') element.scrollTop = element.scrollHeight
         else element.scrollTop += Math.max(40, element.clientHeight * 0.8)
         moved ||= Math.abs(element.scrollTop - before) > 1
       }

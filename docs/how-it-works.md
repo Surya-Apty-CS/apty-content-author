@@ -144,7 +144,9 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 | IDs that change on each visit                                   | Never used. The steady part is used where a profile knows it                               |
 | Addresses that do not change with the screen (LN)               | Screens are told apart by session code, title and content                                  |
 | Menus that only exist while open or hovered                     | Captured while they are held open                                                          |
-| Long lists that draw only visible rows                          | Scrolled until the row is there                                                            |
+| Long lists that draw only visible rows                          | Scrolled until the row is there, for 40 seconds at most; rows may be fetched on the way    |
+| A record that says more than its name in the text               | Used only after a question, and only when no record in the list says exactly that          |
+| An application that is slow                                     | Waited for up to `timing.findSeconds`, and not given up while it shows that it is loading  |
 | Hidden copies of a screen                                       | Told apart from the visible one                                                            |
 | Two controls with one name, or a grid filter named like a field | Told apart by section, path and kind; otherwise asked                                      |
 | Unexpected dialogs and new tabs                                 | Reported, and never confirmed for you                                                      |
@@ -169,7 +171,8 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 - One exception, off by default: with `allowSave: "once"`, you can allow one press of a plain Save. The permission is for
   that button at that moment, is used up before the press, and stays used up when the run is resumed.
 - If steps come after a final button, the person is asked to press it. The tool watches the button, but `leaveToPerson` has
-  no way to press it. In that time, what the person does in the application is not taken for a take-over.
+  no way to press it. In that time, what the person does in the application is not taken for a take-over. If the button is
+  gone before anybody was asked, the question is whether it was pressed.
 - Without `--check`, nobody approves the steps beforehand. What protects the test system then is all of the above and below:
   each step must be asked for by the text, final buttons are left to the person, doubtful ones are asked about, and
   nothing is done outside of the allowed addresses.
@@ -179,10 +182,10 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 - The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
   in a frame of a host that nobody allowed. A person is asked about each new host of the application, once. A frame without an address
   counts to the page around it only if the browser lets that page reach into it.
-- What a reader of a document would not see is not read either: hidden words, rows, sheets and slides. You see the text
-  before it goes to the AI.
+- What a reader of a document would not see is not read either: hidden words, rows, sheets, slides and text boxes. On the
+  first page of the panel you see the text before it goes to the AI. A document named on the command line goes there at once.
 - The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets no field values,
-  no records and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
+  no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.
 - The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`

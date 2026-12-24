@@ -170,13 +170,12 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
   let outdated = 0
   for (let attempt = 0; ; attempt++) {
     await app.settle()
-    const items = await app.inventoryWith(step.label, {
-      timeout: attempt === 0 ? deps.timeout : 2_000,
-      isEnough: async found => isRecord(step) && (await narrowRecords(step, found, app)).length > 0,
-    })
+    const timeout = attempt === 0 ? deps.timeout : 2_000
+    const { items, isPart } = await look(step, app, timeout)
     const wanted = await narrowRecords(step, items, app)
     const ranked = rank(step, wanted, ({ info }) => info)
     let decision = decide(ranked)
+    if (decision.kind === 'certain' && isPart) decision = { kind: 'unsure', items: [decision.item] }
     if (decision.kind === 'certain') return { target: decision.item, how: 'exact label' }
     if (decision.kind !== 'twins') {
       const records = await recordsNamed(step, items, app)
@@ -214,7 +213,9 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
         : decision.kind === 'twins'
           ? `${listed.length} controls fit equally well.`
           : listed.length > 0
-            ? 'Nothing carries exactly this label.'
+            ? isPart
+              ? 'No record says exactly this. One says this and more.'
+              : 'Nothing carries exactly this label.'
             : 'Nothing on this screen fits. Bring the application to the right screen, then choose "Look again".'
     const question: HumanQuestion = {
       stepId: step.id,
@@ -242,8 +243,38 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
 
 const isRecord = ({ kind }: PlanStep): boolean => kind === 'row' || kind === 'cell'
 
+/**
+ * What is on the screen, with the lists scrolled to where the step's control or record is. A record that says more
+ * than its value counts only when none in the whole list says exactly that: "Springfield North" can stand first.
+ */
+async function look(
+  step: PlanStep,
+  app: AppDriver,
+  timeout: number,
+): Promise<{ items: Target[]; isPart: boolean }> {
+  if (!isRecord(step)) return { items: await app.inventoryWith(step.label, { timeout }), isPart: false }
+  const has = async (items: Target[], exactly: boolean) =>
+    (await narrowRecords(step, items, app, exactly)).length > 0
+  let isPart = false
+  const items = await app.inventoryWith(step.label, {
+    timeout,
+    isEnough: async found => {
+      if (await has(found, true)) return true
+      isPart ||= await has(found, false)
+      return false
+    },
+  })
+  if (!isPart || (await has(items, true))) return { items, isPart: false }
+  return { items: await app.inventoryWith(step.label, { isEnough: found => has(found, false) }), isPart }
+}
+
 /** For "open this record" the page compares the sample value itself, so no record text comes back. */
-async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
+async function narrowRecords(
+  step: PlanStep,
+  items: Target[],
+  app: AppDriver,
+  exactly = false,
+): Promise<Target[]> {
   if (!isRecord(step)) return items
   const data = step.sampleData
   // Without a value to look for, a button in a row is never what "open a record" means.
@@ -253,7 +284,7 @@ async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): P
       (step.kind === 'cell' && info.isRecordData && (data || info.kind !== 'button')),
   )
   // Any row serves when none is named. Where several fit a name equally well, a person chooses.
-  const matching = data ? await app.recordsWith(rows, data) : rows.slice(0, 1)
+  const matching = data ? await app.recordsWith(rows, data, exactly) : rows.slice(0, 1)
   return matching.map(target => asNamed(step, target))
 }
 
