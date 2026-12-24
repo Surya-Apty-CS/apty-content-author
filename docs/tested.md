@@ -3,7 +3,7 @@
 Run everything with `npm run check`.
 
 There are three states, and they are kept apart here: **tested on copies**, **seen on the real system**, and **not
-tested**. Nothing has been seen on the real system yet.
+tested**. Only the very start has been seen on the real system. It is listed further down.
 
 ## Tested on copies
 
@@ -22,6 +22,8 @@ purpose: it picks poor selectors and drops the first pick.
 
 - From a procedure file to a report, and from a wish to a report, each with the built program and its panel
 - A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview
+- An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
+  Studio opened for another application
 - Stopping and resuming, a name that is taken, a blocked publish request
 - Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
   draft; Ctrl+C in the middle of a run
@@ -94,7 +96,12 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
   difference would show first. `doctor --live` opens each of these forms, so run it before anything else.
 - Infor FSM, HR Talent and CSD, athena, Salesforce, Workday, Dynamics, ServiceNow and Oracle: their profiles come from
   general knowledge, not from a live system. Run `inspect` on them first.
-- Windows and macOS
+- Windows. On a Mac, installing, building and opening Studio 5.2.6 work, and nothing after that has been tried.
+
+## Seen on the real system
+
+With Studio 5.2.6 on a Mac: Studio opens in the tool's browser, the tool notices that the person has signed in, and it
+reads the list of applications.
 
 ## The first real run
 

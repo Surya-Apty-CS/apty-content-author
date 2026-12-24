@@ -9,7 +9,7 @@ and which need you. It never publishes.
 
 ## What you need
 
-- Node 22 or newer
+- Node 22.18 or newer
 - The unpacked Studio 5.x extension, and a Studio user
 - A **test system** you can sign in to
 - One AI provider: Anthropic, OpenAI, Groq, Gemini, or Ollama on your own computer
@@ -29,7 +29,7 @@ Fill in `author.config.json`:
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `ai.provider`, `ai.model`              | Which AI to use. `npm run author -- models` lists the models it offers                                    |
 | `ai.apiKeyEnv`                         | The **name** of the environment variable that holds the key, never the key                                |
-| `studio.extensionPath`                 | Folder of the unpacked extension                                                                          |
+| `studio.extensionPath`                 | Folder of the unpacked extension: the one with `manifest.json` in it                                      |
 | `studio.application`                   | The application's name, exactly as Studio shows it                                                        |
 | `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses, also inside its frames. Nothing is done on any other |
 | `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                                                  |
@@ -76,7 +76,8 @@ Or without either, and you type or drop it in the panel.
 
 1. A panel opens in your browser. The AI makes a plan, one step per line.
 2. You read the plan, correct it, and approve it. Nothing happens in the application before that.
-3. A browser opens. Sign in to the application and to Studio when asked. Passwords are never read or stored.
+3. A browser opens. Sign in to the application and to Studio when asked. Passwords are never read or stored. If your
+   application belongs to another account, the tool waits while you switch Studio to it. Studio remembers that for the next run.
 4. The tool does each step once: finds the control, captures it in Studio, checks it, and goes on. The panel says what it
    does and why, and a pointer and a frame show where.
 5. It asks when it cannot be certain. Controls that look the same are framed and numbered on the page.
@@ -88,7 +89,7 @@ Or without either, and you type or drop it in the panel.
 | You                              | What happens                                                                                                                         |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Click or type in the application | It stops at once. Press **Continue** when it should go on. It reads the screen again first                                           |
-| Press **Pause** or F8            | It stops before its next action. F8 again goes on                                                                                    |
+| Press **Pause** or F8            | It stops before its next action. F8 again goes on. On a Mac it is fn+F8, and fn+F9 to stop                                           |
 | Press **Stop**, F9 or Ctrl+C     | It ends the run after what is under way, such as a save. `resume` goes on from the last saved step. Ctrl+C once more ends it at once |
 | Type what should be different    | It changes the step, in Studio too if it is saved already, and checks it again                                                       |
 | Change the speed                 | It counts from the next action on                                                                                                    |
