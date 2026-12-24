@@ -1,6 +1,6 @@
 import type { Page } from 'playwright'
 import type { Session } from '../browser/session.js'
-import type { Config } from '../core/config.js'
+import { chooseApplication, type Config } from '../core/config.js'
 import { RunControl } from '../core/control.js'
 import { AuthoringError } from '../core/types.js'
 import { poll } from '../core/wait.js'
@@ -48,6 +48,37 @@ async function waitForApplication(page: Page, { config, human, signal }: Connect
   }
 }
 
+const OTHER_ACCOUNT =
+  'press your initials at the top right of the Studio window and choose the right account under "Account"'
+
+/** The names come from Studio itself, so nobody has to spell one. */
+async function askForApplication(
+  name: string,
+  listed: string[],
+  human: Human,
+  signal: AbortSignal,
+): Promise<string> {
+  const title = name ? `Studio does not list "${name}" in this account` : 'Which application in Studio is it?'
+  const answer = await human.ask(
+    {
+      stepId: null,
+      title,
+      detail: `Your settings remember what you choose here. If it is not among these, ${OTHER_ACCOUNT}. Then the tool goes on by itself.`,
+      options: [
+        ...listed.map((label, index) => ({ id: `application:${index}`, label })),
+        { id: 'stop', label: 'Stop here' },
+      ],
+    },
+    signal,
+  )
+  const chosen = listed[Number(/^application:(\d+)$/.exec(String(answer))?.[1])]
+  if (chosen) return chosen
+  throw new AuthoringError(
+    `${title}. It lists: ${listed.map(other => `"${other}"`).join(', ') || 'none'}.`,
+    `Put the right name into "studio.application" in the settings, or ${OTHER_ACCOUNT}.`,
+  )
+}
+
 /** Opens Studio, lets a person sign in where needed, and has Studio open the application. */
 export async function connect<Driver extends StudioDriver>(
   options: ConnectOptions,
@@ -70,17 +101,14 @@ export async function connect<Driver extends StudioDriver>(
     human.tell('Sign in to Studio in its window. The run goes on by itself.')
   }
   await studio.waitForSignIn()
-  const { application } = config.studio
-  await studio.chooseApplication(application, listed =>
-    human.tell(
-      [
-        `Studio does not list "${application}" in this account.`,
-        ...(listed.length > 0 ? [`It lists: ${listed.map(name => `"${name}"`).join(', ')}.`] : []),
-        'If yours is one of these, press Ctrl+C and put its name into "studio.application" in the settings, exactly as it is written here.',
-        'If not, press your initials at the top right of the Studio window and choose the right account under "Account". The run goes on by itself.',
-      ].join('\n'),
-    ),
+  const application = await studio.chooseApplication(config.studio.application, (listed, until) =>
+    askForApplication(config.studio.application, listed, human, AbortSignal.any([signal, until])),
   )
+  if (application !== config.studio.application) {
+    const isKept = chooseApplication(config, application)
+    if (!isKept)
+      human.tell(`To be asked no more, put "${application}" into "studio.application" in the settings.`)
+  }
   const page = await studio.adoptHost(
     url => hostAllowed(url, config.application.allowedHosts),
     tab => waitForApplication(tab, options),

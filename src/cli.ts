@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { createAssistant, type AiCallRecord } from './ai/assistant.js'
@@ -10,7 +10,7 @@ import { AppDriver, DEFAULT_TIMING } from './app/driver.js'
 import { streamPicture } from './app/picture.js'
 import { startSession } from './browser/session.js'
 import { lastingProblems } from './checker/selection.js'
-import { loadConfig, readJson, type Config } from './core/config.js'
+import { loadConfig, parseConfig, readJson, type Config } from './core/config.js'
 import { Ledger } from './core/ledger.js'
 import { PlanSchema, type Plan } from './core/plan.js'
 import { withStyle } from './core/settings.js'
@@ -18,6 +18,7 @@ import { SPEEDS } from './core/live.js'
 import { cleanWish, readProcedure } from './core/procedure.js'
 import { explainRules, withRules } from './core/rules.js'
 import { AuthoringError, StoppedError } from './core/types.js'
+import { DOCUMENTS } from './documents/index.js'
 import { Conversation } from './orchestrator/corrections.js'
 import { openRules } from './orchestrator/house-rules.js'
 import { nobody } from './orchestrator/human.js'
@@ -25,39 +26,31 @@ import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
 import { startPanel, type Panel, type Request } from './panel/server.js'
 import { buildReport, headline, renderHtml, TOOL_VERSION, writeReport } from './report/report.js'
+import { setUp } from './setup.js'
 import { choose, withTerminal, type Terminal } from './terminal.js'
 
 const HELP = `apty-author: turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
 
-  apty-author init                         Write an example settings file
+  apty-author init                         Set it up: a few questions, and each answer is checked
   apty-author doctor                       Check the settings, the AI, the browser and Studio
   apty-author doctor --live                Walk through Studio on your application, without saving anything
   apty-author models                       List the models your AI provider offers
-  apty-author run [procedure]              Plan, approve and build (.txt, .md, .docx or .pdf)
+  apty-author run                          Upload a document in the panel, approve the plan, and watch
+  apty-author run document.docx            The same with a document you name here
   apty-author run --wish "what to show"    The same from one sentence; the steps are found on the way
-  apty-author run --plan plan.json procedure
+  apty-author run --plan plan.json document
                                            Build from a plan you already have; you still approve it
   apty-author resume <run>                 Go on with a run that was stopped
   apty-author inspect                      Open the application and list what can be read on each screen
+
+A document can be ${DOCUMENTS.join(', ')}.
+What should count for every step goes under "Your rules" in the panel.
 
   --config <file>   Settings file (default: author.config.json)
   --speed <speed>   watch, normal or fast (default: "live.speed" in the settings)
   --no-open         Do not open the panel in your browser
   --version         Show the version
 `
-
-const EXAMPLE = {
-  ai: { provider: 'anthropic', model: 'PUT-A-MODEL-HERE', apiKeyEnv: 'ANTHROPIC_API_KEY' },
-  studio: { extensionPath: './studio-5', application: 'Name as shown in Studio' },
-  application: {
-    startUrl: 'https://test-system.example.com/',
-    allowedHosts: ['test-system.example.com'],
-    profile: null,
-    testSystem: false,
-  },
-  // How every step looks unless its plan says otherwise. Each one can be changed before the run starts.
-  steps: { highlight: 'highlight', colour: 1, side: null, scroll: true, offScreen: false, wait: null },
-}
 
 const print = (text: string): void => void process.stdout.write(`${text}\n`)
 
@@ -198,7 +191,7 @@ async function run(
     const rules = await desk.read()
     for (const { line, says } of explainRules(rules).filter(({ isUsed }) => !isUsed))
       panel.tell(`This rule of yours does not count: "${line}". ${says}`)
-    const { application } = config.studio
+    const application = config.studio.application || 'not named yet'
     let plan: Plan
     if (planPath) plan = withRules(readPlan(planPath, config), rules, config.steps)
     else if (basis === 'wish' && assistant.outline) plan = await assistant.outline(text, application, rules)
@@ -208,6 +201,24 @@ async function run(
     for (const call of calls) ledger.recordAi(call)
     await build(config, panel, ledger, false)
   })
+}
+
+async function init(path: string, terminal: Terminal): Promise<void> {
+  const settings = await setUp(terminal, {
+    folder: dirname(path),
+    env: process.env,
+    models: (ai, signal) =>
+      createProvider({ ...ai, model: '', baseUrl: null, timeoutSeconds: 60 }).models(signal),
+  })
+  parseConfig(settings, dirname(path))
+  writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`)
+  print(
+    [
+      `Your settings are in ${path}.`,
+      'Next, check them on your application. Nothing is saved:  npm run author -- doctor --live',
+      'Then build your first workflow:                          npm run author -- run',
+    ].join('\n'),
+  )
 }
 
 async function doctor(config: Config): Promise<void> {
@@ -345,8 +356,7 @@ async function main(): Promise<void> {
   const path = resolve(values.config)
   if (command === 'init') {
     if (existsSync(path)) throw new AuthoringError(`${path} exists already.`)
-    writeFileSync(path, `${JSON.stringify(EXAMPLE, null, 2)}\n`)
-    return print(`Wrote ${path}. Fill it in, then run "apty-author doctor".`)
+    return withTerminal(terminal => init(path, terminal))
   }
   const config = loadConfig(path)
   if (values.speed) {

@@ -83,9 +83,11 @@ export class StudioDriver extends Drawing {
    * which ones are, and a person gets the time to switch the account.
    */
   async chooseApplication(
-    name: string,
-    onMissing: (listed: string[]) => void = () => undefined,
-  ): Promise<void> {
+    wanted: string,
+    /** Told which ones there are. Answers with the right one, unless the person switches to another account. */
+    onMissing: (listed: string[], until: AbortSignal) => Promise<string>,
+  ): Promise<string> {
+    let name = wanted
     const switcher = (includeHidden: boolean) =>
       this.popup.getByRole('combobox', { name: 'Application', exact: true, includeHidden })
     const current = async () =>
@@ -104,7 +106,7 @@ export class StudioDriver extends Drawing {
       const options = this.popup.getByRole('option')
       await poll(async () => (await options.count()) > 0, { timeout: 5_000, signal: this.signal })
       const option = options.filter({ has: this.popup.getByText(name, { exact: true }) })
-      if ((await option.count()) === 0) {
+      if (!name || (await option.count()) === 0) {
         // The logo in front can be made of letters, too. The name is on the last line.
         const texts = await options.allInnerTexts()
         listed = texts
@@ -131,11 +133,13 @@ export class StudioDriver extends Drawing {
     })
     for (;;) {
       const before = await current()
-      if (before === name) return this.until(`"${name}" is open`, () => this.isSignedIn())
+      if (name && before === name) {
+        await this.until(`"${name}" is open`, () => this.isSignedIn())
+        return name
+      }
       await this.rememberTabs()
       listed = []
-      if (isLoaded(before) && (await isFree()) && (await select())) return
-      onMissing(listed)
+      if (isLoaded(before) && (await isFree()) && (await select())) return name
       let hasMoved = false
       const hasSwitched = async () => {
         const text = await current()
@@ -147,11 +151,32 @@ export class StudioDriver extends Drawing {
         }
         return (hasMoved || text === name) && isLoaded(text) && (await isFree())
       }
-      if (!(await poll(hasSwitched, { timeout: this.timing.signIn, signal: this.signal })))
-        throw new AuthoringError(
-          `Studio has no application named "${name}".`,
-          'Check the name in the settings, and the account in Studio.',
-        )
+      name = await this.firstOf(until => onMissing(listed, until), hasSwitched, name)
+    }
+  }
+
+  /** Waits for an answer or for something the person does in Studio instead, whichever comes first. */
+  private async firstOf<Answer>(
+    ask: (until: AbortSignal) => Promise<Answer>,
+    happened: () => Promise<boolean>,
+    otherwise: Answer,
+  ): Promise<Answer> {
+    const over = new AbortController()
+    let answer: { value: Answer } | { error: unknown } | null = null
+    const asked = ask(over.signal).then(
+      value => (answer = { value }),
+      (error: unknown) => (answer = { error }),
+    )
+    try {
+      const isOver = async () => answer ?? ((await happened()) && { value: otherwise })
+      const result = await poll(isOver, { timeout: this.timing.signIn, signal: this.signal })
+      if (!result)
+        throw new AuthoringError('Studio does not show the application.', 'Check the account in Studio.')
+      if ('error' in result) throw result.error
+      return result.value
+    } finally {
+      over.abort()
+      await asked
     }
   }
 

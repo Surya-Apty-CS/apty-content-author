@@ -5,7 +5,8 @@ import { ollama } from './ollama.js'
 import { openAiCompatible } from './openai-compatible.js'
 import { requireKey, type AiProvider } from './provider.js'
 
-const KEY_VARIABLES: Record<AiConfig['provider'], string | null> = {
+/** Where a key is expected unless the settings name another place. */
+export const KEY_VARIABLES: Record<AiConfig['provider'], string | null> = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
   groq: 'GROQ_API_KEY',

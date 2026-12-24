@@ -12,12 +12,15 @@ const isSafeUrl = (url: string): boolean => {
   return protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
 }
 
+/** What the name of an environment variable looks like, and no key does. */
+export const VARIABLE = /^[A-Z][A-Z0-9_]*$/
+
 const AiSchema = z.strictObject({
   provider: z.enum(['anthropic', 'openai', 'groq', 'ollama', 'gemini']),
   model: z.string().min(1),
   apiKeyEnv: z
     .string()
-    .regex(/^[A-Z][A-Z0-9_]*$/, 'This is the NAME of an environment variable, never the key itself.')
+    .regex(VARIABLE, 'This is the NAME of an environment variable, never the key itself.')
     .nullable()
     .default(null),
   baseUrl: z
@@ -81,8 +84,8 @@ const ConfigSchema = z.strictObject({
   studio: z.strictObject({
     /** Folder of the unpacked Studio 5.x extension. */
     extensionPath: z.string().nullable().default(null),
-    /** The application's name exactly as Studio's list shows it. */
-    application: z.string().min(1),
+    /** The application's name exactly as Studio's list shows it. As long as it is empty, a person is asked. */
+    application: z.string().default(''),
   }),
   application: z.strictObject({
     startUrl: z.url(),

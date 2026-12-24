@@ -77,6 +77,7 @@ export async function openBench(
   ) => string | HumanAnswer | Promise<string | HumanAnswer> = () => 'stop',
   { pickHold = 4_000, ...extensionConfig }: Record<string, unknown> & { pickHold?: number } = {},
   application: Record<string, unknown> = {},
+  studio: Record<string, unknown> = {},
 ): Promise<Bench> {
   const folder = mkdtempSync(join(tmpdir(), 'author-'))
   const extension = join(folder, 'studio')
@@ -89,7 +90,7 @@ export async function openBench(
   const config = parseConfig(
     {
       ai: { provider: 'ollama', model: 'none' },
-      studio: { application: 'Test application', extensionPath: extension },
+      studio: { application: 'Test application', extensionPath: extension, ...studio },
       application: {
         startUrl: url,
         allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
