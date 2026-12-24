@@ -39,6 +39,9 @@ export interface Timing {
 
 export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_000 }
 
+/** A screen on which nothing has moved for this long is not about to show something new. */
+const STILL = 5_000
+
 export interface LiveOptions {
   control: RunControl
   /** `panel` leaves the page alone and draws the pointer on the panel's picture only. */
@@ -232,18 +235,21 @@ export class AppScreen {
     const looksRight = (target: Target) =>
       similarity(label, target.info.label) >= 0.6 || normalise(target.info.code ?? '') === normalise(label)
     let seenAt = { version: -1, time: 0 }
+    let changedAt = Date.now()
     const inPlace = await poll(
       async () => {
+        const isChanged = seenAt.version !== this.version
+        if (isChanged) changedAt = Date.now()
         // Reading a large page again and again slows it down while it loads. Not every change is told, though.
-        if (seenAt.version === this.version && Date.now() - seenAt.time < 1_000) return null
+        else if (Date.now() - seenAt.time < 1_000) return null
         seenAt = { version: this.version, time: Date.now() }
         const items = await this.inventory()
-        return items.some(looksRight) ? items : null
+        return items.some(looksRight) || Date.now() - changedAt > STILL ? items : null
       },
       { timeout, interval: 250, signal: this.signal },
     )
-    if (inPlace) return inPlace
-    const seen = await this.inventory()
+    if (inPlace?.some(looksRight)) return inPlace
+    const seen = inPlace ?? (await this.inventory())
     if (!scroll) return seen
     await this.scrollLists('start')
     for (let page = 0; page < 25; page++) {

@@ -112,6 +112,36 @@ it('still guards a frame that was written by script', async () => {
   expect(await button.frame.locator('button').textContent()).toBe('Delete')
 })
 
+describe('waiting for a control', () => {
+  const search = async (app: AppDriver, label: string) => {
+    const started = Date.now()
+    const found = await app.inventoryWith(label, { timeout: 20_000 })
+    return { labels: found.map(({ info }) => info.label), seconds: (Date.now() - started) / 1_000 }
+  }
+
+  it('gives up early on a screen that stands still', async () => {
+    const app = await open(browser, page('<button>Common</button>'))
+    const { labels, seconds } = await search(app, 'Master Data')
+    expect(labels).toEqual(['Common'])
+    expect(seconds).toBeLessThan(9)
+  })
+
+  it('goes on waiting while the screen still changes', async () => {
+    const app = await open(
+      browser,
+      page(`<button>Common</button><p id="p"></p><script>
+        let n = 0
+        const more = () => { p.textContent = ++n
+          if (n < 5) setTimeout(more, 1500)
+          else document.body.insertAdjacentHTML('beforeend', '<button>Master Data</button>') }
+        setTimeout(more, 1500)</script>`),
+    )
+    const { labels, seconds } = await search(app, 'Master Data')
+    expect(labels).toContain('Master Data')
+    expect(seconds).toBeGreaterThan(5)
+  })
+})
+
 describe('large pages', () => {
   const time = async (app: AppDriver): Promise<number> => {
     const taken: number[] = []
