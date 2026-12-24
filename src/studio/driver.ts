@@ -614,7 +614,7 @@ export class StudioDriver extends Drawing {
   async startPreview(): Promise<void> {
     await this.bringToFront(this.popup)
     await this.closeStep()
-    if (await this.isShown(MARKERS.workflow.previewStop)) await this.stopPreview()
+    await this.stopPreview()
     await this.forgetOldPreview()
     const draft = this.at(MARKERS.workflow.previewDraft)
     await this.until('the preview menu is open', async () => {
@@ -630,9 +630,17 @@ export class StudioDriver extends Drawing {
   }
 
   async stopPreview(): Promise<void> {
-    if (!(await this.isShown(MARKERS.workflow.previewStop))) return
-    await this.click(MARKERS.workflow.previewStop)
-    await this.until('the preview has ended', async () => !(await this.isShown(MARKERS.workflow.previewStop)))
+    const isOver = async () => !(await this.isShown(MARKERS.workflow.previewStop))
+    if (await isOver()) return
+    await this.control.hold()
+    // After its last step a preview ends by itself, and that can be just before the press.
+    await this.until('the preview has ended', async () => {
+      if (await isOver()) return true
+      await this.shown(MARKERS.workflow.previewStop)
+        .click({ timeout: 1_000 })
+        .catch(() => undefined)
+      return isOver()
+    })
   }
 
   isPreviewing(): Promise<boolean> {

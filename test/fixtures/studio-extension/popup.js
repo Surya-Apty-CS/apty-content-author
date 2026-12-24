@@ -233,7 +233,9 @@ const screens = {
           ? []
           : workflowSettings()),
       preview
-        ? button(`${W}preview-stop-button`, 'Stop preview', stopPreview)
+        ? Object.assign(button(`${W}preview-stop-button`, 'Stop preview', stopPreview), {
+            disabled: preview.isEnding === true,
+          })
         : flow.id
           ? button(`${W}preview-button`, 'Preview', () => {
               menu = 'preview'
@@ -489,7 +491,15 @@ const showStep = () => {
         run: preview.run,
         frameDelay: config.frameDelay ?? 500,
       })
-    : stopPreview()
+    : endPreview()
+}
+/** After its last step a preview goes by itself, and the button to stop it goes a moment later than the balloon. */
+function endPreview() {
+  const ending = preview
+  ending.isEnding = true
+  toHost({ type: 'hide' })
+  draw()
+  setTimeout(() => preview === ending && stopPreview(), 400)
 }
 function startPreview() {
   menu = null
