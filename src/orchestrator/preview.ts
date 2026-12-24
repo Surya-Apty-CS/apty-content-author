@@ -69,10 +69,14 @@ const isSame = (a: Target, b: Target): boolean => a.frame === b.frame && a.info.
 /** Plays the saved draft from a fresh start, as a user would, and judges every balloon. */
 class Preview {
   private readonly found: Trouble[] = []
+  /** Whether it ended early, for something that can be put right. */
+  private isCut = false
 
+  /** `goal` is the last step that has to prove itself. It has done so once the next one shows up. */
   constructor(
     private readonly run: RunState,
     private readonly repairs: Repairs,
+    private readonly goal: number,
   ) {}
 
   /** Waits for the first sign of any of these ways, or null when none came. */
@@ -155,10 +159,10 @@ class Preview {
   }
 
   /** What was wrong, in the order it came up, and what else ended the play before its time. */
-  async play(): Promise<{ troubles: Trouble[]; problem: string | null }> {
+  async play(): Promise<{ troubles: Trouble[]; problem: string | null; isComplete: boolean }> {
     const { studio, app, start, signal } = this.run.context
     // What an earlier play saw says nothing about the draft as it is now.
-    for (const id of this.run.captured) this.run.forget(id, 'preview')
+    for (const id of this.run.captured.slice(0, this.goal + 1)) this.run.forget(id, 'preview')
     await this.run.control.hold()
     // It starts from the first screen, so whatever a person did before does not matter.
     this.run.control.takeHandedOver()
@@ -166,10 +170,14 @@ class Preview {
     await studio.startPreview()
     try {
       const last = await this.playSteps()
-      return { troubles: last ? [...this.found, last] : this.found, problem: null }
+      return {
+        troubles: last ? [...this.found, last] : this.found,
+        problem: null,
+        isComplete: !last && !this.isCut,
+      }
     } catch (error) {
       if (!isRetriable(error) || signal.aborted || app.page.isClosed()) throw error
-      return { troubles: this.found, problem: firstLine(error) }
+      return { troubles: this.found, problem: firstLine(error), isComplete: false }
     } finally {
       this.run.currentId = null
       if (!signal.aborted && !app.page.isClosed()) await studio.stopPreview()
@@ -222,6 +230,7 @@ class Preview {
       }
       if (arrival?.kind !== 'step') return this.notArrived(index, arrival?.kind === 'broken')
       triggerWorked()
+      if (at >= this.goal) return null
       const passed = this.noteWay(ways, index, `"${step.name}"`)
       this.passOver(at + 1, index, passed)
 
@@ -236,6 +245,7 @@ class Preview {
       this.run.move(step.id, 'previewed')
       // Nobody can press a "Next" that is covered, so what can be done about it comes first.
       if (!isSeen && NEXT.has(this.run.record(step.id).trigger ?? '') && this.repairs.canShow(step.id)) {
+        this.isCut = true
         this.skipFrom(index + 1)
         return null
       }
@@ -634,9 +644,12 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
     return ledger.plan !== plan
   }
   const first = run.captured[0]!
+  const repairCounts = (): number[] => run.captured.map(id => run.record(id).repairs.length)
   let interruptions = 0
+  let goal = Number.POSITIVE_INFINITY
   for (let round = 1; ; round++) {
-    listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})`)
+    const extent = goal + 1 < run.captured.length ? `, up to step ${goal + 1}` : ''
+    listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})${extent}`)
     let count = 0
     await run.attempt(first, 'The draft could not be opened again', async () => {
       const stored = await run.reopen()
@@ -647,9 +660,13 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
       throw new AuthoringError(`The saved draft has ${count} steps, not ${run.captured.length}.`)
     let troubles: Trouble[] = []
     let problem: string | null
+    let isComplete = false
     try {
-      const preview = new Preview(run, repairs)
-      ;({ troubles, problem } = await run.timed('preview', `round ${round}`, () => preview.play()))
+      const preview = new Preview(run, repairs, goal)
+      goal = Number.POSITIVE_INFINITY
+      ;({ troubles, problem, isComplete } = await run.timed('preview', `round ${round}`, () =>
+        preview.play(),
+      ))
     } catch (error) {
       if (signal.aborted) throw new StoppedError()
       if (error instanceof HandedBack || error instanceof Interrupted) {
@@ -663,6 +680,7 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
       } else throw error
     }
     if (await isCorrected()) return 'corrected'
+    const before = repairCounts()
     let isRepaired = false
     for (const trouble of troubles) {
       try {
@@ -672,7 +690,11 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
         problem = firstLine(error)
       }
     }
-    if (isRepaired) continue
+    if (isRepaired) {
+      // The steps after the last repair have proved themselves. A person need not press their final buttons again.
+      if (isComplete) goal = repairCounts().findLastIndex((count, index) => count > before[index]!)
+      continue
+    }
     // What nothing helped against stays in the report. Only what the preview cannot get past is a question.
     const barrier = troubles.find(({ kind }) => kind === 'element' || kind === 'other-control')
     if (!barrier && !problem) return 'done'

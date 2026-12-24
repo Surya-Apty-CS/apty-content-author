@@ -171,35 +171,57 @@ it.concurrent(
   TIMEOUT,
 )
 
+const pressesSave: Parameters<typeof openBench>[2] = async ({ title }, { context }) => {
+  if (title !== 'Your turn: press "Save"') return 'stop'
+  const page = context.pages().find(open => open.url().endsWith('#form'))!
+  await page.locator('[name="save"]').click()
+  // Nobody answers the question. The press is the answer.
+  return new Promise<string>(() => undefined)
+}
+
 it.concurrent(
   'waits for the person to press Save, in the first pass and in the preview, and goes on by itself',
   () =>
-    withBench(
-      openBench(apps, '/office', async ({ title }, { context }) => {
-        if (title !== 'Your turn: press "Save"') return 'stop'
-        const page = context.pages().find(open => open.url().endsWith('/office#form'))!
-        await page.locator('[name="save"]').click()
-        // Nobody answers the question. The press is the answer.
-        return new Promise<string>(() => undefined)
-      }),
-      async bench => {
-        let saves = ''
-        const result = await bench.run(throughSave('Saved by hand'), {
-          onLive: (event, { page }) => {
-            if (event.type === 'check' && event.stepId === 's5')
-              void page()
-                .evaluate(() => localStorage.getItem('saves'))
-                .then(count => (saves = count!))
-          },
-        })
-        expect(result.problem).toBeNull()
-        expect(bench.questions).toHaveLength(2)
-        expect(saves).toBe('2')
-        expect(result.records.map(({ performed }) => performed)).toEqual([true, true, true, true, true])
-        expect(statusOf(result.records[3]!, 'trigger')).toBe('pass')
-        expect(outcomes(result.records)).not.toContain('NEEDS YOU')
-      },
-    ),
+    withBench(openBench(apps, '/office', pressesSave), async bench => {
+      let saves = ''
+      const result = await bench.run(throughSave('Saved by hand'), {
+        onLive: (event, { page }) => {
+          if (event.type === 'check' && event.stepId === 's5')
+            void page()
+              .evaluate(() => localStorage.getItem('saves'))
+              .then(count => (saves = count!))
+        },
+      })
+      expect(result.problem).toBeNull()
+      expect(bench.questions).toHaveLength(2)
+      expect(saves).toBe('2')
+      expect(result.records.map(({ performed }) => performed)).toEqual([true, true, true, true, true])
+      expect(statusOf(result.records[3]!, 'trigger')).toBe('pass')
+      expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not ask for Save again after a repair that comes before it',
+  () =>
+    withBench(openBench(apps, '/office?twin', pressesSave), async bench => {
+      const played: string[] = []
+      const result = await bench.run(throughSave('Repaired before Save'), {
+        onLive: event => {
+          if (event.type === 'doing' && event.text.startsWith('Playing')) played.push(event.stepId!)
+        },
+      })
+      expect(result.problem).toBeNull()
+      expect(result.records[1]!.repairs).toContain('Its selector was replaced after the preview.')
+      // Once in the first pass and once in the preview. The replay ends when the step after the repair shows up.
+      expect(bench.questions).toHaveLength(2)
+      expect(played).toEqual(['s1', 's2', 's3', 's4', 's5', 's1', 's2', 's3'])
+      expect(
+        result.records.map(({ checks }) => checks.find(({ name }) => name === 'preview')?.status),
+      ).toEqual(result.records.map(() => 'pass'))
+      expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+    }),
   TIMEOUT,
 )
 
