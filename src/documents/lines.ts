@@ -1,4 +1,8 @@
 import { squash } from '../core/text.js'
+import { AuthoringError } from '../core/types.js'
+
+/** More than any procedure has. A small file can repeat one cell until the memory is full. */
+const MOST_TEXT = 2_000_000
 
 /** A row of a table as one line, so that it can be quoted. Empty cells stay, or the columns would shift. */
 export function rowLine(cells: readonly string[]): string {
@@ -10,7 +14,11 @@ export function rowLine(cells: readonly string[]): string {
 /** Takes away the columns and rows that are empty from top to bottom, and what is left becomes lines. */
 export function tableLines(rows: ReadonlyArray<readonly string[]>): string[] {
   const filled = rows.filter(row => row.some(cell => cell.trim()))
-  const width = Math.max(0, ...filled.map(row => row.length))
+  let length = 0
+  for (const cell of filled.flat())
+    if ((length += cell.length) > MOST_TEXT)
+      throw new AuthoringError('This file is too large.', 'Copy the part you need into a new file.')
+  const width = filled.reduce((most, row) => Math.max(most, row.length), 0)
   const columns = Array.from({ length: width }, (_, at) => at).filter(at =>
     filled.some(row => row[at]?.trim()),
   )

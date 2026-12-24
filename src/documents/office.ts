@@ -120,22 +120,23 @@ const MOST_REPEATS = 200
 const repeats = (element: Element, of: 'columns' | 'rows'): number =>
   Number(attribute(element, `number-${of}-repeated`) ?? 1)
 
-const openText = (element: Element): string => {
+const openText = (element: Element, hidden: ReadonlySet<string | null>): string => {
   let text = ''
   for (let node = element.firstChild; node; node = node.nextSibling) {
     if (node.nodeType === 3) text += (node.nodeValue ?? '').replace(/\s+/g, ' ')
     if (node.nodeType !== 1) continue
     const child = node as Element
     const name = nameOf(child)
-    if (name === 's') text += ' '.repeat(Number(attribute(child, 'c') ?? 1))
+    if (hidden.has(attribute(child, 'style-name') ?? '')) continue
+    if (name === 's') text += ' '
     else if (name === 'tab') text += ' '
     else if (name === 'line-break') text += '\n'
-    else if (!['annotation', 'note'].includes(name)) text += openText(child)
+    else if (!['annotation', 'note'].includes(name)) text += openText(child, hidden)
   }
   return text
 }
 
-/** Sheets and slides that are not shown. LibreOffice says so in their style. */
+/** Sheets, slides and words that are not shown. LibreOffice says so in their style. */
 const hiddenStyles = (content: Element): Set<string | null> =>
   new Set(
     allOf(content, 'style')
@@ -143,6 +144,7 @@ const hiddenStyles = (content: Element): Set<string | null> =>
         childrenOf(style).some(
           properties =>
             (nameOf(properties) === 'table-properties' && attribute(properties, 'display') === 'false') ||
+            (nameOf(properties) === 'text-properties' && attribute(properties, 'display') === 'none') ||
             (nameOf(properties) === 'drawing-page-properties' &&
               attribute(properties, 'visibility') === 'hidden'),
         ),
@@ -182,9 +184,9 @@ export function textOfOpenDocument(parts: Parts): string {
       if (hidden.has(attribute(child, 'style-name') ?? '')) return []
       switch (nameOf(child)) {
         case 'h':
-          return [`${'#'.repeat(Number(attribute(child, 'outline-level') ?? 1))} ${openText(child)}`]
+          return [`# ${openText(child, hidden)}`]
         case 'p':
-          return [openText(child)]
+          return [openText(child, hidden)]
         case 'list-item': {
           const [first = '', ...rest] = linesOf(child, level)
           return [`${'  '.repeat(level - 1)}- ${first}`, ...rest]

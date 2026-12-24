@@ -1,4 +1,4 @@
-import { DOMParser, type Element } from '@xmldom/xmldom'
+import { DOMParser, XMLSerializer, type Element } from '@xmldom/xmldom'
 
 export type { Element }
 
@@ -12,6 +12,8 @@ export function parseXml(text: string): Element {
   if (!root) throw new Error('This is not a readable document.')
   return root
 }
+
+export const writeXml = (root: Element): string => new XMLSerializer().serializeToString(root)
 
 /** Office programs choose the prefixes themselves, so only the name behind it counts. */
 export const nameOf = (element: Element): string => element.localName ?? element.nodeName

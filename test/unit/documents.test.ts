@@ -11,8 +11,9 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
-function word(body: string): Uint8Array {
+function word(body: string, more: Record<string, string> = {}): Uint8Array {
   return zip({
+    ...more,
     '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/numbering" Target="numbering.xml"/></Relationships>`,
@@ -71,7 +72,35 @@ describe('Word', () => {
   })
 })
 
+describe('what a person does not see', () => {
+  const SEEN = 'Click New'
+  const words = (text: string, properties = '') => `<w:r><w:rPr>${properties}</w:rPr><w:t>${text}</w:t></w:r>`
+
+  it('is left out in Word, whether the words or their style say so', async () => {
+    const styles = `<w:styles ${W}><w:style w:styleId="Off"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>`
+    const body = `<w:p>${words(SEEN)}${words(' secret', '<w:vanish/>')}${words(' secret', '<w:rStyle w:val="Off"/>')}${words(' first', '<w:rStyle w:val="Off"/><w:vanish w:val="0"/>')}</w:p>`
+    expect((await read('a.docx', word(body, { 'word/styles.xml': styles }))).trim()).toBe(`${SEEN} first`)
+  })
+
+  it('is left out in rich text', async () => {
+    const rtf = String.raw`{\rtf1 Click {\v secret}New\v  secret\v0 \par {\deleted old }Save}`
+    expect(await read('a.rtf', rtf)).toBe('Click New\nSave')
+  })
+
+  it('is left out in the files of LibreOffice', async () => {
+    const content = `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:name="off"><style:text-properties text:display="none"/></style:style><office:body><office:text><text:p>Click <text:span text:style-name="off">secret </text:span>New</text:p></office:text></office:body></office:document-content>`
+    const file = zip({ mimetype: 'application/vnd.oasis.opendocument.text', 'content.xml': content })
+    expect(await read('a.odt', file)).toBe(SEEN)
+  })
+})
+
 describe('Excel', () => {
+  it('gives up on a small file that repeats one text until the memory is full', async () => {
+    const strings = `<si><t>${'x'.repeat(50_000)}</t></si>`
+    const rows = '<row><c t="s"><v>0</v></c></row>'.repeat(100)
+    await expect(read('a.xlsx', workbook([{ name: 'S', rows }], { strings }))).rejects.toThrow('too large')
+  })
+
   it('reads each sheet a person sees, with its name, and leaves out what is hidden', async () => {
     const book = workbook(
       [
@@ -126,7 +155,7 @@ describe('other kinds', () => {
       mimetype: 'application/vnd.oasis.opendocument.text',
       'content.xml': `<office:document-content ${names}><office:body><office:text><text:h text:outline-level="2">Create</text:h><text:list><text:list-item><text:p>Click <text:s text:c="2"/>New</text:p></text:list-item></text:list></office:text></office:body></office:document-content>`,
     })
-    expect(await read('a.odt', text)).toBe('## Create\n- Click   New')
+    expect(await read('a.odt', text)).toBe('# Create\n- Click  New')
     const row = (words: string) =>
       `<table:table-row><table:table-cell><text:p>${words}</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16000"/></table:table-row>`
     const sheet = zip({
