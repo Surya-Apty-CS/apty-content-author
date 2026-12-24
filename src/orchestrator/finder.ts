@@ -9,7 +9,8 @@ import type { HumanQuestion, Option } from './human.js'
 
 export interface Found {
   target: Target
-  how: 'exact label' | 'AI and labels agree' | 'chosen by you' | 'seen on the way'
+  how:
+    'exact label' | 'AI and labels agree' | 'chosen by you' | 'seen on the way' | 'the record that says this'
 }
 
 /** The control is not on the screen, but something harmless can be opened that most likely holds it. */
@@ -153,8 +154,13 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
     const items = await app.inventoryWith(step.label, { timeout: attempt === 0 ? deps.timeout : 2_000 })
     const wanted = await narrowRecords(step, items, app)
     const ranked = rank(step, wanted, ({ info }) => info)
-    const decision = decide(ranked)
+    let decision = decide(ranked)
     if (decision.kind === 'certain') return { target: decision.item, how: 'exact label' }
+    if (decision.kind !== 'twins') {
+      const records = await recordsNamed(step, items, app)
+      if (records.length === 1) return { target: records[0]!, how: 'the record that says this' }
+      if (records.length > 1) decision = { kind: 'twins', items: records }
+    }
 
     let suggestion: Target | null = null
     let offered: Target[] = 'items' in decision ? decision.items : []
@@ -224,9 +230,20 @@ async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): P
   )
   // Any row serves when none is named. Where several fit a name equally well, a person chooses.
   const matching = data ? await app.recordsWith(rows, data) : rows.slice(0, 1)
-  // The label is the plan's own, because the real one is withheld.
-  return matching.map(({ frame, info }) => ({
-    frame,
-    info: { ...info, label: step.label, isRecordData: true },
-  }))
+  return matching.map(target => asNamed(step, target))
+}
+
+/** The label is the plan's own, because the real one is withheld. */
+const asNamed = (step: PlanStep, { frame, info }: Target): Target => ({
+  frame,
+  info: { ...info, label: step.label, isRecordData: true },
+})
+
+/** "Select Springfield" can mean a record in a list, although the plan takes it for a control of that name. */
+async function recordsNamed(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
+  if (step.kind !== null || step.action !== 'click') return []
+  const records = items.filter(({ info }) => info.isRecordData && info.kind !== 'button')
+  const cells = records.filter(({ info }) => info.kind !== 'row')
+  const found = await app.recordsWith(cells.length > 0 ? cells : records, step.sampleData ?? step.label)
+  return found.map(target => asNamed(step, target))
 }

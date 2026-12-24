@@ -194,7 +194,7 @@ Rules:
 - "sampleData" is the value the procedure gives for that field. If it gives none, use null, and put a made-up, clearly fictional value that such a field accepts in "proposedData". Never ask for values in "questions".
 - "kind" is null unless the procedure makes it clear. A column's filter box is a "filter".
 - A magnifying glass, zoom or lookup button beside a field is a click on a "button" whose "label" is the name of the field.
-- Choosing a record in a list that opened is a click on a "row". Its "label" names the list or its column. Its "sampleData" is the record the procedure names, or else null.
+- Choosing a record in a list that opened is a click on a "cell". Its "label" names the list or its column. Its "sampleData" is the record the procedure names, or else null.
 - Moving on with the Tab key is not a step. Neither is a line that names no control, such as "enter any other information" or "review the data": put it into the "text" of the step it belongs to.
 - "section" is the panel, group or list the control is in, only if the procedure says so.
 - "final" is true for anything that saves, submits, posts, approves, sends, prints or deletes.
