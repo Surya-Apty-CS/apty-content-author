@@ -3,12 +3,17 @@ import { AppDriver, DEFAULT_TIMING, type Target } from '../../src/app/driver.js'
 
 export const launch = (): Promise<Browser> => chromium.launch()
 
-export async function open(browser: Browser, url: string, samples: string[] = []) {
+export async function open(
+  browser: Browser,
+  url: string,
+  samples: string[] = [],
+  profileId: string | null = null,
+) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 700 } })
   const page = await context.newPage()
   const app = new AppDriver(
     page,
-    { profileId: null, overrides: {}, samples },
+    { profileId, overrides: {}, samples },
     { ...DEFAULT_TIMING, settle: 10_000 },
     new AbortController().signal,
   )

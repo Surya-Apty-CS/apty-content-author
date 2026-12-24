@@ -118,6 +118,8 @@ export interface ElementInfo {
 
 export interface FrameSummary {
   profileId: string
+  /** Whether the frame carries a mark of that application. Without one, the profile comes from the settings. */
+  isRecognised: boolean
   screenToken: string | null
   heading: string
   title: string

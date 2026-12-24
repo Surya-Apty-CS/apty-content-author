@@ -265,17 +265,20 @@ function createAgent(): PageAgent {
   const elementOf = (id: number): Element | null => elements.get(id)?.deref() ?? null
 
   let detected: AppProfile | null = null
+  let isRecognised = false
   let detectedAt = -Infinity
   const profile = (): AppProfile => {
     // A mark can still turn up later, on a page that has changed since or in an attribute nobody watches.
     const isFresh = detectedAt > lastChange && performance.now() - detectedAt < DETECT_AGAIN
-    if (detected && (detected.id !== 'generic' || isFresh)) return detected
+    if (detected && (isRecognised || isFresh)) return detected
     detectedAt = performance.now()
     const roots = [...rootsOf(document)]
     const marked = PROFILES.find(candidate => queryDeep(candidate.markers, false, roots) !== null)
     const wanted = settings.profileId ? getProfile(settings.profileId) : null
     // The chosen application describes the frame that holds it; the shell around it keeps its own rules.
-    const found = marked ?? (wanted && !wanted.id.startsWith('infor-') ? wanted : getProfile('generic'))
+    const isShell = wanted?.id.startsWith('infor-') && window === window.top
+    const found = marked ?? (wanted && !isShell ? wanted : getProfile('generic'))
+    isRecognised = marked !== undefined
     detected = getProfile(found.id, settings.overrides)
     return detected
   }
@@ -447,6 +450,7 @@ function createAgent(): PageAgent {
       })
       return {
         profileId: current.id,
+        isRecognised,
         screenToken: screenTokenOf(current),
         heading: heading(current),
         title: squash(document.title),

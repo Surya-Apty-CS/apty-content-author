@@ -16,6 +16,7 @@ import type { Conversation } from './corrections.js'
 import type { Human, HumanQuestion } from './human.js'
 import { previewAll } from './preview.js'
 import { catchUp } from './resume.js'
+import { productOf, StartScreen } from './start.js'
 import { firstLine, outcomeOf, RunState, type RunListener } from './state.js'
 
 export interface RunOptions {
@@ -123,11 +124,12 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   ledger.write({ type: 'run', event: options.resume ? 'resumed' : 'started' })
   try {
     listener.phase('Opening Studio')
-    const { studio, page } = await connect({ config, session, human, signal, control }, StudioDriver)
+    const { studio, page, type } = await connect({ config, session, human, signal, control }, StudioDriver)
+    const product = productOf(config, type)
     const app = new AppDriver(
       page,
       {
-        profileId: config.application.profile,
+        profileId: product,
         overrides: config.profiles,
         samples: sampleValues(ledger.plan),
       },
@@ -145,13 +147,13 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       },
     )
     await app.start()
-    await app.goto(config.application.startUrl)
     await options.onPage?.(page)
     run = new RunState({
       config,
       ledger,
       studio,
       app,
+      start: new StartScreen(app, config, product, signal),
       assistant: options.assistant && remembering(options.assistant),
       human,
       signal,
@@ -166,6 +168,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       canSkip: () => state.isAuthoring,
     })
 
+    await run.context.start.reach(question => state.ask(question))
     const { handled, unsaved } = options.resume
       ? await catchUp(run)
       : { handled: new Set<string>(), unsaved: [] }

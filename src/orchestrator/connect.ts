@@ -5,6 +5,7 @@ import { RunControl } from '../core/control.js'
 import { AuthoringError } from '../core/types.js'
 import { poll } from '../core/wait.js'
 import { hostAllowed } from '../policy/gate.js'
+import { watchTypes } from '../studio/application.js'
 import { StudioDriver } from '../studio/driver.js'
 import { DEFAULT_STUDIO_TIMING } from '../studio/window.js'
 import type { Human, HumanQuestion } from './human.js'
@@ -51,8 +52,9 @@ async function waitForApplication(page: Page, { config, human, signal }: Connect
 export async function connect<Driver extends StudioDriver>(
   options: ConnectOptions,
   Driver: new (...args: ConstructorParameters<typeof StudioDriver>) => Driver,
-): Promise<{ studio: Driver; page: Page }> {
+): Promise<{ studio: Driver; page: Page; type: string | null }> {
   const { config, session, human, signal, control = RunControl.from(signal) } = options
+  const types = watchTypes(session.context)
   const studio = new Driver(
     await session.openStudio(signal),
     {
@@ -78,5 +80,7 @@ export async function connect<Driver extends StudioDriver>(
     tab => waitForApplication(tab, options),
     async () => (await human.ask(SECOND_TAB, signal)) === 'close',
   )
-  return { studio, page }
+  const type = await poll(async () => types.typeOf(application), { timeout: 2_000, signal })
+  types.end()
+  return { studio, page, type }
 }

@@ -26,6 +26,7 @@ import type { StepSettings } from '../studio/form.js'
 import type { StoredWorkflow } from '../studio/stored.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
+import type { StartScreen } from './start.js'
 
 /** A captured step while it is being worked on. */
 /** What is answered when a person typed something else instead of choosing. */
@@ -63,6 +64,7 @@ export interface RunContext {
   ledger: Ledger
   studio: StudioDriver
   app: AppDriver
+  start: StartScreen
   assistant: Assistant | null
   human: Human
   signal: AbortSignal

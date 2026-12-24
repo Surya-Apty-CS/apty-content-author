@@ -150,13 +150,13 @@ class Preview {
 
   /** What was wrong, in the order it came up, and what else ended the play before its time. */
   async play(): Promise<{ troubles: Trouble[]; problem: string | null }> {
-    const { studio, app, config, signal } = this.run.context
+    const { studio, app, start, signal } = this.run.context
     // What an earlier play saw says nothing about the draft as it is now.
     for (const id of this.run.captured) this.run.forget(id, 'preview')
     await this.run.control.hold()
     // It starts from the first screen, so whatever a person did before does not matter.
     this.run.control.takeHandedOver()
-    await app.goto(config.application.startUrl)
+    await start.reach(question => this.run.ask(question))
     await studio.startPreview()
     try {
       const last = await this.playSteps()

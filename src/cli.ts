@@ -261,9 +261,11 @@ async function doctorLive(config: Config): Promise<void> {
       session,
       {
         tell: print,
-        ask: async ({ title, options }) => {
+        ask: async ({ title, detail, options }) => {
           const list = options.map(({ label }, index) => `  ${index + 1}  ${label}`).join('\n')
-          const answer = process.stdin.isTTY ? await terminal.question(`${title}\n${list}\n> `) : ''
+          const answer = process.stdin.isTTY
+            ? await terminal.question(`${title}\n${detail}\n${list}\n> `)
+            : ''
           return (options[Number(answer) - 1] ?? options.at(-1)!).id
         },
       },

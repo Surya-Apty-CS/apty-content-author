@@ -24,13 +24,36 @@ export interface FixtureApps {
   close(): Promise<void>
 }
 
+/** Every application has the portal's address, and none is open at first. */
+const portalHome = (port: number, atOnce = '') =>
+  `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:560px}</style>
+  <portal-root></portal-root>
+  <button onclick="openApp('/ln-shell', '/portal-home/ln')">Infor LN</button>
+  <button onclick="openApp('/ln-shell')">Infor LN without an address</button>
+  <button onclick="openApp('/m3')">Infor M3</button>
+  <script>
+    const openApp = (path, address) => {
+      document.querySelector('iframe')?.remove()
+      const frame = document.createElement('iframe')
+      frame.name = 'app'
+      frame.src = 'http://localhost:${port}' + path
+      document.body.append(frame)
+      if (address) history.pushState(null, '', address)
+    }
+    ${atOnce}
+  </script>`
+
 /** Serves the made-up applications. Nothing in them comes from a real system. */
 export async function startFixtureApps(): Promise<FixtureApps> {
   const drafts = new Map<string, Draft>()
   let publishes = 0
   let visits = 0
 
-  const studioApi = async (request: IncomingMessage, path: string): Promise<unknown> => {
+  const studioApi = async (
+    request: IncomingMessage,
+    { pathname: path, searchParams }: URL,
+  ): Promise<unknown> => {
+    if (/\/application\/[0-9a-f-]{36}$/.test(path)) return Object.fromEntries(searchParams)
     let body = ''
     for await (const chunk of request) body += String(chunk)
     if (path.endsWith('/publish')) return (publishes++, {})
@@ -51,7 +74,7 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       response.setHeader('access-control-allow-headers', '*')
       response.setHeader('access-control-allow-methods', '*')
       if (request.method === 'OPTIONS') return void response.writeHead(204).end()
-      void studioApi(request, url.pathname).then(answer => {
+      void studioApi(request, url).then(answer => {
         response.writeHead(request.method === 'POST' ? 201 : 200, { 'content-type': 'application/json' })
         response.end(JSON.stringify(answer))
       })
@@ -69,6 +92,12 @@ export async function startFixtureApps(): Promise<FixtureApps> {
           customElements.define('ids-button', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<button><slot></slot></button>' } })
           customElements.define('portal-root', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<h1>Infor OS Portal</h1><ids-button data-automation-id="apps"><span class="audible">Applications</span></ids-button>' } })
         </script>`,
+      '/portal-home': () => portalHome(port),
+      '/portal-home/ln': () => portalHome(port, "openApp('/ln-shell')"),
+      '/portal-home/m3': () => portalHome(port, "openApp('/m3')"),
+      '/portal-home/other': () => portalHome(port, "openApp('/office')"),
+      '/m3': () =>
+        '<!doctype html><title>H5</title><div id="panel-header">MMS001/B1 Item</div><input aria-label="Item number">',
       '/ln-shell':
         () => `<!doctype html><title>LN shell</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:98%}</style>
         <iframe name="servlet" src="/ln?${url.searchParams}"></iframe>`,

@@ -46,4 +46,22 @@ export function getProfile(id: string, overrides: ProfileOverrides = {}): AppPro
   return { ...found, ...changes, codes, finalCodes, id: found.id }
 }
 
+/** By the type an application has in Apty. */
+const TYPES: Readonly<Record<string, AppProfile>> = {
+  INFOR_LN: inforLn,
+  INFOR_M3: inforM3,
+  INFOR_CSI: inforCsi,
+  INFOR_ONR: inforOnRamp,
+  INFOR_FSM: inforFsm,
+  INFOR_HRT: inforHrTalent,
+  INFOR_CSD: inforCsd,
+  SALESFORCE: salesforce,
+  WORKDAY: workday,
+  ORACLE: oracle,
+  DYNAMICS365: dynamics,
+  SERVICE_NOW: serviceNow,
+}
+
+export const profileOfType = (type: string | null): string | null => (type && TYPES[type]?.id) ?? null
+
 export const isKnownProfile = (id: string): boolean => PROFILES.some(candidate => candidate.id === id)

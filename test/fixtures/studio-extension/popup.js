@@ -356,6 +356,9 @@ async function chooseApp(name) {
   loading = true
   show(null)
   const isWanted = name === config.application
+  // Studio loads the application first, and only then opens its tab.
+  const about = new URLSearchParams({ name, code: (isWanted && config.type) || 'GENERIC' })
+  await fetch(`${config.api}/dap/tenant/1/application/${crypto.randomUUID()}?${about}`)
   // Another application has another page, and another host than a run may use.
   const url = new URL(isWanted ? config.url : '/office?wait=1500', config.url)
   if (!isWanted) url.hostname = 'other.localhost'

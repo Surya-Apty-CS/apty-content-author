@@ -300,6 +300,19 @@ describe('the last moment before a press', () => {
   })
 })
 
+it('goes by the chosen Infor application only inside the portal, and says that it was not recognised', async () => {
+  const app = await open(browser, `${apps.outer}/portal-home/m3`, [], 'infor-fsm')
+  const { frames } = await app.screen()
+  expect(frames.map(({ summary: { profileId, isRecognised } }) => ({ profileId, isRecognised }))).toEqual([
+    { profileId: 'infor-portal', isRecognised: true },
+    { profileId: 'infor-m3', isRecognised: true },
+  ])
+  await app.goto(`${apps.outer}/portal-home/other`)
+  const [shell, inner] = (await app.screen()).frames
+  expect(shell!.summary.profileId).toBe('infor-portal')
+  expect(inner!.summary).toMatchObject({ profileId: 'infor-fsm', isRecognised: false })
+})
+
 describe('an LN screen two frames deep on another site', () => {
   it('opens menus by path, survives new counters, and keeps list and form fields apart', async () => {
     const app = await open(browser, `${apps.outer}/portal`)
