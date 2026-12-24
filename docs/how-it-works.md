@@ -19,19 +19,20 @@ flowchart LR
   V --> T[Report]
 ```
 
-| Folder             | Task                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `src/page`         | Runs inside every frame: reads controls, proposes selectors, looks them up as Apty's player does |
-| `src/app`          | Drives the target application                                                                    |
-| `src/studio`       | Drives the Studio window. Every name it relies on is in `markers.ts`                             |
-| `src/profiles`     | What is special about each application, as data                                                  |
-| `src/policy`       | What may be pressed                                                                              |
-| `src/documents`    | Reads the text out of documents                                                                  |
-| `src/checker`      | The checks on selector, trigger and saved draft                                                  |
-| `src/ai`           | The providers and the questions asked of them                                                    |
-| `src/orchestrator` | The order of things, corrections, repairs, preview and resuming                                  |
-| `src/core`         | Plan, run record, settings, and who has the application right now (`control.ts`)                 |
-| `src/panel`        | The local page you work with. It only shows what the run tells it                                |
+| Folder             | Task                                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/page`         | Runs inside every frame: reads controls, proposes selectors, looks them up as Apty's player does. `guard.ts` judges each press inside the event |
+| `src/app`          | The target application: `screen.ts` reads it, `driver.ts` acts on it                                                                            |
+| `src/studio`       | Drives the Studio window. Every name it relies on is in `markers.ts`                                                                            |
+| `src/profiles`     | What is special about each application, as data                                                                                                 |
+| `src/policy`       | What may be pressed                                                                                                                             |
+| `src/documents`    | Reads the text out of documents                                                                                                                 |
+| `src/checker`      | The checks on selector, trigger and saved draft                                                                                                 |
+| `src/ai`           | The providers and the questions asked of them                                                                                                   |
+| `src/orchestrator` | The order of things, corrections, repairs, preview and resuming. Every action goes through `RunState.perform` in `state.ts`                     |
+| `src/core`         | Plan, run record, settings, and who has the application right now (`control.ts`)                                                                |
+| `src/panel`        | The local page you work with. It only shows what the run tells it. `web` is what runs in the browser                                            |
+| `src/report`       | The report, as data and as a page in the colours of the panel                                                                                   |
 
 ## Two loops
 
@@ -181,6 +182,16 @@ it from afar, and a shared store for runs and keys.
 
 - **Pictures for the AI.** They would show field contents and records, and no check could rely on what the AI sees in them.
 - **Voice.** Typing covers the same corrections.
+
+## Changing the code
+
+- `npm run check` does what GitHub does for each change: types, style and all tests. The tests need Chromium, but no key
+  and no Studio.
+- `npm run build` has to come before the tests in `test/browser` and `test/e2e`, because they use what was built.
+- The panel's colours, sizes and fonts are variables in `src/panel/web/styles/tokens.css`, each with its light and its dark
+  value. The report uses the same file. The fonts, Inter and DM Sans, come with the tool, so the panel loads nothing from the
+  internet.
+- `ledger.jsonl` in the folder of a run says what happened, line by line, and why something was tried again (`"type":"retry"`).
 
 ## Adding or correcting an application
 

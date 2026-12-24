@@ -1,6 +1,6 @@
 # What has been tested
 
-Run everything with `npm run check`.
+Run everything with `npm run check`. GitHub runs the same for each change.
 
 There are four states, and they are kept apart here: **tested on copies**, **tried on a build of the real Studio**, **seen
 on the real system**, and **not tested**.
@@ -31,6 +31,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
   draft; Ctrl+C in the middle of a run
 - A step that cannot be carried out in the preview, which must not count as passed
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
+- A page that is too busy to answer for a moment, and a menu of Studio that is gone right before the press
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
   too late for Studio; a preview that Studio ends itself in the moment the tool wants to end it
 - Studio in a wide and in a narrow window
@@ -53,16 +54,17 @@ pick, and takes no other pick for a while in frames within frames of another sit
   person is at work, and a part of the page from a host that is not allowed
 - Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
   and requests to publish or to switch off a safety rule, which are refused
-- The panel with the keyboard alone
+- The panel with the keyboard alone, on a small window, and from one open point of a long plan to the next
+- Something typed when the run has just ended: it is answered, not dropped
 
 **The AI providers**
 
 - All five, against a local server that answers in their form
-- An answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
+- An answer that takes too long, an answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
 
 **Documents, rules and the setup**
 
-- Word with numbered lists and tables, Excel with dates, formulas and joined cells, PowerPoint, PDF, OpenDocument, rich text, CSV and
+- Word with numbered lists and tables, a PDF that a browser printed, Excel with dates, formulas and joined cells, PowerPoint, OpenDocument, rich text, CSV and
   web pages; files made by LibreOffice and two other programs were read by hand as well, but none from Microsoft Office itself
 - Hidden words, rows, sheets and slides, files that unpack to far more than they seem, and files with the wrong ending
 - Rules for all steps, for a kind of control, for one label and for the last step, in a run from start to end; rules that
@@ -72,6 +74,8 @@ pick, and takes no other pick for a while in frames within frames of another sit
 **Files and the panel**
 
 - Damaged Word and PDF files, text in other encodings, broken settings and plan files, a run record that ends in half a line
+- Texts on the panel against their background and names for screen readers, by hand with axe, in light and dark. One thing
+  is left as it is in Apty: white on orange, on the main button in light mode, has a contrast of 3.1 and not 4.5
 - Letters outside English that arrive in two parts, a panel that stops reading, and a plan that is half edited when the page
   is loaded again
 

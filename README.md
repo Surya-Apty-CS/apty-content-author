@@ -70,7 +70,9 @@ A panel opens in your browser. Drop a document in it, or type what the workflow 
 
 1. The panel shows the text of the document. Take out what does not belong to the task. The AI then makes a plan, one step
    per line, and names the lines that no step covers.
-2. You read the plan, correct it, and approve it. Nothing happens in the application before that.
+2. The plan is drawn from start to end, as Studio draws a workflow. Choose a step to change it, press **+** to add a
+   message or a branch, and approve. What is still open is counted at the bottom, and **Show it** leads to it. Nothing
+   happens in the application before you approve.
 3. A browser opens. Sign in to the application and to Studio when asked. Passwords are never read or stored. If your
    application belongs to another account, the tool waits while you switch Studio to it. Studio remembers that for the next run.
 4. The tool does each step once: finds the control, captures it in Studio, checks it, and goes on. The panel says what it
@@ -168,9 +170,9 @@ These stay with you, in Studio:
 
 | Result        | Meaning                                                              |
 | ------------- | -------------------------------------------------------------------- |
-| **PASSED**    | Every check that applies passed, and the preview showed the step     |
-| **REPAIRED**  | The same, after the tool replaced something, such as a poor selector |
-| **NEEDS YOU** | Something is wrong or could not be proven. The report says what      |
+| **Passed**    | Every check that applies passed, and the preview showed the step     |
+| **Repaired**  | The same, after the tool replaced something, such as a poor selector |
+| **Needs you** | Something is wrong or could not be proven. The report says what      |
 
 `report.html` and `report.json` hold no sample values. In the same folder, `procedure.txt` and `plan.json` hold what you
 gave as you wrote it, so leave those two out when you pass a run on.
@@ -187,6 +189,8 @@ would use:
 ```bash
 npm run author -- inspect
 ```
+
+## More
 
 - [How it works, and what it covers](docs/how-it-works.md)
 - [What has been tested, and what has not](docs/tested.md)
