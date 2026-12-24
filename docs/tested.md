@@ -31,7 +31,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
   draft; Ctrl+C in the middle of a run
 - A step that cannot be carried out in the preview, which must not count as passed
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
-- A page that is too busy to answer for a moment, and a menu of Studio that is gone right before the press
+- A page that is too busy to answer for a moment, and every menu of Studio, and the button of a rule, gone right before the press
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
   too late for Studio; a preview that Studio ends itself in the moment the tool wants to end it
 - Studio in a wide and in a narrow window
@@ -65,7 +65,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
 **Documents, rules and the setup**
 
 - Word with numbered lists and tables, a PDF that a browser printed, Excel with dates, formulas and joined cells, PowerPoint, OpenDocument, rich text, CSV and
-  web pages; files made by LibreOffice and two other programs were read by hand as well, but none from Microsoft Office itself
+  web pages; 13 files made by LibreOffice and three other programs were read by hand as well, but none from Microsoft Office itself
 - Hidden words, rows, sheets and slides, files that unpack to far more than they seem, and files with the wrong ending
 - Rules for all steps, for a kind of control, for one label and for the last step, in a run from start to end; rules that
   cannot be carried out, and rules that ask for something forbidden
@@ -85,13 +85,14 @@ By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real 
 the applications. Each run went from an empty Studio to the end of the preview, without a question unless the table says so, and nothing
 was published.
 
-| What                                                                                            | Result                                                   |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `doctor --live` on the LN copy                                                                  | 100 of 100 found                                         |
-| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named | All played, 113 seconds; the two questions came as meant |
-| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                           | All played, 140 seconds                                  |
-| 4 steps on a page without frames                                                                | All played, 45 seconds                                   |
-| A message, an extra button, colour, side, distance, a branch and an entry point                 | Played both ways, 58 seconds                             |
+| What                                                                                                                  | Result                                                   |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `doctor --live` on the LN copy                                                                                        | 100 of 100 found                                         |
+| The built program from a Word file, a PDF and an Excel file: upload, rules, plan, 6 or 7 steps in the LN copy, report | All played, about 140 seconds each                       |
+| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named                       | All played, 113 seconds; the two questions came as meant |
+| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                                                 | All played, 140 seconds                                  |
+| 4 steps on a page without frames                                                                                      | All played, 45 seconds                                   |
+| A message, an extra button, colour, side, distance, a branch and an entry point                                       | Played both ways, 58 seconds                             |
 
 In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN.
 
