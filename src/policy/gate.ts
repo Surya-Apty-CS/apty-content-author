@@ -27,8 +27,7 @@ export interface GateInput {
   info: ElementInfo
   profile: AppProfile
   pageUrl: string
-  /** Where the frame with the control comes from. A page can hold frames of other places. */
-  /** Empty when it is not known whose frame it is. */
+  /** Where the frame with the control comes from: a page can hold frames of other places. Empty when that is not known. */
   frameUrl: string
   allowedHosts: readonly string[]
   /** A person has just allowed this one press. It covers a plain "Save" button and nothing else. */
@@ -53,7 +52,7 @@ export function judge({
   if (!hostAllowed(frameUrl, allowedHosts)) {
     const host = hostOf(frameUrl)
     const why = host
-      ? `comes from ${host}. If that belongs to the application, add it to "application.allowedHosts".`
+      ? `comes from ${host}, which nobody has allowed.`
       : 'is cut off from the application, so it is not known whose it is. Add this step in Studio yourself.'
     return { kind: 'refuse', reason: `"${info.label}" is in a part of the page that ${why}` }
   }

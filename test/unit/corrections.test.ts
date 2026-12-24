@@ -187,7 +187,7 @@ describe('revise', () => {
     const hint = planStep({ id: 'm', action: 'message', name: 'Hint', label: 'Hint', origin: 'person' })
     const withHint = { ...plan, steps: [hint, ...plan.steps] }
     const change = (correction: Pending['correction']) => revise(withHint, said(correction), progress)
-    expect(change({ kind: 'trigger', stepId: 'm', trigger: 'CLICK_ELEMENT' }).ok).toBe(false)
+    expect(change({ kind: 'setting', stepId: 'm', setting: 'advance', value: 'click' }).ok).toBe(false)
     expect(change({ kind: 'setting', stepId: 'm', setting: 'highlight', value: 'blink' }).ok).toBe(false)
     expect(change({ kind: 'setting', stepId: 'm', setting: 'place', value: 'top left' }).ok).toBe(true)
   })

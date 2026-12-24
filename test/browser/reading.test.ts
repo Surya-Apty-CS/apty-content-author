@@ -37,6 +37,19 @@ it('distrusts a bare tag on a page', async () => {
   expect(await lastingProblems(app, inComponent, 'button')).toEqual([])
 })
 
+it('takes a menu row that is drawn as a box in a box for one control, and two rows for two', async () => {
+  const app = await open(browser, `${apps.inner}/ln`, [], 'infor-ln')
+  await app.page.evaluate(() => {
+    const row = (code: string) =>
+      `<div id="node-${code}"><div class="TreeItem"><a class="TreeItem">Twice drawn</a></div></div>`
+    document.body.insertAdjacentHTML('beforeend', row('one') + row('two'))
+  })
+  const found = (await app.inventory()).filter(({ info }) => info.label === 'Twice drawn')
+  expect(found.map(({ info }) => info.kind)).toEqual(['menu-item', 'menu-item'])
+  const best = await Promise.all(found.map(target => app.proposals(target)))
+  expect(best.map(([first]) => first?.selector)).toEqual(['[id="node-one"]', '[id="node-two"]'])
+})
+
 describe('what pressing something would do', () => {
   it('sees through withheld record labels, and takes record names for names', async () => {
     const app = await open(browser, `${apps.outer}/awkward`)

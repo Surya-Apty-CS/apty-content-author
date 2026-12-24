@@ -212,10 +212,7 @@ export class Author {
         // After a person had the application, the question can be out of date.
         await run.control.checkpoint()
         if (run.control.takeSkip()) return 'skip'
-        const foreign = await run.foreignHosts()
-        const why = `Part of this page comes from ${foreign.join(' and ')}, so nothing is done there. If it belongs to the application, stop the run and add it to "application.allowedHosts" in the settings.`
-        const detail = foreign.length > 0 ? `${question.detail} ${why}` : question.detail
-        const answer = await run.ask({ ...question, detail }, true)
+        const answer = await run.ask(question, true)
         if (answer !== CORRECTED) return answer
         if (run.control.takeSkip()) return 'skip'
         throw new HandedBack('You corrected something.')
@@ -430,11 +427,10 @@ export class Author {
       step,
       target,
       proof,
-      settings: settingsOf(step, chooseTrigger(step.action, info, null)),
+      settings: settingsOf(step, chooseTrigger(step, info, null)),
       captureOnly: !permitted,
       events: null,
     }
-    if (['check', 'uncheck'].includes(step.action)) work.settings.trigger = 'CLICK_NEXT'
 
     // The next field is on this same screen, so the AI can be asked about it while Studio is busy.
     if (next && assistant && permitted && !mayLeave(step.action, info))
@@ -597,7 +593,7 @@ export class Author {
     )
     if (how === 'done') await app.settle()
     this.takeSurprises(step)
-    run.assertInside(step)
+    await run.assertInside(step)
     return { events, performed }
   }
 
@@ -650,7 +646,7 @@ export class Author {
     run.update(step.id, { performed: true })
     run.check(step.id, [checkTrigger(work.settings.trigger, true, work.events)])
     this.takeSurprises(step)
-    run.assertInside(step)
+    await run.assertInside(step)
   }
 
   private async actAndSettle(work: Work, next: PlanStep | null): Promise<void> {
@@ -659,7 +655,7 @@ export class Author {
     const { events, performed } = await this.act(step, work.target, next)
     work.events = events
     run.record(step.id).performed = true
-    const best = performed ? chooseTrigger(step.action, work.target.info, events) : work.settings.trigger
+    const best = performed ? chooseTrigger(step, work.target.info, events) : work.settings.trigger
     let result = checkTrigger(best, performed, events)
     let trigger = best
     if (result.status === 'fail') {

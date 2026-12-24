@@ -467,7 +467,7 @@ class Preview {
     }
     if (!target) return
     app.takeSurprises()
-    this.run.assertInside(step)
+    await this.run.assertInside(step)
   }
 
   private async perform(step: PlanStep, target: Target): Promise<void> {

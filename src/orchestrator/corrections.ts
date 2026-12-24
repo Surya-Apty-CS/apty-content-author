@@ -220,7 +220,7 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
   const number = numberOf(stepId)
   const step = steps[number - 1]
   if (!step) return no('That step is no longer in the plan.')
-  if (isDrawn(step) && ['sample-data', 'other-control', 'trigger'].includes(correction.kind))
+  if (isDrawn(step) && ['sample-data', 'other-control'].includes(correction.kind))
     return no(`Step ${number} has no control in the application, so there is nothing of that kind to change.`)
   switch (correction.kind) {
     case 'wording': {
@@ -283,16 +283,6 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
         `Step ${number}, "${step.name}", is taken out.`,
         isCaptured(stepId) ? { kind: 'delete', stepId } : { kind: 'plan-only' },
       )
-    case 'trigger':
-      if (!isCaptured(stepId))
-        return no(`Step ${number} is not captured yet. Say it again when it is, so that it can be tested.`)
-      return {
-        ok: true,
-        plan,
-        stepId,
-        text: `Step ${number} advances in another way.`,
-        effect: { kind: 'settings', stepId },
-      }
   }
 }
 
@@ -307,7 +297,6 @@ export interface Reply {
   text: string
 }
 
-/** What a person types while a run goes on. */
 /** What the conversation has to know about the run. */
 export interface RunView {
   plan(): Plan
@@ -315,6 +304,7 @@ export interface RunView {
   canSkip(): boolean
 }
 
+/** What a person types while a run goes on. */
 export class Conversation {
   private pending: Pending[] = []
   private context: RunView | null = null
@@ -421,7 +411,5 @@ function describeCorrection(correction: Pending['correction'], plan: Plan): stri
       return `Step ${at(correction.stepId)}: ${correction.setting} is "${correction.value}". ${later}`
     case 'remove-step':
       return `Step ${at(correction.stepId)} is taken out. ${later}`
-    case 'trigger':
-      return `Step ${at(correction.stepId)} advances in another way. ${later}`
   }
 }

@@ -18,7 +18,7 @@ import {
   type Settings,
 } from '../core/settings.js'
 import { clip, normalise } from '../core/text.js'
-import { AuthoringError, TRIGGERS, type ElementInfo, type Trigger } from '../core/types.js'
+import { AuthoringError, type ElementInfo } from '../core/types.js'
 import { UnusableAnswer, type AiProvider, type Question, type Usage } from './provider.js'
 
 export interface AiCallRecord {
@@ -63,7 +63,6 @@ export type Correction =
   | { kind: 'other-control'; stepId: string; description: string; section: string | null }
   | { kind: 'add-step'; afterStepId: string | null; step: DraftStep }
   | { kind: 'remove-step'; stepId: string }
-  | { kind: 'trigger'; stepId: string; trigger: Trigger }
   | { kind: 'setting'; stepId: string; setting: SettingName; value: string }
   /** `target` is the ID of a step, "end", or the name of another workflow and its step. */
   | { kind: 'add-branch'; afterStepId: string | null; rule: string; target: string }
@@ -78,7 +77,6 @@ const CorrectionSchema = z.object({
     'other-control',
     'add-step',
     'remove-step',
-    'trigger',
     'setting',
     'add-branch',
     'unclear',
@@ -89,14 +87,13 @@ const CorrectionSchema = z.object({
   text: z.string().nullable(),
   value: z.string().nullable(),
   section: z.string().nullable(),
-  trigger: z.enum(TRIGGERS).nullable(),
   setting: z.enum(SETTING_NAMES).nullable(),
   step: DraftStepSchema.nullable(),
   question: z.string().nullable(),
 })
 
 function correctionFrom(answer: z.infer<typeof CorrectionSchema>, ids: ReadonlySet<string>): Correction {
-  const { kind, stepId, name, text, value, section, trigger, setting, step, question } = answer
+  const { kind, stepId, name, text, value, section, setting, step, question } = answer
   const unclear = (what: string): Correction => ({ kind: 'unclear', question: question?.trim() || what })
   if (kind === 'not-allowed') return { kind }
   if (kind === 'unclear') return unclear('What should be different, and in which step?')
@@ -125,8 +122,6 @@ function correctionFrom(answer: z.infer<typeof CorrectionSchema>, ids: ReadonlyS
       return setting && value !== null
         ? { kind, stepId, setting, value }
         : unclear('Which setting should be different, and how?')
-    case 'trigger':
-      return trigger ? { kind, stepId, trigger } : unclear('When should the next step appear?')
     case 'remove-step':
       return { kind, stepId }
   }
@@ -142,7 +137,8 @@ export interface Assistant {
   understand?(said: string, steps: readonly PlanStep[], currentId: string | null): Promise<Correction>
 }
 
-const SETTING_RULES = `- highlight: none, highlight, blink or focus
+const SETTING_RULES = `- advance: when the next step appears: next (the balloon's "Next" button), click (a click on the control), change (its value changes) or auto (by the kind of control, which is usual)
+- highlight: none, highlight, blink or focus
 - colour: 1 to 5, the highlight's colour in Studio's order
 - side: automatic, top, bottom, left or right, where the balloon stands
 - distance: pixels between the balloon and the control
@@ -162,7 +158,10 @@ const PLAN_RULES = `You turn a written procedure for a business application into
 
 Rules:
 - One step per thing the user does on the screen, in the order of the procedure. Never add, merge or drop one.
-- "source" is copied word for word from the procedure: the shortest stretch that asks for this step.
+- The text comes from a document. Titles, purpose, roles, history, notes and expected results are not steps.
+- " | " separates the cells of a table's row. One row is usually one step, and its cells name the screen, the action, the field or the value.
+- If the document describes several separate tasks, plan the first and ask in "questions" which one is meant.
+- "source" is copied word for word from the procedure: the shortest stretch that asks for this step. In a table it stays within one cell.
 - "label" is the text on the control itself, as the procedure names it, without words such as "button" or "field".
 - A menu path such as "Common > Master Data > Items" becomes one click per level. "menuPath" lists the levels above it.
 - Choosing a value in a dropdown is one "select" step on the field. Never a second step for the choice.
@@ -211,7 +210,6 @@ const CORRECTION_RULES = `A person watches while a walkthrough is being made and
 - "other-control": the step is about another control, whose label goes in "value", and its panel or group in "section" if it is said.
 - "add-step": a new step, complete in "step", after the step in "stepId". Its action is "message" when it only tells the user something and belongs to no control. Its "source" is the person's own words. Its "sampleData" is null unless the person gives the value.
 - "remove-step": the step is left out.
-- "trigger": when the next step appears. CLICK_NEXT is the "Next" button of the balloon, CLICK_ELEMENT a click on the control, CHANGE_ELEMENT a changed value.
 - "setting": how the step looks or behaves, in "setting" and "value". Names of rules and content are copied exactly from what the person typed. The settings:
 ${SETTING_RULES}
 - "add-branch": from the step in "stepId" on, the workflow goes elsewhere while a rule in Studio holds. The rule's exact name goes in "name". "value" is the id of the step it goes to, "end", or "workflow name > step name" for another workflow.

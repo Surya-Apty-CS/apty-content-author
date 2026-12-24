@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { checkBranch, checkMessage, checkSaved } from '../../src/checker/saved.js'
 import { lastingPath, reviewPath, reviewSelection, type SelectionFacts } from '../../src/checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../../src/checker/trigger.js'
-import { SettingsSchema, STUDIO_DEFAULTS } from '../../src/core/settings.js'
-import type { LookupResult, WatchedEvents } from '../../src/core/types.js'
+import { SettingsSchema, STUDIO_DEFAULTS, type Advance } from '../../src/core/settings.js'
+import type { ActionKind, ElementInfo, LookupResult, WatchedEvents } from '../../src/core/types.js'
 import type { StoredLook, StoredStep } from '../../src/studio/stored.js'
+import { info, planStep } from './make.js'
 
 const hit = (changes: Partial<LookupResult> = {}): LookupResult => ({
   problem: null,
@@ -123,15 +124,36 @@ const events = (changes: Partial<WatchedEvents> = {}): WatchedEvents => ({
 })
 
 describe('triggers', () => {
-  it('waits for "change" only where it was seen to fire', () => {
-    const select = { tag: 'select', type: '' }
-    expect(chooseTrigger('select', select, events({ change: 1 }))).toBe('CHANGE_ELEMENT')
-    expect(chooseTrigger('select', select, events())).toBe('CLICK_NEXT')
-    expect(chooseTrigger('select', { tag: 'div', type: '' }, events({ change: 1 }))).toBe('CLICK_NEXT')
+  const wayOn = (
+    action: ActionKind,
+    control: Partial<ElementInfo>,
+    seen: WatchedEvents | null = null,
+    advance: Advance = 'auto',
+  ) => {
+    const { settings } = planStep()
+    return chooseTrigger({ action, settings: { ...settings, advance } }, info(control), seen)
+  }
+
+  it('goes on with the click on what is pressed, and with "Next" after what is filled in', () => {
+    for (const kind of ['button', 'link', 'menu-item', 'tab', 'option', 'row', 'other'] as const)
+      expect([kind, wayOn('click', { kind })]).toEqual([kind, 'CLICK_ELEMENT'])
+    for (const kind of ['text', 'date', 'lookup', 'select', 'combobox', 'filter'] as const)
+      expect([kind, wayOn('click', { kind })]).toEqual([kind, 'CLICK_NEXT'])
+    for (const action of ['type', 'date', 'lookup', 'select', 'press-enter'] as const)
+      expect([action, wayOn(action, { kind: 'text' }, events({ change: 1 }))]).toEqual([action, 'CLICK_NEXT'])
   })
 
-  it('lets the user say when typing is done', () => {
-    expect(chooseTrigger('type', { tag: 'input', type: 'text' }, events({ change: 1 }))).toBe('CLICK_NEXT')
+  it('goes on with a tick only if it was seen to send something', () => {
+    const box = { kind: 'checkbox', type: 'checkbox' } as const
+    expect(wayOn('check', box)).toBe('CLICK_NEXT')
+    expect(wayOn('check', box, events({ change: 1, mousedown: 1 }))).toBe('CHANGE_ELEMENT')
+    expect(wayOn('check', { kind: 'checkbox', type: '' }, events({ mousedown: 1 }))).toBe('CLICK_ELEMENT')
+  })
+
+  it('does what was asked for instead', () => {
+    expect(wayOn('click', { kind: 'button' }, null, 'next')).toBe('CLICK_NEXT')
+    expect(wayOn('type', { kind: 'text' }, null, 'change')).toBe('CHANGE_ELEMENT')
+    expect(wayOn('type', { kind: 'text' }, null, 'click')).toBe('CLICK_ELEMENT')
   })
 
   it('fails an event that never came and does not claim to have tested an unpressed button', () => {

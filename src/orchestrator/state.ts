@@ -25,6 +25,7 @@ import type { StudioDriver } from '../studio/driver.js'
 import type { StepSettings } from '../studio/form.js'
 import type { StoredWorkflow } from '../studio/stored.js'
 import type { Conversation } from './corrections.js'
+import { askAboutHost, askAboutHosts, type HostDeps } from './hosts.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 import type { StartScreen } from './start.js'
 
@@ -323,13 +324,21 @@ export class RunState {
     return { option: answer, text }
   }
 
-  /** Hosts of parts of the page that nobody allowed. Nothing is done there, and a person should know. */
-  async foreignHosts(): Promise<string[]> {
-    const { app, config } = this.context
-    const { frames } = await app.screen()
-    const urls = await Promise.all(frames.map(({ frame }) => frameUrl(frame).catch(() => '')))
-    const foreign = urls.filter(url => !hostAllowed(url, config.application.allowedHosts))
-    return [...new Set(foreign.map(hostOf))].filter(Boolean)
+  private get hostDeps(): HostDeps {
+    const { config, human } = this.context
+    return { config, ask: question => this.ask(question), tell: text => human.tell(text) }
+  }
+
+  /** Has a person decide about the addresses of the application before any step is at stake. */
+  askAboutHosts(): Promise<void> {
+    return askAboutHosts(this.context.app, this.hostDeps)
+  }
+
+  /** Has a person decide about an address that a step needs. */
+  private async needHost(url: string, stepId: string): Promise<void> {
+    const host = hostOf(url)
+    if (host && !hostAllowed(url, this.context.config.application.allowedHosts))
+      await askAboutHost(host, this.hostDeps, stepId)
   }
 
   /** Whether the gate would let a step through as it is now. Asks nobody. */
@@ -361,6 +370,7 @@ export class RunState {
     // A menu can have closed. It is judged by what was seen, and again when it is open for the press.
     const info = exact ? { ...exact, label: exact.isRecordData ? found.info.label : exact.label } : found.info
     const target = { frame: found.frame, info }
+    await this.needHost(await frameUrl(found.frame), step.id)
     const verdict = await this.judged(step, target)
     if (verdict.kind === 'allow') return true
     if (verdict.kind === 'refuse') throw new AuthoringError(verdict.reason)
@@ -446,13 +456,12 @@ export class RunState {
     return true
   }
 
-  assertInside(step: PlanStep): void {
+  /** A step can lead to another address. Whether that is still the application is for a person to say. */
+  async assertInside(step: PlanStep): Promise<void> {
     const { app, config } = this.context
-    if (hostAllowed(app.page.url(), config.application.allowedHosts)) return
-    throw new AuthoringError(
-      `"${step.label}" led out of the application.`,
-      'If that place belongs to it, add its host to "application.allowedHosts".',
-    )
+    await this.needHost(app.page.url(), step.id)
+    if (!hostAllowed(app.page.url(), config.application.allowedHosts))
+      throw new AuthoringError(`"${step.label}" led out of the application.`)
   }
 
   /** What a person did in the meantime can be why something failed. */

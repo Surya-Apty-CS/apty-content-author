@@ -1,28 +1,44 @@
-import type { ActionKind, CheckResult, ElementInfo, Trigger, WatchedEvents } from '../core/types.js'
+import type { PlanStep } from '../core/plan.js'
+import type { Advance } from '../core/settings.js'
+import type { CheckResult, ElementInfo, ElementKind, Trigger, WatchedEvents } from '../core/types.js'
+
+/** Clicked or not, what is in these is only complete once the user says so. */
+const FILLED_IN: ReadonlySet<ElementKind> = new Set([
+  'text',
+  'date',
+  'lookup',
+  'select',
+  'combobox',
+  'filter',
+])
+const CHOSEN: Record<Exclude<Advance, 'auto'>, Trigger> = {
+  next: 'CLICK_NEXT',
+  click: 'CLICK_ELEMENT',
+  change: 'CHANGE_ELEMENT',
+}
 
 /**
- * What Apty should wait for. `events` are what the element really received when the step was carried out:
- * many rich widgets never fire `change`, and a step waiting for it would hang for ever.
+ * What Apty should wait for: the press on what is pressed, and "Next" for what is filled in, unless something
+ * else was asked for. `events` are what the element really received when the step was carried out: many rich
+ * widgets never fire `change`, and a step waiting for it would hang for ever.
  */
 export function chooseTrigger(
-  action: ActionKind,
-  info: Pick<ElementInfo, 'tag' | 'type'>,
+  { action, settings: { advance } }: Pick<PlanStep, 'action' | 'settings'>,
+  { kind, type }: Pick<ElementInfo, 'kind' | 'type'>,
   events: WatchedEvents | null,
 ): Trigger {
+  if (advance !== 'auto') return CHOSEN[advance]
   switch (action) {
     case 'click':
-      return 'CLICK_ELEMENT'
+      return FILLED_IN.has(kind) ? 'CLICK_NEXT' : 'CLICK_ELEMENT'
     case 'right-click':
       return 'MOUSE_RIGHT_CLICK'
     case 'hover':
       return 'MOUSEOVER_ELEMENT'
     case 'check':
     case 'uncheck':
-      if (events?.change && ['checkbox', 'radio'].includes(info.type)) return 'CHANGE_ELEMENT'
+      if (events?.change && ['checkbox', 'radio'].includes(type)) return 'CHANGE_ELEMENT'
       return events?.mousedown ? 'CLICK_ELEMENT' : 'CLICK_NEXT'
-    case 'select':
-      return info.tag === 'select' && events?.change ? 'CHANGE_ELEMENT' : 'CLICK_NEXT'
-    // Typing, dates, lookups and Enter: only the user knows when the field is finished.
     default:
       return 'CLICK_NEXT'
   }

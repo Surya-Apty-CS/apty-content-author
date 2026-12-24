@@ -159,7 +159,7 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
     step,
     target,
     proof: null,
-    settings: settingsOf(step, record.trigger ?? chooseTrigger(step.action, info, null)),
+    settings: settingsOf(step, record.trigger ?? chooseTrigger(step, info, null)),
     captureOnly: !permitted,
     events: null,
   }
@@ -187,7 +187,7 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
       },
       { byHand: true, retries: 0 },
     )
-    run.assertInside(step)
+    await run.assertInside(step)
   }
   if (!record.performed) {
     run.update(step.id, { performed: true })

@@ -170,6 +170,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
     })
 
     await run.context.start.reach(question => state.ask(question))
+    await run.askAboutHosts()
     const { handled, unsaved } = options.resume
       ? await catchUp(run)
       : { handled: new Set<string>(), unsaved: [] }

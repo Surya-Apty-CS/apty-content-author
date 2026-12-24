@@ -25,6 +25,17 @@ export type BalloonSide = (typeof SIDES)[number]
 /** The ones tried for a balloon that cannot be seen, the likeliest first. */
 export const MAIN_SIDES = ['BOTTOM', 'TOP', 'RIGHT', 'LEFT'] as const satisfies readonly BalloonSide[]
 
+/** When the next step appears. `auto` goes by the kind of control, and by what it did when it was used. */
+export const ADVANCES = ['auto', 'next', 'click', 'change'] as const
+export type Advance = (typeof ADVANCES)[number]
+/** The words people have for it, the ones that decide first. */
+const ADVANCE_WORDS: ReadonlyArray<[RegExp, Advance]> = [
+  [/auto/, 'auto'],
+  [/next|button of the balloon/, 'next'],
+  [/chang/, 'change'],
+  [/click|press/, 'click'],
+]
+
 /** Where a message without a control stands on the screen. */
 export const PLACES = [
   'top-left',
@@ -58,6 +69,7 @@ export const ButtonSchema = z.object({
 export type BalloonButton = z.infer<typeof ButtonSchema>
 
 const LookSchema = z.object({
+  advance: z.enum(ADVANCES).default('auto'),
   highlight: z.enum(HIGHLIGHTS).default('none'),
   colour: z.number().int().min(1).max(COLOURS).default(1),
   /** Null leaves it to Apty, which is right nearly always. */
@@ -104,6 +116,7 @@ export function withStyle<P extends { steps: ReadonlyArray<{ settings?: Partial<
 
 /** The names under which a person or the AI can say a setting. */
 export const SETTING_NAMES = [
+  'advance',
   'highlight',
   'colour',
   'side',
@@ -159,6 +172,12 @@ export function applySetting(step: Adjustable, name: SettingName, given: string)
     YES.includes(normalise(value)) ? true : NO.includes(normalise(value)) ? false : null
 
   switch (name) {
+    case 'advance': {
+      const [, advance] = ADVANCE_WORDS.find(([words]) => words.test(value.toLowerCase())) ?? []
+      return advance
+        ? done({ advance })
+        : no('A step goes on by the "Next" button, by a click on its control, or when its value changes.')
+    }
     case 'highlight': {
       const highlight = isNone(value) ? 'none' : oneOf(HIGHLIGHTS, value)
       return highlight ? done({ highlight }) : no('The highlight is none, highlight, blink or focus.')
@@ -247,11 +266,19 @@ const HIGHLIGHT_WORDS: Record<Highlight, string> = {
   focus: 'in focus',
 }
 
+const ADVANCE_NAMES: Record<Advance, string> = {
+  auto: '',
+  next: 'goes on with "Next"',
+  click: 'goes on with the click',
+  change: 'goes on when the value changes',
+}
+
 /** What differs from Studio's defaults, in a few words. */
 export function describeSettings(settings: Settings): string {
   const { highlight, colour, side, distance, scroll, offScreen, wait, entryRule, startRule, buttons } =
     settings
   const parts = [
+    ADVANCE_NAMES[settings.advance],
     highlight !== 'none' &&
       `${HIGHLIGHT_WORDS[highlight]}${highlight === 'focus' ? '' : ` in colour ${colour}`}`,
     side && `balloon ${side.toLowerCase().replace('_', ' ')}`,

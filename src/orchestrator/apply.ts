@@ -1,8 +1,8 @@
 import type { Target } from '../app/driver.js'
 import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
-import { isDrawn, type PlanStep } from '../core/plan.js'
-import { AuthoringError, type Trigger } from '../core/types.js'
+import { isDrawn, type Plan, type PlanStep } from '../core/plan.js'
+import { AuthoringError } from '../core/types.js'
 import { commit, savedCheck } from './commit.js'
 import { revise, type Effect, type Pending } from './corrections.js'
 import { settingsOf, type RunState, type Work } from './state.js'
@@ -32,7 +32,7 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     return unsaved
   }
   const { plan, stepId, text, effect } = revision
-  const refused = refusalOf(run, pending, effect)
+  const refused = refusalOf(run, pending, plan, effect)
   if (refused) {
     human.tell(`That was not changed. ${refused}`)
     return unsaved
@@ -62,25 +62,34 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     await retarget(run, stepId, target)
     return unsaved
   }
-  const trigger = pending.correction.kind === 'trigger' ? pending.correction.trigger : work.settings.trigger
+  const trigger = saysAdvance(pending)
+    ? chooseTrigger(step, work.target.info, work.events)
+    : work.settings.trigger
   work.step = step
   work.settings = settingsOf(step, trigger)
-  if (pending.correction.kind === 'trigger') run.check(stepId, [triggerCheck(run, work, trigger)])
+  if (saysAdvance(pending)) run.check(stepId, [triggerCheck(run, work, step)])
   return save()
 }
 
-const triggerCheck = (run: RunState, { step, events }: Work, trigger: Trigger) =>
-  checkTrigger(trigger, run.record(step.id).performed, events)
+const saysAdvance = ({ correction }: Pending): boolean =>
+  correction.kind === 'setting' && correction.setting === 'advance'
 
-function refusalOf(run: RunState, { correction }: Pending, effect: Effect): string | null {
+const triggerCheck = (run: RunState, { target, events }: Work, step: PlanStep) =>
+  checkTrigger(chooseTrigger(step, target.info, events), run.record(step.id).performed, events)
+
+function refusalOf(run: RunState, pending: Pending, { steps }: Plan, effect: Effect): string | null {
   if (effect.kind === 'plan-only') return null
   if (effect.kind === 'delete')
     return run.captured.length === 1 ? 'It is the only step in Studio so far. Say it again later.' : null
   if (isDrawn(run.planned(effect.stepId))) return null
   const work = run.work.get(effect.stepId)
   if (!work) return 'That step was captured in an earlier run. Change it in Studio.'
-  if (correction.kind !== 'trigger') return null
-  const check = triggerCheck(run, work, correction.trigger)
+  if (!saysAdvance(pending)) return null
+  const check = triggerCheck(
+    run,
+    work,
+    steps.find(({ id }) => id === effect.stepId)!,
+  )
   return check.status === 'fail' ? check.detail : null
 }
 
@@ -97,7 +106,7 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
   const { step } = work
   const { info } = target
   const permitted = await run.permit(step, target)
-  const settings = settingsOf(step, chooseTrigger(step.action, info, null))
+  const settings = settingsOf(step, chooseTrigger(step, info, null))
   Object.assign(work, {
     target,
     proof: await prove(app, target, config.profiles),

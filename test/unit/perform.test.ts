@@ -54,7 +54,14 @@ describe('acting on the application', () => {
     const { run, perform, step, target } = runWith({ label: 'Edit' }, 'https://other.test/')
     await expect(run.perform(step, target)).rejects.toThrow('left the application')
     expect(perform).not.toHaveBeenCalled()
-    expect(() => run.assertInside(step)).toThrow('led out')
+    await expect(run.assertInside(step)).rejects.toThrow('stopped')
+  })
+
+  it('goes on there only when a person says that it belongs to the test system', async () => {
+    const { run, perform, step, target } = runWith({ label: 'Edit' }, 'https://other.test/', 'allow')
+    await run.assertInside(step)
+    await run.perform(step, target)
+    expect(perform).toHaveBeenCalledOnce()
   })
 
   it('asks about a doubtful control once, and again when it is another one', async () => {

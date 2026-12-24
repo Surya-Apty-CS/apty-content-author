@@ -59,7 +59,8 @@ async function runProgram(
       studio: { application: 'Test application', extensionPath: './studio' },
       application: {
         startUrl: url,
-        allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
+        // The frame of the application comes from another address, which a person has to allow.
+        allowedHosts: [new URL(apps.outer).host],
         testSystem: true,
       },
       browser: { headless: true },
@@ -81,14 +82,25 @@ async function runProgram(
   program.stderr.on('data', chunk => (output += String(chunk)))
   const ended = new Promise<number | null>(resolve => program.on('close', resolve))
   const browser = await chromium.launch()
+  const inner = new URL(apps.inner).host
   try {
     const page = await browser.newPage()
     await page.goto(await address)
+    const allowing = page
+      .getByRole('alertdialog', { name: `May the tool work on ${inner}, too?` })
+      .getByRole('button', { name: 'Yes, it belongs to the test system' })
+      .click({ timeout: 90_000 })
+      .catch(() => undefined)
     await person(page, program).catch(async (error: unknown) => {
       throw new Error(`${output}\n${await page.locator('body').innerText()}`, { cause: error })
     })
     expect({ code: await ended, output }).toMatchObject({ code: expected })
+    await allowing
 
+    const settings = JSON.parse(readFileSync(join(folder, 'author.config.json'), 'utf8')) as {
+      application: { allowedHosts: string[] }
+    }
+    expect(settings.application.allowedHosts).toEqual([new URL(apps.outer).host, inner])
     const [run] = readdirSync(join(folder, 'runs'))
     const read = (file: string) => readFileSync(join(folder, 'runs', run!, file), 'utf8')
     return {

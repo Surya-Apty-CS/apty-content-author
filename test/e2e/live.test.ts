@@ -138,7 +138,7 @@ it.concurrent(
         address: { kind: 'add-step', afterStepId: 's3', step: address },
         close: { kind: 'other-control', stepId: 's4', description: 'Save', section: null },
         country: { kind: 'remove-step', stepId: 's3' },
-        advance: { kind: 'trigger', stepId: 's1', trigger: 'CHANGE_ELEMENT' },
+        advance: { kind: 'setting', stepId: 's1', setting: 'advance', value: 'change' },
       })
       const answers: unknown[] = []
       const typed = new Set<string>()

@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseConfig, readJson } from '../../src/core/config.js'
+import { allowHost, chooseApplication, loadConfig, parseConfig, readJson } from '../../src/core/config.js'
 import { Ledger } from '../../src/core/ledger.js'
 import { cleanProcedure, procedureIn } from '../../src/core/procedure.js'
 import { freshRecord, outcomeOf } from '../../src/orchestrator/state.js'
@@ -40,6 +40,30 @@ describe('settings', () => {
     expect(() => parseConfig(withProfile({ volatileValues: ['('] }), '/')).toThrow('valid pattern')
     const { profiles } = parseConfig(withProfile({ finalCodes: ['sysverb_close'] }), '/')
     expect(profiles.servicenow).toEqual({ finalCodes: ['sysverb_close'] })
+  })
+
+  it('always allows the host it starts at', () => {
+    const { application } = parseConfig(settings({ allowedHosts: undefined }), '/')
+    expect(application.allowedHosts).toEqual(['ln.test'])
+  })
+
+  it('keeps what a person decided during a run, and nothing else changes in the file', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'config-')), 'author.config.json')
+    writeFileSync(path, JSON.stringify(settings()))
+    const config = loadConfig(path)
+    expect(allowHost(config, 'inner.ln.test')).toBe(true)
+    expect(chooseApplication(config, 'Infor LN')).toBe(true)
+    expect(config.application.allowedHosts).toEqual(['ln.test', 'inner.ln.test'])
+    expect(readJson(path)).toEqual({
+      ...settings({ allowedHosts: ['ln.test', 'inner.ln.test'] }),
+      studio: { application: 'Infor LN' },
+    })
+  })
+
+  it('goes on when the file cannot be written, and says so', () => {
+    const config = parseConfig(settings(), '/')
+    expect(allowHost(config, 'inner.ln.test')).toBe(false)
+    expect(config.application.allowedHosts).toContain('inner.ln.test')
   })
 
   it('reads a file with an invisible mark, and says where one is broken', () => {

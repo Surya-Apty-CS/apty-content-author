@@ -149,6 +149,9 @@ const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
 
 const PRESSABLE = new Set(['button', 'link', 'menu-item', 'tab', 'option', 'cell'])
+/** Often drawn as a box in a box, where both carry the name and take the press. */
+const PRESSED_AS_ONE: ReadonlySet<string> = new Set(['button', 'link', 'menu-item', 'tab'])
+const NATIVE: ReadonlySet<string> = new Set(['a', 'button', 'input', 'summary'])
 
 /** A component and the button it is built around: one control for a person, two elements in the page. */
 function isSameControl(inner: Element, outer: Element, profile: AppProfile): boolean {
@@ -404,6 +407,15 @@ function createAgent(): PageAgent {
     return found
   }
 
+  /** An element inside another one that says and is the same is one control to a person, not two. */
+  const isSameThing = (outer: ElementInfo, inner: ElementInfo): boolean =>
+    PRESSED_AS_ONE.has(outer.kind) &&
+    outer.kind === inner.kind &&
+    inner.label !== '' &&
+    normalise(outer.label) === normalise(inner.label)
+  /** Of the two, the one that is known by a code or is a control by nature is the better one to name. */
+  const weightOf = ({ code, tag }: ElementInfo): number => (code ? 2 : 0) + (NATIVE.has(tag) ? 1 : 0)
+
   return {
     arm(id, expected) {
       const element = id === null ? null : elementOf(id)
@@ -469,10 +481,22 @@ function createAgent(): PageAgent {
     inventory: inOneGo(() => {
       const current = profile()
       const found: ElementInfo[] = []
+      /** Where each control is in the list, and with it whatever inside of it is the same thing. */
+      const places = new Map<Element, number>()
+      const placeAround = (element: Element): number => {
+        for (const outer of ancestors(element)) if (places.has(outer)) return places.get(outer)!
+        return -1
+      }
       walk(document, element => {
         if (!isCandidate(element, current)) return
         const info = describe(element, idOf(element), current)
-        if (info.rendered && info.rect.width > 0 && info.rect.height > 0) found.push(info)
+        if (!info.rendered || info.rect.width <= 0 || info.rect.height <= 0) return
+        const place = placeAround(element)
+        const outer = found[place]
+        if (outer && isSameThing(outer, info)) {
+          places.set(element, place)
+          if (weightOf(info) > weightOf(outer)) found[place] = info
+        } else places.set(element, found.push(info) - 1)
       })
       return found
     }),

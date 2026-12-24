@@ -8,6 +8,7 @@ import { poll } from '../core/wait.js'
 import { isWorkflowWrite } from '../studio/driver.js'
 import { StudioTour, type Sighting } from '../studio/tour.js'
 import { connect } from './connect.js'
+import { askAboutHosts } from './hosts.js'
 import type { Human, HumanQuestion } from './human.js'
 import { getProfile } from '../profiles/index.js'
 import { productOf, StartScreen } from './start.js'
@@ -43,10 +44,14 @@ const isHarmless = ({ kind, consequence, expanded, selected }: ElementInfo): boo
   consequence === 'none' &&
   (kind === 'text' || kind === 'date' || (kind === 'tab' && selected !== false) || expanded === false)
 
-/** The first control in sight that can be picked without a worry. */
-async function harmlessControl(app: AppDriver, signal: AbortSignal): Promise<Target> {
+/** The first control in sight that can be picked without a worry, if possible in the application and not around it. */
+async function harmlessControl(app: AppDriver, product: string | null, signal: AbortSignal): Promise<Target> {
   const first = async (): Promise<Target | null> => {
-    for (const target of await app.inventory()) {
+    const { frames } = await app.screen()
+    const own = frames.filter(({ summary }) => summary.profileId === product).map(({ frame }) => frame)
+    const all = await app.inventory()
+    const isOwn = ({ frame }: Target) => own.includes(frame)
+    for (const target of [...all.filter(isOwn), ...all.filter(target => !isOwn(target))]) {
       const { rendered, enabled, behindClosedShadow, isRecordData } = target.info
       if (!rendered || !enabled || behindClosedShadow || isRecordData || !isHarmless(target.info)) continue
       if (await app.aim(target).catch(() => null)) return target
@@ -126,7 +131,15 @@ export async function survey(
       human.tell(
         `${getProfile(start.expected).name} is not recognised on this screen. "apty-author inspect" lists what is on it.`,
       )
-    const target = await harmlessControl(app, signal)
+    await askAboutHosts(app, {
+      config,
+      ask: async question => {
+        const answer = await human.ask(question, signal)
+        return typeof answer === 'string' ? answer : answer.option
+      },
+      tell: text => human.tell(text),
+    })
+    const target = await harmlessControl(app, product, signal)
     const { sightings, problem } = await studio.walk({
       aim: () => app.aim(target),
       isThere: async () => {

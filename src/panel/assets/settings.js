@@ -7,6 +7,12 @@ const HIGHLIGHTS = {
   blink: 'Blinking',
   focus: 'In focus, the rest is dark',
 }
+const ADVANCES = {
+  auto: 'By the kind of control',
+  next: 'With the "Next" button',
+  click: 'With the click on the control',
+  change: 'When the value changes',
+}
 const SIDES = ['TOP', 'BOTTOM', 'LEFT', 'RIGHT'].flatMap(side =>
   ['TOP', 'BOTTOM'].includes(side)
     ? [side, `${side}_LEFT`, `${side}_RIGHT`]
@@ -118,6 +124,10 @@ function controlSettings(step, redraw) {
     el(
       'div',
       { className: 'grid' },
+      field(
+        'Goes on',
+        choice(ADVANCES, settings.advance, value => (settings.advance = value)),
+      ),
       field(
         'Highlight',
         choice(HIGHLIGHTS, settings.highlight, value => {
@@ -257,6 +267,7 @@ export function branchFields(step, steps, redraw) {
 }
 
 const LOOK = {
+  advance: 'auto',
   highlight: 'none',
   colour: 1,
   side: null,

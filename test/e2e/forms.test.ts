@@ -34,7 +34,7 @@ it.concurrent(
       expect(result.records.map(({ outcome }) => outcome)).not.toContain('NEEDS YOU')
       const { steps } = draftNamed('Register a patient')
       expect(steps.map(({ triggers }) => triggers[0])).toEqual([
-        'CHANGE_ELEMENT',
+        'CLICK_NEXT',
         'CLICK_NEXT',
         'CLICK_ELEMENT',
         'CLICK_ELEMENT',

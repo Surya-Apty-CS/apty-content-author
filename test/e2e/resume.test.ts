@@ -131,16 +131,17 @@ it.concurrent(
 )
 
 it.concurrent(
-  'names the address of a part of the page that nobody allowed, and does nothing there',
+  'does nothing on an address that nobody allowed, and does not go on without it',
   async () => {
     const allowedHosts = [new URL(apps.outer).host]
     const bench = await openBench(apps, '/portal', () => 'stop', {}, { allowedHosts })
     try {
-      const result = await bench.run(
-        planOf('Not allowed', [step({ id: 's1', label: 'Nowhere to be found' })]),
-      )
-      expect(bench.questions[0]!.detail).toContain(`comes from ${new URL(apps.inner).host}`)
-      expect(result.status).toBe('stopped')
+      const result = await bench.run(planOf('Not allowed', [step({ id: 's1', label: 'Common' })]))
+      expect(bench.questions.map(({ title }) => title)).toEqual([
+        `May the tool work on ${new URL(apps.inner).host}, too?`,
+      ])
+      expect(result).toMatchObject({ status: 'stopped', workflowId: null })
+      expect(result.records.map(({ performed }) => performed)).toEqual([false])
     } finally {
       await bench.close()
     }
