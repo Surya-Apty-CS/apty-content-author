@@ -24,24 +24,25 @@ import { openRules } from './orchestrator/house-rules.js'
 import { nobody } from './orchestrator/human.js'
 import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
-import { startPanel, type Panel, type Request } from './panel/server.js'
-import { buildReport, headline, renderHtml, TOOL_VERSION, writeReport } from './report/report.js'
+import { startPanel, type Panel } from './panel/server.js'
+import type { Request } from './panel/state.js'
+import { renderHtml, writeReport } from './report/page.js'
+import { buildReport, headline, TOOL_VERSION } from './report/report.js'
 import { setUp } from './setup.js'
 import { choose, withTerminal, type Terminal } from './terminal.js'
 
-const HELP = `apty-author: turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
+const HELP = `Turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
 
-  apty-author init                         Set it up: a few questions, and each answer is checked
-  apty-author doctor                       Check the settings, the AI, the browser and Studio
-  apty-author doctor --live                Walk through Studio on your application, without saving anything
-  apty-author models                       List the models your AI provider offers
-  apty-author run                          Upload a document in the panel, approve the plan, and watch
-  apty-author run document.docx            The same with a document you name here
-  apty-author run --wish "what to show"    The same from one sentence; the steps are found on the way
-  apty-author run --plan plan.json document
-                                           Build from a plan you already have; you still approve it
-  apty-author resume <run>                 Go on with a run that was stopped
-  apty-author inspect                      Open the application and list what can be read on each screen
+  npm run author -- init                          Set it up: a few questions, and each answer is checked
+  npm run author -- doctor                        Check the settings, the AI, the browser and Studio
+  npm run author -- doctor --live                 Walk through Studio on your application, without saving
+  npm run author -- models                        List the models your AI provider offers
+  npm run author -- run                           Upload a document in the panel, approve the plan, and watch
+  npm run author -- run document.docx             The same with a document you name here
+  npm run author -- run --wish "what to show"     The same from one sentence; steps are found on the way
+  npm run author -- run --plan plan.json document Build from a plan you have; you still approve it
+  npm run author -- resume <run>                  Go on with a run that was stopped
+  npm run author -- inspect                       List what can be read on each screen of the application
 
 A document can be ${DOCUMENTS.join(', ')}.
 What should count for every step goes under "Your rules" in the panel.
@@ -54,10 +55,14 @@ What should count for every step goes under "Your rules" in the panel.
 
 const print = (text: string): void => void process.stdout.write(`${text}\n`)
 
+function describeError(error: unknown): string {
+  if (error instanceof StoppedError) return 'Stopped.'
+  if (error instanceof AuthoringError) return [error.message, error.advice].filter(Boolean).join('\n')
+  return error instanceof Error ? (error.stack ?? error.message) : String(error)
+}
+
 function printError(error: unknown): void {
-  if (error instanceof StoppedError) print('Stopped.')
-  else if (error instanceof AuthoringError) print([error.message, error.advice].filter(Boolean).join('\n'))
-  else print(error instanceof Error ? (error.stack ?? error.message) : String(error))
+  print(describeError(error))
   process.exitCode = 1
 }
 
@@ -93,7 +98,11 @@ async function withPanel(
   work: (panel: Panel) => Promise<void>,
 ): Promise<void> {
   const { speed, pointer } = config.live
-  const panel = await startPanel({ speed, drawsPointer: pointer === 'panel' })
+  const panel = await startPanel({
+    speed,
+    drawsPointer: pointer === 'panel',
+    onError: error => print(describeError(error)),
+  })
   print(`Panel: ${panel.url}`)
   if (config.ai.baseUrl) print(`The AI is asked at ${new URL(config.ai.baseUrl).host}.`)
   if (open) openInBrowser(panel.openingUrl)
@@ -109,7 +118,10 @@ async function withPanel(
   } catch (caught) {
     const error = panel.signal.aborted ? new StoppedError() : caught
     printError(error)
-    panel.fail(error instanceof Error ? error.message : String(error))
+    panel.fail(
+      error instanceof Error ? error.message : String(error),
+      error instanceof AuthoringError ? error.advice : null,
+    )
   } finally {
     await pressEnter('Press Enter to close the panel. ')
     process.off('SIGINT', onInterrupt)
@@ -119,7 +131,7 @@ async function withPanel(
 
 async function build(config: Config, panel: Panel, ledger: Ledger, resume: boolean): Promise<void> {
   // Said now, because nobody knows what may still go wrong.
-  print(`Run ${ledger.runId}. If it ends early, go on with: apty-author resume ${ledger.runId}`)
+  print(`Run ${ledger.runId}. If it ends early, go on with: npm run author -- resume ${ledger.runId}`)
   const provider = createProvider(config.ai)
   const session = await startSession({
     ...config.browser,
@@ -150,10 +162,14 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
     })
     const report = buildReport(ledger.plan, ledger, result)
     const path = writeReport(ledger, report)
-    panel.finish(headline(report), renderHtml(report))
+    const { problem, advice, workflowId } = result
+    panel.finish(
+      { headline: headline(report), problem, advice, hasDraft: workflowId !== null },
+      renderHtml(report),
+    )
     print(`${headline(report)}\nReport: ${path}`)
     if (result.problem) print(`${result.problem} ${result.advice ?? ''}`)
-    if (result.status !== 'finished') print(`Go on later with: apty-author resume ${ledger.runId}`)
+    if (result.status !== 'finished') print(`Go on later with: npm run author -- resume ${ledger.runId}`)
     if (result.status !== 'finished' || report.counts['NEEDS YOU'] > 0) process.exitCode = 1
     // The browser stays until the panel is closed, so that the draft can be looked at in Studio.
     await pressEnter('Press Enter to close the browser. ')
@@ -238,7 +254,10 @@ async function doctor(config: Config): Promise<void> {
   await check('AI', async () => {
     const models = await createProvider(config.ai).models(signal)
     if (!models.includes(config.ai.model))
-      throw new AuthoringError(`"${config.ai.model}" is not among its models.`, 'Run "apty-author models".')
+      throw new AuthoringError(
+        `"${config.ai.model}" is not among its models.`,
+        'Run "npm run author -- models".',
+      )
     return `${config.ai.provider} answers and has the model`
   })
   await check('Browser and Studio', async () => {
@@ -394,7 +413,7 @@ async function main(): Promise<void> {
     case 'inspect':
       return withTerminal(terminal => inspect(config, terminal))
     default:
-      throw new AuthoringError(`There is no command "${command}".`, 'Run "apty-author --help".')
+      throw new AuthoringError(`There is no command "${command}".`, 'Run "npm run author -- --help".')
   }
 }
 

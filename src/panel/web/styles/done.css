@@ -1,0 +1,55 @@
+.done {
+  max-width: 760px;
+}
+.result {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 32px;
+}
+.result > div {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.result h1 {
+  line-height: 1.3;
+}
+.result.good .tile {
+  background: var(--good-ground);
+  color: var(--good);
+}
+.result.open .tile {
+  background: var(--warn-ground);
+  color: var(--warn);
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.counts li {
+  padding: 3px 12px;
+  border-radius: 14px;
+  font-weight: 500;
+}
+.counts .good {
+  background: var(--good-ground);
+  color: var(--good-text);
+}
+.counts .bad {
+  background: var(--bad-ground);
+  color: var(--bad-text);
+}
+.done > .flow {
+  padding: 20px 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--medium);
+  background: var(--surface);
+}
+@media (max-width: 520px) {
+  .result {
+    flex-direction: column;
+  }
+}

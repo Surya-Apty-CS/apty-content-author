@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Apty Content Author</title>
+    <link rel="stylesheet" href="/panel.css?key={{key}}" />
+  </head>
+  <body data-key="{{key}}">
+    <header class="bar">
+      <p class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" />
+          <path d="M9 9.500h14v10H15.500L12 23v-3.500H9z" />
+        </svg>
+        <span>Apty <b>Content Author</b></span>
+      </p>
+      <ol id="stages" class="stages" aria-label="Where you are"></ol>
+      <p id="mode" class="mode" role="status" hidden></p>
+      <div id="controls" class="controls" hidden></div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+    <script type="module" src="/panel.js?key={{key}}"></script>
+  </body>
+</html>

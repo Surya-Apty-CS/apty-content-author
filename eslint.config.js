@@ -7,26 +7,5 @@ export default ts.config(
   },
   js.configs.recommended,
   ...ts.configs.strict,
-  {
-    files: ['src/panel/assets/*.js'],
-    languageOptions: {
-      globals: Object.fromEntries(
-        [
-          'addEventListener',
-          'document',
-          'EventSource',
-          'fetch',
-          'FileReader',
-          'location',
-          'scrollTo',
-          'sessionStorage',
-          'setTimeout',
-          'structuredClone',
-          'URL',
-          'window',
-        ].map(name => [name, 'readonly']),
-      ),
-    },
-  },
   { rules: { '@typescript-eslint/no-non-null-assertion': 'off', 'no-control-regex': 'off' } },
 )
