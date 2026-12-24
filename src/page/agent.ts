@@ -95,7 +95,8 @@ export interface PageAgent {
   hostPath(id: number): string[]
   lookUp(selection: StoredSelection): LookupResult
   watch(id: number): void
-  events(id: number): WatchedEvents
+  /** Null when this page never watched it, as after the frame has loaded another one. */
+  events(id: number): WatchedEvents | null
   valueMatches(id: number, expected: string): boolean
   /** Which of these say this: all of it, or among other words. One inside another counts once. */
   recordsWith(ids: readonly number[], expected: string): Array<{ id: number; whole: boolean }>
@@ -457,17 +458,10 @@ function createAgent(): PageAgent {
       )
     },
 
-    events: id => ({
-      ...(watched.get(id) ?? {
-        mousedown: 0,
-        click: 0,
-        change: 0,
-        input: 0,
-        mouseover: 0,
-        contextmenu: 0,
-        enterOrSpace: 0,
-      }),
-    }),
+    events(id) {
+      const counts = watched.get(id)
+      return counts ? { ...counts } : null
+    },
 
     valueMatches(id, expected) {
       const element = elementOf(id)

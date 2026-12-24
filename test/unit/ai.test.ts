@@ -66,7 +66,11 @@ const REPLIES: Record<AiConfig['provider'], (text: string) => unknown> = {
   }),
 }
 
-function assistantFor(provider: AiConfig['provider'], baseUrl: string) {
+function assistantFor(
+  provider: AiConfig['provider'],
+  baseUrl: string,
+  candidates = [info(), info({ id: 2, label: 'Create' })],
+) {
   const calls: AiCallRecord[] = []
   const config = { provider, model: 'test-model', apiKeyEnv: 'TEST_KEY', baseUrl, timeoutSeconds: 10 }
   const assistant = createAssistant(
@@ -74,7 +78,7 @@ function assistantFor(provider: AiConfig['provider'], baseUrl: string) {
     new AbortController().signal,
     call => calls.push(call),
   )
-  const choose = () => assistant.choose(planStep(), [info(), info({ id: 2, label: 'Create' })], 'Partners')
+  const choose = () => assistant.choose(planStep(), candidates, 'Partners')
   return { choose, calls }
 }
 
@@ -366,6 +370,17 @@ describe('rules for every step', () => {
       [lines[5], expect.stringContaining('not understood')],
     ])
   })
+})
+
+it('is not told the title of the page, which often is the name of a record', async () => {
+  const { url, seen } = await serve([{ body: REPLIES.openai(TEXT) }])
+  const { choose } = assistantFor('openai', url, [
+    info({ section: 'Contacts in Example Bikes', sectionForAi: 'Contacts' }),
+    info({ id: 2, section: 'Example Bikes' }),
+  ])
+  await choose()
+  expect(JSON.stringify(seen[0]!.body)).toContain('in Contacts')
+  expect(JSON.stringify(seen[0]!.body)).not.toContain('Example Bikes')
 })
 
 describe('answers that cannot be used', () => {

@@ -254,12 +254,14 @@ export class AppDriver extends AppScreen {
     } else {
       await this.press(target, () => this.page.mouse.click(x, y))
       await handle.focus()
-      if (!(await this.state(target)).focused) {
+      const assertCursor = async () => {
+        if ((await this.state(target)).focused) return
         throw new AuthoringError(
-          `"${info.label}" did not keep the cursor, so nothing was typed.`,
+          `"${info.label}" did not keep the cursor, so it was not filled in.`,
           'Something may have opened in front of it.',
         )
       }
+      await assertCursor()
       const { control, speed } = this.live
       await control.acting(async () => {
         await this.page.keyboard.press('ControlOrMeta+A')
@@ -268,13 +270,17 @@ export class AppDriver extends AppScreen {
       const { dataEntry } = await this.profileOf(frame)
       // Typed key by key, a line break is the Enter key, which submits some forms.
       const isOneLine = !/[\r\n]/.test(value)
-      await control.acting(
-        () =>
-          dataEntry === 'type' && isOneLine
-            ? this.page.keyboard.type(value, { delay: TRAVEL[speed()].key })
-            : this.page.keyboard.insertText(value),
-        KEYS,
-      )
+      await control.acting(async () => {
+        const { keyboard } = this.page
+        if (dataEntry !== 'type' || !isOneLine) return keyboard.insertText(value)
+        for (const letter of value) {
+          // A message can open halfway and take the cursor to one of its buttons.
+          await assertCursor()
+          // The space key would press that button. Text never does.
+          await (letter === ' ' ? keyboard.insertText(letter) : keyboard.type(letter))
+          await sleep(TRAVEL[speed()].key, this.signal)
+        }
+      }, KEYS)
     }
     await this.live.control.acting(() => this.page.keyboard.press('Tab'), KEYS)
   }

@@ -79,6 +79,19 @@ describe('acting on the application', () => {
     expect(run.questions).toBe(2)
   })
 
+  it('asks again when the same press would now do something else', async () => {
+    const now: Partial<ElementInfo> = { label: '', consequence: 'unclear', selected: false }
+    const { run, step, target } = runWith(now)
+    await run.perform(step, target)
+    await run.perform(step, target)
+    expect(run.questions).toBe(1)
+    now.selected = true
+    await run.perform(step, target)
+    expect(run.questions).toBe(2)
+    await run.perform({ ...step, action: 'press-enter' }, target)
+    expect(run.questions).toBe(3)
+  })
+
   it('does not press what the page put in its place after the approval', async () => {
     const now: Partial<ElementInfo> = { label: '', consequence: 'unclear' }
     const { run, page, perform, step, target } = runWith(now)

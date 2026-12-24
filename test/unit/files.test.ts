@@ -120,6 +120,21 @@ describe('ledger', () => {
     expect(again.entries().map(({ type }) => type)).toEqual(['step', 'note'])
   })
 
+  it('hides a password that a text names, and leaves the words around it', () => {
+    const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
+    for (const said of [
+      'Password: Ex4mple!',
+      'log on with password ex-4mple',
+      'Das Passwort lautet Ex4mple',
+    ]) {
+      const kept = ledger.hideSamples(said)
+      expect(kept).not.toMatch(/4mple/)
+      expect(kept).toContain('[hidden]')
+    }
+    for (const said of ['Enter the password in the field', 'Password required', 'Click "Reset password"'])
+      expect(ledger.hideSamples(said)).toBe(said)
+  })
+
   it('hides samples and secrets in what was said to the AI as well', () => {
     const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
     const usage = { input: 1, output: 1 }

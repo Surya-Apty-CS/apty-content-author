@@ -86,6 +86,9 @@ export interface CheckResult {
 /** `unclear` is for a person to decide. */
 export type Consequence = 'none' | 'unclear' | 'final'
 
+/** Where the label of a dropdown comes from that shows nothing but what was chosen. It must not leave the computer. */
+export const CHOSEN_VALUE = 'chosen value'
+
 export interface ElementInfo {
   id: number
   tag: string
@@ -98,6 +101,8 @@ export interface ElementInfo {
   /** For a button that belongs to a field, such as the magnifying glass beside it: the label of that field. */
   beside: string
   section: string
+  /** The section as the AI is told: without the title of the page, which often is the name of a record. */
+  sectionForAi: string
   menuPath: string[]
   code: string | null
   rendered: boolean

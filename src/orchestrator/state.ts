@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { frameUrl, isGone } from '../app/frames.js'
+import { frameUrl, isGone, SilentFrame } from '../app/frames.js'
 import type { Target } from '../app/screen.js'
 import { HandedBack } from '../core/control.js'
 import type { StepRecord } from '../core/ledger.js'
@@ -38,7 +38,16 @@ export function whatFailed(error: Error): string {
   return [firstLine(error), awaited].filter(Boolean).join(' ')
 }
 
-const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, info.fingerprint].join(' ')
+/** One act on one control in one state. Pressing a switch that is on is not what was allowed while it was off. */
+const approvalOf = ({ action, sampleData }: PlanStep, info: ElementInfo): string =>
+  JSON.stringify([
+    action,
+    sampleData,
+    info.kind,
+    info.consequence,
+    action === 'click' ? info.selected : null,
+    info.fingerprint,
+  ])
 
 /** Acts for a run: judges, asks, presses, and tries again. There is no other way to the application. */
 export class RunState extends RunRecords {
@@ -86,7 +95,7 @@ export class RunState extends RunRecords {
       allowedHosts: config.application.allowedHosts,
       saveAllowed,
     })
-    return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(target.info)
+    return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(step, target.info)
       ? { kind: 'allow' }
       : verdict
   }
@@ -117,7 +126,7 @@ export class RunState extends RunRecords {
       ],
     })
     if (answer === 'stop') throw new StoppedError()
-    if (answer === 'go' && exact) this.approved.set(step.id, approvalOf(info))
+    if (answer === 'go' && exact) this.approved.set(step.id, approvalOf(step, info))
     return answer === 'go'
   }
 
@@ -156,17 +165,19 @@ export class RunState extends RunRecords {
     let live = target
     const wasUsed = (events: WatchedEvents) => events.mousedown + events.enterOrSpace > 0
     const isPressed = async (): Promise<boolean> => {
-      let now = await app.renew(live)
-      const events = await app.events(live)
-      if (!events || wasUsed(events)) return true
-      if (!now) {
-        // It can be away for a moment only, while the page draws it again.
-        await app.settle()
-        now = await app.renew(live)
-        if (!now) return true
+      const now = await app.renew(live)
+      const { frame, info } = live
+      try {
+        const events = await app.frames.call(frame, 'events', info.id)
+        // A new page in the same frame knows nothing of the control: the press has led there.
+        if (!events || wasUsed(events)) return true
+      } catch (error) {
+        if (isGone(error)) return true
+        if (error instanceof SilentFrame) return false
+        throw error
       }
-      // Drawn again, for example because the person filled something in first.
-      if (now.info.id !== live.info.id || now.frame !== live.frame) await app.watch((live = now))
+      // It can be away for a while, for example while the person looks something up. That alone is no press.
+      if (now && (now.info.id !== info.id || now.frame !== frame)) await app.watch((live = now))
       return false
     }
     live = await app.show(target)
@@ -230,13 +241,13 @@ export class RunState extends RunRecords {
     })
     if (answer === 'stop') throw new StoppedError()
     if (answer !== 'press') return false
-    const allowed = approvalOf(info)
+    const allowed = approvalOf(step, info)
     this.saveSpent = true
     this.context.ledger.write({ type: 'save-spent', stepId: step.id })
     this.note(step.id, `"${info.label}" was allowed once by a person.`)
     await app.perform(live, 'click', null, async now => {
       const verdict = await this.judged(step, now, true)
-      if (approvalOf(now.info) !== allowed || verdict.kind !== 'allow')
+      if (approvalOf(step, now.info) !== allowed || verdict.kind !== 'allow')
         throw new AuthoringError(`"${info.label}" changed before it could be pressed, so it was not pressed.`)
     })
     return true

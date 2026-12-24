@@ -94,6 +94,10 @@ export type Pressable = Pick<
 export const isFinalWord = (label: string): boolean =>
   FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
 
+/** "std-file.save" also speaks for "std-file.save.all" and "std-file.save_and_close". */
+const isFinalCode = (code: string, { finalCodes }: AppProfile): boolean =>
+  finalCodes.some(final => code === final || code.startsWith(`${final}.`) || code.startsWith(`${final}_`))
+
 /** The one final control a person can allow to be pressed, once per run. */
 export function isPlainSave(
   info: Pressable & Pick<ElementInfo, 'isRecordData' | 'consequence'>,
@@ -104,8 +108,7 @@ export function isPlainSave(
   if (info.kind !== 'button' || BORROWED.has(info.labelSource) || !SAVE_WORDS.has(normalise(info.label)))
     return false
   const code = info.code?.toLowerCase() ?? ''
-  const isKnown = profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))
-  return !isKnown || SAVE_CODE.test(code)
+  return !isFinalCode(code, profile) || SAVE_CODE.test(code)
 }
 
 const SEVERITY: Record<Consequence, number> = { none: 0, unclear: 1, final: 2 }
@@ -114,7 +117,7 @@ export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] 
 /** What pressing something would do, as far as its label and code tell. */
 export function consequenceOf(info: Pressable, profile: AppProfile): Consequence {
   const code = info.code?.toLowerCase() ?? ''
-  if (code && profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))) return 'final'
+  if (isFinalCode(code, profile)) return 'final'
   if (FINAL_WORDS_CJK.some(word => info.label.includes(word))) return 'final'
   const label = normalise(info.label)
   if (['button', 'link'].includes(info.kind) && !code && (!label || BORROWED.has(info.labelSource))) {

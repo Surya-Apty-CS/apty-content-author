@@ -3,7 +3,7 @@ import type { AppDriver, Marked } from '../app/driver.js'
 import type { Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
-import { AuthoringError, StoppedError, type ElementInfo } from '../core/types.js'
+import { AuthoringError, CHOSEN_VALUE, StoppedError, type ElementInfo } from '../core/types.js'
 import { agrees, decide, fits, MAX_CANDIDATES, rank, resembles, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
 
@@ -40,16 +40,19 @@ export const place = ({ info }: Target): string =>
     .filter(Boolean)
     .join(' ')
 
+/** Whether the AI may hear of it. What a list offers or shows as chosen are values, often the names of records. */
+const mayBeTold = ({ info }: Target): boolean => !info.isRecordData && info.labelSource !== CHOSEN_VALUE
+
 /** What else could carry out the action, for when the labels alone settle nothing. */
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {
   const others = wanted.filter(
     item =>
       !offered.includes(item) &&
       (item.info.label || item.info.beside) &&
-      !item.info.isRecordData &&
+      item.info.kind !== 'option' &&
       fits(step.action, item.info),
   )
-  return [...offered, ...others].slice(0, MAX_CANDIDATES)
+  return [...offered, ...others].filter(mayBeTold).slice(0, MAX_CANDIDATES)
 }
 
 const askAbout = (assistant: Assistant, step: PlanStep, candidates: Target[], screen: string) =>
@@ -107,7 +110,6 @@ async function askAssistant(
 
 const isClosed = (info: ElementInfo): boolean =>
   info.enabled &&
-  !info.isRecordData &&
   !info.behindClosedShadow &&
   Boolean(info.label) &&
   (info.expanded === false || (info.kind === 'tab' && info.selected === false))
@@ -115,7 +117,9 @@ const isClosed = (info: ElementInfo): boolean =>
 async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps): Promise<WayThere | null> {
   const { assistant, harmless, app } = deps
   if (!harmless) return null
-  const closed = await harmless(items.filter(({ info }) => isClosed(info)).slice(0, MAX_CANDIDATES))
+  const closed = await harmless(
+    items.filter(item => mayBeTold(item) && isClosed(item.info)).slice(0, MAX_CANDIDATES),
+  )
   if (closed.length === 0) return null
   // The plan often names the way itself.
   const above = step.menuPath.at(-1)

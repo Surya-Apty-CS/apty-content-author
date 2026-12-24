@@ -269,7 +269,7 @@ const describe = (info: ElementInfo, number: number): string =>
   [
     `${number}. ${info.kind} "${info.label}"`,
     info.beside && `beside the field "${info.beside}"`,
-    info.section && `in ${info.section}`,
+    info.sectionForAi && `in ${info.sectionForAi}`,
     info.menuPath.length > 0 && `under ${info.menuPath.join(' > ')}`,
     !info.enabled && 'greyed out',
     info.required && 'required',

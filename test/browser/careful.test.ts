@@ -6,6 +6,9 @@ import type { AppDriver } from '../../src/app/driver.js'
 import type { ElementInfo } from '../../src/core/types.js'
 import { frameUrl } from '../../src/app/frames.js'
 import { hostOf } from '../../src/policy/gate.js'
+import type { RunContext } from '../../src/orchestrator/records.js'
+import { RunState } from '../../src/orchestrator/state.js'
+import { planStep } from '../unit/make.js'
 import { launch, named, open } from './open.js'
 
 let browser: Browser
@@ -44,6 +47,19 @@ describe('typing', () => {
     expect(await typed(app, '#b')).toBe('keep me')
   })
 
+  it('stops halfway when a message takes the cursor to a button', async () => {
+    const app = await open(
+      browser,
+      page(`<div class="WindowBase"></div><label>Partner <input id="a"></label><button id="b" onclick="done.textContent = 'gone'">Go</button>
+        <p id="done"></p><script>a.oninput = () => a.value.length === 3 && b.focus()</script>`),
+    )
+    await expect(app.perform(await named(app, 'Partner'), 'type', 'Exa mple')).rejects.toThrow(
+      'did not keep the cursor',
+    )
+    expect(await typed(app, '#a')).toBe('Exa')
+    expect(await app.page.locator('#done').textContent()).toBe('')
+  })
+
   it('never sends a line break as the Enter key', async () => {
     const app = await open(
       browser,
@@ -76,6 +92,118 @@ it('keeps what was chosen out of the name of a list', async () => {
   )
   const labels = (await app.inventory()).map(({ info }) => info.label)
   expect(labels).toEqual(['Country', 'Owner'])
+})
+
+it('does not name anything by what is chosen beside it', async () => {
+  const app = await open(
+    browser,
+    page(`<table><tr><td><button aria-haspopup="listbox" title="Owner">Jane Example</button></td>
+        <td><input id="a"></td></tr></table>
+      <div><div><span role="combobox" title="Country">Germany</span></div><input id="b"></div>
+      <div><button aria-haspopup="listbox" title="Bank" id="k">Example Bank</button><input id="c" aria-labelledby="k"></div>`),
+  )
+  const fields = (await app.inventory()).filter(({ info }) => info.tag === 'input')
+  expect(fields).toHaveLength(3)
+  expect(fields.map(({ info }) => info.label).join()).not.toMatch(/Jane|Germany|Example/)
+})
+
+describe('a control without a name', () => {
+  it('is a reason to ask, also when it is a bare picture, unless it looks something up', async () => {
+    const app = await open(
+      browser,
+      page(`<div><i class="icon-7" style="width: 20px; height: 20px; display: block; cursor: pointer"></i></div>
+        <div><i class="icon-search" style="width: 20px; height: 20px; display: block; cursor: pointer"></i></div>`),
+    )
+    const found = (await app.inventory()).map(({ info }) => [info.label, info.consequence])
+    expect(found).toEqual([
+      ['', 'unclear'],
+      ['', 'none'],
+    ])
+  })
+
+  it('is another one once it shows another picture', async () => {
+    const app = await open(
+      browser,
+      page(`<button id="b"><i class="icon-pencil"></i></button><button id="n">Edit</button>`),
+    )
+    const buttons = await app.inventory()
+    const prints = () =>
+      Promise.all(
+        buttons.map(
+          async ({ frame, info }) => (await app.frames.call(frame, 'describe', info.id))!.fingerprint,
+        ),
+      )
+    const before = await prints()
+    await app.page.evaluate(() => {
+      for (const part of document.querySelectorAll('#b, #n')) part.classList.add('is-focused', 'hover')
+    })
+    expect(await prints()).toEqual(before)
+    await app.page.evaluate(() => {
+      document.querySelector('#b i')!.className = 'icon-bin'
+      document.querySelector('#n')!.className = 'other'
+    })
+    const after = await prints()
+    expect(after[0]).not.toBe(before[0])
+    expect(after[1]).toBe(before[1])
+  })
+})
+
+describe('a button that is left to the person', () => {
+  /** What came of it, and whether the tool noticed by itself. */
+  const leave = async (body: string, act: (app: AppDriver) => Promise<unknown>) => {
+    const app = await open(browser, page(body))
+    const step = planStep({ label: 'Save' })
+    const run = new RunState({
+      app,
+      config: {},
+      ledger: { plan: { steps: [step] }, write: () => undefined },
+      listener: { step: () => undefined, phase: () => undefined },
+      human: {
+        // Never answers, as a person who is busy in the application.
+        ask: (_: unknown, signal: AbortSignal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason as Error))
+          }),
+        tell: () => undefined,
+      },
+      signal: new AbortController().signal,
+    } as unknown as RunContext)
+    let isOver = false
+    const waiting = run.leaveToPerson(step, await named(app, 'Save'), 'It stores something.').then(events => {
+      isOver = true
+      return events
+    })
+    waiting.catch(() => undefined)
+    await app.page.waitForTimeout(500)
+    await act(app)
+    return { app, waiting, isOver: () => isOver }
+  }
+  const BUTTON = '<main id="m"><button onclick="done.textContent = 1">Save</button></main><p id="done"></p>'
+
+  it('is not taken for pressed because it is away for a while', async () => {
+    const { app, waiting, isOver } = await leave(BUTTON, async ({ page: shown }) => {
+      await shown.evaluate(() => {
+        const main = document.querySelector('#m')!
+        const { innerHTML } = main
+        main.innerHTML = '<p>Choose a partner</p>'
+        setTimeout(() => (main.innerHTML = innerHTML), 3_000)
+      })
+      await shown.waitForTimeout(2_500)
+    })
+    expect(isOver()).toBe(false)
+    await app.page.getByText('Save').waitFor()
+    await app.page.waitForTimeout(1_000)
+    await app.page.getByText('Save').click()
+    expect(await waiting).toMatchObject({ mousedown: 1 })
+  })
+
+  it('is taken for pressed when the press loads another page in its place', async () => {
+    const next = page('<h1>Saved</h1>')
+    const { waiting } = await leave(`<button onclick="location.href = '${next}'">Save</button>`, app =>
+      app.page.getByText('Save').click(),
+    )
+    expect(await waiting).toBeNull()
+  })
 })
 
 it('tells BP10 from BP100, and finds both when the name does not settle it', async () => {
@@ -165,6 +293,11 @@ describe('large pages', () => {
   // Four times the page takes four times as long. Work done for each control over the whole page takes sixteen.
   it.each([
     ['a form', (i: number) => `<div><label for="f${i}">Field ${i}</label><p><input id="f${i}"></p></div>`],
+    [
+      'a table with a field at its end',
+      (i: number) =>
+        `<tr><td>Name ${i}</td><td><button><i class="icon-9"></i></button></td>${i ? '' : '<td><input></td>'}</tr>`,
+    ],
     ['a table without headings', (i: number) => `<tr><td>Name ${i}</td><td><button>Open</button></td></tr>`],
   ])('reads %s in time with its size', async (kind, part) => {
     const of = (count: number) => {

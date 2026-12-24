@@ -333,7 +333,8 @@ export class Author {
           action,
           label: info.label,
           kind: info.kind,
-          section: info.section || null,
+          // Goes to the AI with the step.
+          section: info.sectionForAi || null,
           menuPath: [],
           sampleData: value,
           proposedData: null,

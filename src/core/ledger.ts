@@ -64,6 +64,8 @@ const SECRETS = [
   /\b(?:sk|gsk|xox[abp]|ghp|AIza)[-_A-Za-z0-9]{16,}/g,
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
   /([?&](?:[\w-]*(?:token|session|key|code|auth)[\w-]*)=)[^&\s"]+/gi,
+  // Only what looks like one: "Enter the password in the field" stays as it is.
+  /(\b(?:password|passcode|passwort|kennwort|mot de passe|contraseña|wachtwoord|senha)["']?(?:\s*[:=]\s*|\s+(?:(?:is|ist|lautet|est|es)\s+)?)["']?)(?=\S*[\d!@#$%^&*])[^\s"']{4,}/gi,
 ]
 
 export function redact(text: string, samples: readonly string[]): string {

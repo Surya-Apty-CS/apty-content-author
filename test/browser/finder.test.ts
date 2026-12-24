@@ -1,6 +1,8 @@
 import type { Browser } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { Assistant } from '../../src/ai/assistant.js'
 import type { PlanStep } from '../../src/core/plan.js'
+import type { ElementInfo } from '../../src/core/types.js'
 import type { HumanQuestion } from '../../src/orchestrator/human.js'
 import { find } from '../../src/orchestrator/finder.js'
 import { planStep } from '../unit/make.js'
@@ -17,12 +19,18 @@ const LIST = `<button>New</button><table><thead><tr><th>City</th><th>State</th><
   <tr role="row"><td role="gridcell">Riverton</td><td role="gridcell">Old</td></tr>
   <tr role="row"><td role="gridcell">Lakeside</td><td role="gridcell">Old</td></tr></tbody></table>`
 
-async function search(label: string, more: Partial<PlanStep> = {}, body = LIST, timeout = 1_000) {
+async function search(
+  label: string,
+  more: Partial<PlanStep> = {},
+  body = LIST,
+  timeout = 1_000,
+  assistant: Assistant | null = null,
+) {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
   const questions: HumanQuestion[] = []
   const found = await find(planStep({ label, source: `Select ${label}`, ...more }), {
     app,
-    assistant: null,
+    assistant,
     ask: async question => {
       questions.push(question)
       return 'skip'
@@ -72,3 +80,22 @@ it('does not wait for a label no record has, and looks further down a list', asy
     text: 'City 120',
   })
 }, 40_000)
+
+it('tells the AI of controls, and not of what they show', async () => {
+  const told: ElementInfo[] = []
+  const assistant = {
+    choose: async (_: unknown, candidates: ElementInfo[]) => {
+      told.push(...candidates)
+      return { choice: null, reason: '' }
+    },
+  } as unknown as Assistant
+  const body = `<section><h1>Jane Example</h1><h2>Orders</h2>
+    <button>Address card</button><button>Address list</button>
+    <button aria-haspopup="listbox">Example Bikes</button><button>Next</button><i class="icon-9" tabindex="0" onclick="1"></i>
+    <div role="listbox"><div role="option">Wheels Ltd</div><div role="option">Bikes Ltd</div></div></section>`
+  await search('Address', {}, body, 1_000, assistant)
+  expect(told.map(({ label }) => label)).toEqual(expect.arrayContaining(['Address card', 'Address list']))
+  expect(told.map(({ label, sectionForAi, beside }) => [label, sectionForAi, beside]).join()).not.toMatch(
+    /Example|Ltd/,
+  )
+})

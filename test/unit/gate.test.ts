@@ -58,6 +58,8 @@ describe('consequenceOf', () => {
   it('goes by the LN command code when the label says nothing', () => {
     expect(consequenceOf(info({ label: '???', code: 'std-file.save' }), ln)).toBe('final')
     expect(consequenceOf(info({ label: '', code: 'std-edit.new' }), ln)).toBe('none')
+    expect(consequenceOf(info({ label: '???', code: 'std-file.save_and_print' }), ln)).toBe('final')
+    expect(consequenceOf(info({ label: '???', code: 'std-file.saved' }), ln)).toBe('none')
   })
 
   it('takes a tree entry for a screen, and is not sure about pop-up menus, links and nameless buttons', () => {
@@ -179,6 +181,7 @@ describe('the one press of "Save" a person can allow', () => {
 
   it('goes by what the button really is', () => {
     expect(kindFor({ label: 'Save', code: 'std-edit.delete' }, ln)).toBe('capture-only')
+    expect(kindFor({ label: 'Save', code: 'std-file.save_exit' }, ln)).toBe('capture-only')
     // The label is the plan's word here. The real one is withheld, and it is not a plain save.
     expect(kindFor({ label: 'Save', isRecordData: true })).toBe('capture-only')
     expect(kindFor({ label: 'Save', labelSource: 'nearby text' })).toBe('capture-only')
