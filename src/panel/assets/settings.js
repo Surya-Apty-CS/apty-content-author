@@ -1,5 +1,5 @@
 /** The parts of the plan that say how a step looks and behaves, and the cards of branches. */
-const { el, field } = await import(`./elements.js${new URL(import.meta.url).search}`)
+const { el, field, folding } = await import(`./elements.js${new URL(import.meta.url).search}`)
 
 const HIGHLIGHTS = {
   none: 'None',
@@ -182,13 +182,11 @@ const messageSettings = ({ settings }) =>
 const opened = new Set()
 /** Everything beyond the words of a step. It stays open or closed while the plan is drawn again. */
 export const settingsView = (step, redraw) =>
-  el(
-    'details',
-    {
-      open: opened.has(step.id),
-      ontoggle: event => opened[event.target.open ? 'add' : 'delete'](step.id),
-    },
-    el('summary', {}, 'How it looks and behaves'),
+  folding(
+    opened,
+    step.id,
+    {},
+    'How it looks and behaves',
     step.action === 'message' ? messageSettings(step) : controlSettings(step, redraw),
     buttonsOf(step.settings, redraw),
     el(

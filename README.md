@@ -41,6 +41,7 @@ These may be left out:
 | `application.allowSave` | `"never"`  | `"once"`: when the steps after a plain **Save** need it, you are asked whether it may be pressed, one time in the run |
 | `live.speed`            | `"normal"` | `"watch"` is slow enough to follow, `"fast"` does without the pointer's way. The checks are the same                  |
 | `live.pointer`          | `"page"`   | `"panel"` draws the pointer and the frames on the panel's picture only                                                |
+| `steps`                 | none       | How every step looks unless its plan says otherwise: `highlight`, `colour`, `side`, `scroll`, `offScreen`, `wait`     |
 | `live.picture`          | `true`     | Shows the application in the panel. The picture stays on your computer, is not saved, and never goes to the AI        |
 
 Then check it all. The second command opens Studio on your application, looks for everything the tool works with, and
@@ -91,7 +92,7 @@ Or without either, and you type or drop it in the panel.
 
 Corrections are written as you would say them: _use "Partner name" as the wording, not "Name"_, _the value should be
 Example Bikes_, _that is the wrong Settings, take the one in the menu_, _add a step that opens Addresses_, _leave this
-out_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to that is no.
+out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the workflow if the rule "User is new" holds_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to that is no.
 
 ### Writing a procedure
 
@@ -104,10 +105,36 @@ A good procedure names each control as the screen shows it and gives a sample va
 4. Click Save.
 ```
 
-Write straight-line procedures. A branch ("if the partner exists…") is stopped in the plan: write one workflow per path.
+A branch ("if the partner exists…") is stopped in the plan. There you add a branch by the name of a rule that is in
+Studio already, or choose one path and take the line out.
 
 A wish is quicker to write, but its first plan is a guess. Steps that turn out to be missing are added on the way, such as
 a menu that must be open first or a mandatory field. Values the AI makes up are only used if you accept them.
+
+### How a step looks and behaves
+
+Each step in the plan has a part **How it looks and behaves**. The procedure can say these things too, and you can change
+them while the run works.
+
+| Setting                                | Notes                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------- |
+| Highlight and its colour               | Highlighted, blinking, or in focus with the rest of the screen dark                    |
+| Side and distance of the balloon       | Left to Apty unless you choose                                                         |
+| Scroll to the control                  | On, as in Studio                                                                       |
+| Show the balloon off the screen        | Off, as in Studio                                                                      |
+| Optional, and how long to wait for it  | In seconds                                                                             |
+| Entry point, and starting by itself    | By the name of a rule in Studio's library                                              |
+| Extra buttons and links in the balloon | Open a workflow, video, link, image, document or layout that is in Studio, by its name |
+| Messages without a control             | At one of nine places on the screen                                                    |
+| Branches                               | While a rule holds, go to a later step, end the workflow, or go on in another workflow |
+
+Rules and content must be there already. The tool uses them by name and never makes or changes any. If one is missing, it
+asks you. Custom scripts are left out on purpose.
+
+These stay with you, in Studio:
+
+- **Focus lock**: Studio has no setting for it in a step. It counts for the whole application, in Apty's console.
+- **Pictures inside a balloon's text.** The picture of each step is taken by Studio itself when it is captured.
 
 ## What the report says
 

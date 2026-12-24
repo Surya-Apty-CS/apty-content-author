@@ -25,6 +25,9 @@ purpose: it picks poor selectors and drops the first pick.
 - Stopping and resuming, a name that is taken, a blocked publish request
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
+- Every setting of a step: entered, read back from the server, and seen in the preview
+- Messages and branches: put in at their places, played with the rule holding and not holding, into another workflow, and
+  from an entry point; a stop between a message and a branch; rules and content that are not in Studio
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
 
@@ -35,7 +38,7 @@ purpose: it picks poor selectors and drops the first pick.
   element is kept, and the run goes on afterwards
 - An answer of the AI about a screen that has changed meanwhile
 - A page that pretends a person pressed something, and a message about a person that gets lost
-- Typed corrections of the wording, a sample value and the control, before and after saving; typing "skip" to a question;
+- Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
   and requests to publish or to switch off a safety rule, which are refused
 - The panel with the keyboard alone
 
@@ -65,6 +68,8 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 - A real AI provider: how good its plans, choices and readings of corrections are, and how long they take. The tests use
   answers written for them.
 - The question about the application's own preset for balloons
+- **Settings, messages and branches in the real Studio.** Their forms were rebuilt from its source, and that is where a
+  difference would show first. `doctor --live` opens each of these forms, so run it before anything else.
 - Infor FSM, HR Talent and CSD, athena, Salesforce, Workday, Dynamics, ServiceNow and Oracle: their profiles come from
   general knowledge, not from a live system. Run `inspect` on them first.
 - Windows and macOS
@@ -79,9 +84,11 @@ Go on only when a point is fine.
 3. `inspect` lists the LN menu and form with `ok`.
 4. Run a short procedure without Save, with `--speed watch`. Studio attaches to the application tab, and captured steps
    appear in its list.
-5. Click into the application in the middle of a step. The tool stops, and Studio's list holds no extra step.
-6. Type a correction to a step that is saved already, and look at it in Studio.
-7. Sign out and in again and resume. The report shows the same selectors.
-8. Check whether **New** in LN leaves an empty record behind. If so, end the test by closing without saving.
-9. `blockedPublishes` in `report.json` is 0, and Studio shows the workflow as a draft.
-10. Only then try a wish, and after that `allowSave: "once"`.
+5. In that procedure, give one step a blinking highlight and an extra button, and add a message and a branch. Compare
+   each with what Studio shows.
+6. Click into the application in the middle of a step. The tool stops, and Studio's list holds no extra step.
+7. Type a correction to a step that is saved already, and look at it in Studio.
+8. Sign out and in again and resume. The report shows the same selectors.
+9. Check whether **New** in LN leaves an empty record behind. If so, end the test by closing without saving.
+10. `blockedPublishes` in `report.json` is 0, and Studio shows the workflow as a draft.
+11. Only then try a wish, and after that `allowSave: "once"`.

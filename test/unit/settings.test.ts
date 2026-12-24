@@ -12,7 +12,8 @@ import {
   type Settings,
 } from '../../src/core/settings.js'
 import { waysAfter, waysIn } from '../../src/orchestrator/ways.js'
-import { readStoredWorkflow } from '../../src/studio/stored.js'
+import { notYetNoted } from '../../src/orchestrator/run.js'
+import { readStoredWorkflow, type StoredStep } from '../../src/studio/stored.js'
 import { planStep } from './make.js'
 
 const set = (name: SettingName, value: string, settings: Partial<Settings> = {}, optional = false) =>
@@ -170,6 +171,48 @@ describe('settings in a plan', () => {
     expect(waysIn([one!, two!, entry]).map(({ to }) => to)).toEqual([0, 2])
     const optional = planStep({ id: 'o', optional: true })
     expect(waysIn([optional, two!]).map(({ to }) => to)).toEqual([0, 1])
+  })
+})
+
+describe('notYetNoted', () => {
+  const stored = (kinds: Array<[StoredStep['kind'], string]>) =>
+    readStoredWorkflow({
+      id: 'w',
+      steps: kinds.map(([kind, name], index) => ({
+        id: String(index),
+        order: index + 1,
+        stepType: { control: 'ATTACHED', message: 'FLOATING', branch: 'SPLIT' }[kind],
+        locales: [{ name }],
+      })),
+    })!.steps
+  const saved = [planStep({ name: 'A' }), planStep({ name: 'B' })]
+
+  it('finds what was stored and not noted, and nothing else', () => {
+    const extra = notYetNoted(
+      stored([
+        ['control', 'A'],
+        ['branch', 'Step 2'],
+        ['control', 'B'],
+        ['control', 'C'],
+      ]),
+      saved,
+    )
+    expect(extra?.map(({ order }) => order)).toEqual([2, 4])
+    const exact = stored([
+      ['control', 'A'],
+      ['control', 'B'],
+    ])
+    expect(notYetNoted(exact, saved)).toEqual([])
+  })
+
+  it('does not take another draft for its own', () => {
+    const other = stored([
+      ['control', 'A'],
+      ['control', 'Not mine'],
+      ['control', 'B'],
+    ])
+    expect(notYetNoted(other, saved)).toBeNull()
+    expect(notYetNoted(stored([['control', 'A']]), saved)).toBeNull()
   })
 })
 

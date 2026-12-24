@@ -1,6 +1,6 @@
 // Nothing is served without the key, not even a script, so a plain import would be refused.
 const { search } = new URL(import.meta.url)
-const { el, field } = await import(`./elements.js${search}`)
+const { el, field, folding } = await import(`./elements.js${search}`)
 const { branchFields, newBranch, newMessage, settingsView } = await import(`./settings.js${search}`)
 
 const { key } = document.body.dataset
@@ -149,9 +149,10 @@ const tick = (step, name, label, then = () => undefined) =>
   )
 
 /** Where a step comes from, so that nobody has to guess what was asked for and what was added. */
-function sourceOf({ origin, source, reason }) {
+function sourceOf({ origin, source, reason }, procedure) {
   if (origin === 'screen') return `Added. ${reason ?? ''}`
-  if (origin === 'person' && !/^Added /.test(source)) return `You said: ${source}`
+  const isQuoted = /^Added /.test(source) || procedure.includes(source)
+  if (origin === 'person' && !isQuoted) return `You said: ${source}`
   if (origin === 'wish') return reason ? `For your wish: ${reason}` : 'For your wish'
   return source
 }
@@ -171,7 +172,7 @@ function stepFields(step, redraw) {
       el(
         'option',
         { value: name, selected: name === step.action },
-        name === 'message' ? 'message, without a control' : name,
+        name === 'message' ? 'message only' : name,
       ),
     ),
   )
@@ -204,7 +205,10 @@ function planView(state) {
     state.problems
       .filter(problem => problem.stepId === id)
       .map(({ problem, blocking }) => el('p', { className: blocking ? 'bad' : 'warn' }, problem))
-  const redraw = () => draw(state, true)
+  const redraw = () => {
+    error = ''
+    draw(state, true)
+  }
   const insert = (index, step) => {
     draft.steps.splice(index, 0, step)
     redraw()
@@ -283,7 +287,7 @@ function planView(state) {
       el(
         'section',
         { className: 'card', 'aria-label': `Step ${index + 1}` },
-        el('p', { className: 'source' }, `${index + 1}. ${sourceOf(step)}`),
+        el('p', { className: 'source' }, `${index + 1}. ${sourceOf(step, state.procedure)}`),
         step.action === 'branch' ? branchFields(step, draft.steps, redraw) : stepFields(step, redraw),
         proposed.includes(step) &&
           el(
@@ -318,17 +322,9 @@ function planView(state) {
             },
             'Remove',
           ),
-          el(
-            'button',
-            { onclick: () => insert(index + 1, newMessage(draft.steps)) },
-            'Add a message after it',
-          ),
+          el('button', { onclick: () => insert(index + 1, newMessage(draft.steps)) }, 'Add message below'),
           index < draft.steps.length - 1 &&
-            el(
-              'button',
-              { onclick: () => insert(index + 1, newBranch(draft.steps)) },
-              'Add a branch after it',
-            ),
+            el('button', { onclick: () => insert(index + 1, newBranch(draft.steps)) }, 'Add branch below'),
         ),
       ),
     ),
@@ -383,13 +379,11 @@ const MARKS = { pass: '✓', caution: '!', fail: '✗', 'not-tested': '–' }
 function checksOf({ stepId, checks }) {
   if (checks.length === 0) return null
   const passed = checks.filter(({ status }) => status === 'pass').length
-  return el(
-    'details',
-    {
-      open: opened.has(stepId),
-      ontoggle: event => opened[event.target.open ? 'add' : 'delete'](stepId),
-    },
-    el('summary', { className: 'muted' }, `${passed} of ${checks.length} checks passed`),
+  return folding(
+    opened,
+    stepId,
+    { className: 'muted' },
+    `${passed} of ${checks.length} checks passed`,
     el(
       'ul',
       { className: 'checks' },

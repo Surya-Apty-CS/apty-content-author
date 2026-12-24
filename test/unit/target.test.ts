@@ -70,4 +70,10 @@ describe('whether the labels back the AI', () => {
     const list = ranked(step, [near, twin])
     expect(agrees(list, near)).toBe(false)
   })
+  it('finds no control for a message or a branch, however well a label fits', () => {
+    for (const action of ['message', 'branch'] as const)
+      expect(decide(ranked(planStep({ action, label: 'New' }), [info({ label: 'New' })])).kind).toBe(
+        'nothing',
+      )
+  })
 })

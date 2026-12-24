@@ -141,6 +141,57 @@ describe('revise', () => {
     expect(result.ok && result.plan.steps[3]!.sampleData).toBe('Berlin')
   })
 
+  it('changes a setting, and takes names of rules and content only from the person', () => {
+    const blink = apply({ kind: 'setting', stepId: 's2', setting: 'highlight', value: 'blink' })
+    expect(blink).toMatchObject({ ok: true, effect: { kind: 'settings', stepId: 's2' } })
+    expect(blink.ok && blink.plan.steps[1]!.settings.highlight).toBe('blink')
+    const later = apply({ kind: 'setting', stepId: 's3', setting: 'wait', value: '9' })
+    expect(later).toMatchObject({ ok: true, effect: { kind: 'plan-only' } })
+    expect(later.ok && later.plan.steps[2]).toMatchObject({ optional: true, settings: { wait: 9 } })
+
+    const rule = { kind: 'setting', stepId: 's2', setting: 'entry-rule', value: 'User is new' } as const
+    expect(apply(rule, 'start at step 2 when the rule "User is new" holds').ok).toBe(true)
+    expect(apply(rule, 'start at step 2 for new users')).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('your own words'),
+    })
+    const nonsense = apply({ kind: 'setting', stepId: 's2', setting: 'side', value: 'inside' })
+    expect(nonsense).toMatchObject({ ok: false, reason: expect.stringContaining('side is automatic') })
+    expect(apply({ kind: 'setting', stepId: 's2', setting: 'place', value: 'center' }).ok).toBe(false)
+  })
+
+  it('adds a branch by a rule the person named, also among the steps that are done', () => {
+    const branch = { kind: 'add-branch', afterStepId: 's1', rule: 'User is new', target: 's3' } as const
+    const result = apply(branch, 'after step 1 go to step 3 if "User is new"')
+    expect(result).toMatchObject({ ok: true, effect: { kind: 'plan-only' } })
+    expect(result.ok && result.plan.steps[1]).toMatchObject({
+      action: 'branch',
+      origin: 'person',
+      branch: { rule: 'User is new', to: 'step', stepId: 's3' },
+      text: 'While "User is new" holds, it goes to "Close it".',
+    })
+    expect(apply(branch, 'after step 1 go to step 3 for newcomers').ok).toBe(false)
+    expect(apply({ ...branch, target: 's1' }, 'back to step 1 if "User is new"')).toMatchObject({ ok: false })
+    const away = { ...branch, target: 'Reject an invoice > Open the list' }
+    const words = 'if User is new, open the workflow Reject an invoice at Open the list'
+    const other = apply(away, words)
+    expect(other.ok && other.plan.steps[1]!.branch).toMatchObject({
+      to: 'workflow',
+      workflow: 'Reject an invoice',
+      step: 'Open the list',
+    })
+    expect(apply(away, 'if User is new, open the other workflow').ok).toBe(false)
+  })
+
+  it('has nothing of a control to change in a message', () => {
+    const hint = planStep({ id: 'm', action: 'message', name: 'Hint', label: 'Hint', origin: 'person' })
+    const withHint = { ...plan, steps: [hint, ...plan.steps] }
+    const change = (correction: Pending['correction']) => revise(withHint, said(correction), progress)
+    expect(change({ kind: 'trigger', stepId: 'm', trigger: 'CLICK_ELEMENT' }).ok).toBe(false)
+    expect(change({ kind: 'setting', stepId: 'm', setting: 'highlight', value: 'blink' }).ok).toBe(false)
+    expect(change({ kind: 'setting', stepId: 'm', setting: 'place', value: 'top left' }).ok).toBe(true)
+  })
+
   it('removes a step, but never the last one', () => {
     expect(apply({ kind: 'remove-step', stepId: 's1' })).toMatchObject({ effect: { kind: 'delete' } })
     expect(apply({ kind: 'remove-step', stepId: 's3' })).toMatchObject({ effect: { kind: 'plan-only' } })

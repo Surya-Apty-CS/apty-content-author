@@ -6,11 +6,12 @@ import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import { isDrawn, reviewPlan, sampleValues } from '../core/plan.js'
+import { isDrawn, reviewPlan, sampleValues, type PlanStep } from '../core/plan.js'
 import { describeSettings } from '../core/settings.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import { chooseTrigger } from '../checker/trigger.js'
 import { StudioDriver } from '../studio/driver.js'
+import type { StoredStep } from '../studio/stored.js'
 import { Author } from './author.js'
 import { connect } from './connect.js'
 import type { Conversation } from './corrections.js'
@@ -55,6 +56,30 @@ export interface RunResult {
 }
 
 /**
+ * What Studio stored and this run did not get to note before it was stopped: steps at the end, and messages or
+ * branches anywhere. Null when the draft is not the one this run left.
+ */
+export function notYetNoted(
+  stored: readonly StoredStep[],
+  saved: ReadonlyArray<Pick<PlanStep, 'action' | 'name'>>,
+): StoredStep[] | null {
+  const extra: StoredStep[] = []
+  let next = 0
+  for (const found of stored) {
+    const wanted = saved[next]
+    // Studio gives a branch a name of its own.
+    const isWanted =
+      wanted?.action === 'branch'
+        ? found.kind === 'branch'
+        : found.kind !== 'branch' && found.name === wanted?.name
+    if (isWanted) next++
+    else if (!wanted || found.kind !== 'control') extra.push(found)
+    else return null
+  }
+  return next === saved.length ? extra : null
+}
+
+/**
  * Takes the application back to where a saved draft ends, by doing its steps once more. Returns the steps that
  * are done with.
  */
@@ -68,20 +93,20 @@ async function catchUp(run: RunState): Promise<Set<string>> {
   })
   if (saved.length === 0) return new Set()
   const stored = await studio.reopen(ledger.plan.workflowName)
-  // Studio gives a branch a name of its own.
-  const kept = saved.filter((step, index) =>
-    step.action === 'branch'
-      ? stored.steps[index]?.kind === 'branch'
-      : stored.steps[index]?.name === step.name,
-  )
-  if (kept.length !== saved.length) {
+  const extra = notYetNoted(stored.steps, saved)
+  if (!extra) {
     throw new AuthoringError(
       'The draft in Studio no longer matches this run.',
       'Start a new run under another name.',
     )
   }
-  for (let order = stored.steps.length; order > saved.length; order--) await studio.deleteStep(order)
-  run.stored = stored
+  const branches = stored.steps.filter(({ kind }) => kind === 'branch')
+  // From the last one up, so that the numbers of the others stay right.
+  for (const step of extra.toReversed())
+    await (step.kind === 'branch'
+      ? studio.deleteBranch(branches.indexOf(step) + 1)
+      : studio.deleteStep(step.order))
+  run.stored = extra.length > 0 ? await studio.save(ledger.plan.workflowName) : stored
 
   const settled = steps.slice(0, steps.indexOf(saved.at(-1)!) + 1)
   for (const step of settled) {
@@ -89,7 +114,6 @@ async function catchUp(run: RunState): Promise<Set<string>> {
     if (record) run.records.set(step.id, record)
     if (!record || record.order === null || !saved.includes(step)) continue
     run.captured.push(step.id)
-    run.entered.set(step.id, step.settings)
     if (isDrawn(step)) continue
     const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
     const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)

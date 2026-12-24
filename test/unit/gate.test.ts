@@ -65,6 +65,11 @@ describe('judge', () => {
     expect(judge({ ...base, step: planStep(), info: info({ label: 'Submit' }) }).kind).toBe('capture-only')
   })
 
+  it('never presses anything for a message or a branch', () => {
+    for (const action of ['message', 'branch'] as const)
+      expect(judge({ ...base, step: planStep({ action }), info: info() }).kind).toBe('refuse')
+  })
+
   it('goes by the real label when the one it sees is a stand-in', () => {
     const cell = info({ kind: 'button', label: 'Example Bikes', isRecordData: true, consequence: 'final' })
     expect(judge({ ...base, step: planStep({ kind: 'cell' }), info: cell }).kind).toBe('capture-only')

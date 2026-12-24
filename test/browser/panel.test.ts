@@ -238,3 +238,77 @@ it('shows where an outline comes from, and takes a proposed value only when a pe
     await panel.close()
   }
 })
+
+it('lets a person set how a step looks, and add a message and a branch', async () => {
+  const panel = await startPanel()
+  const page = await browser.newPage({ viewport: { width: 1100, height: 1000 } })
+  page.setDefaultTimeout(5_000)
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  // The incomplete plan below is refused on purpose, and the browser notes that as an error.
+  page.on('console', message => {
+    if (message.type() === 'error' && !message.text().includes('400')) errors.push(message.text())
+  })
+  try {
+    const procedure = 'Click New\nIf the office is new, go straight to the end\nClick Edit\nClick Close'
+    const steps = ['New', 'Edit', 'Close'].map((label, index) =>
+      planStep({ id: `s${index + 1}`, source: `Click ${label}`, label, name: `Use ${label}` }),
+    )
+    await page.goto(panel.url)
+    const approved = panel.approve({ workflowName: 'Offices', questions: [], steps }, procedure)
+    const card = (number: number) => page.getByRole('region', { name: `Step ${number}`, exact: true })
+
+    await card(1).getByText('How it looks and behaves').click()
+    await card(1).getByLabel('Highlight').selectOption('blink')
+    await card(1).getByLabel("Colour, in Studio's order").selectOption('4')
+    await card(1).getByLabel('Balloon stands').selectOption('TOP_LEFT')
+    await card(1).getByLabel('Distance in pixels').fill('8')
+    await card(1).getByLabel('Scroll to the control').uncheck()
+    await card(1).getByLabel('Optional').check()
+    await card(1).getByLabel('Seconds to wait for its control').fill('20')
+    await card(1).getByLabel('Can start here by this rule').fill('User is new')
+    await card(1).getByRole('button', { name: 'Add a button or link to the balloon' }).click()
+    await card(1).getByLabel('Label').fill('Watch')
+    if (process.env.SHOTS)
+      await page.screenshot({ path: `${process.env.SHOTS}/settings.png`, fullPage: true })
+
+    await page.getByRole('button', { name: 'Approve and start' }).click()
+    await page.getByText('A button in the balloon needs a label and the name of what it opens.').waitFor()
+    await card(1).getByLabel('Its name in Studio').fill('How to approve')
+
+    await card(3).getByRole('button', { name: 'Add message below' }).click()
+    await card(4).getByLabel('Step name').fill('All done')
+    await card(4).getByLabel('What the user reads').fill('That was it.')
+    await card(4).getByRole('button', { name: 'Move up' }).click()
+    await page.getByRole('button', { name: /^Add a branch for "If the office is new/ }).click()
+    await card(2).getByLabel("While this rule in Studio's library holds").fill('User is new')
+    await card(2).getByRole('combobox', { name: 'Step', exact: true }).selectOption({ label: 'Use Close' })
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/branch.png`, fullPage: true })
+    await page.getByRole('button', { name: 'Approve and start' }).click()
+
+    const plan = await approved
+    expect(plan.steps.map(({ action }) => action)).toEqual(['click', 'branch', 'click', 'message', 'click'])
+    expect(plan.steps[0]).toMatchObject({
+      optional: true,
+      settings: {
+        highlight: 'blink',
+        colour: 4,
+        side: 'TOP_LEFT',
+        distance: 8,
+        scroll: false,
+        wait: 20,
+        entryRule: 'User is new',
+        buttons: [{ label: 'Watch', as: 'button', opens: 'video', target: 'How to approve' }],
+      },
+    })
+    expect(plan.steps[1]).toMatchObject({
+      origin: 'person',
+      text: 'While "User is new" holds, it goes to "Use Close".',
+      branch: { rule: 'User is new', to: 'step', stepId: 's3' },
+    })
+    expect(errors).toEqual([])
+  } finally {
+    await page.close()
+    await panel.close()
+  }
+})

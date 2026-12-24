@@ -262,6 +262,41 @@ it.concurrent(
 )
 
 it.concurrent(
+  'goes on after a stop between a message and a branch, without a second message',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const steps = [
+        message({ id: 'm1', name: 'Welcome', text: 'Hello.' }),
+        step(NEW),
+        step(COUNTRY),
+        step(CLOSE),
+      ]
+      const base = planOf('Stopped between', steps)
+      const plan = { ...base, steps: [steps[0]!, steps[1]!, branch('b1', base, {}), ...steps.slice(2)] }
+      const stopper = new AbortController()
+      const first = await bench.run(plan, {
+        signal: stopper.signal,
+        onLive: event => said(event, 'Adding "If') && stopper.abort(),
+      })
+      expect(first.status).toBe('stopped')
+      const second = await bench.run(plan, { resume: first.ledger.runId })
+      expect({ problem: second.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      expect(second.records.map(({ outcome }) => outcome)).toEqual(Array(5).fill('PASSED'))
+      expect(draftOf('Stopped between').steps.map(({ kind }) => kind)).toEqual([
+        'message',
+        'control',
+        'branch',
+        'control',
+        'control',
+      ])
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
   'asks when Studio has no such rule or content, and does without it only when told to',
   () =>
     withBench(

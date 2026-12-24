@@ -176,6 +176,10 @@ section details {
 section details[open] > summary {
   margin-bottom: 10px;
 }
+section details + *,
+section details + p + .row {
+  margin-top: 14px;
+}
 section details > .row {
   margin: 10px 0;
 }

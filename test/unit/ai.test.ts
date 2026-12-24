@@ -100,6 +100,67 @@ describe.each(Object.keys(REPLIES) as Array<AiConfig['provider']>)('%s', provide
   })
 })
 
+describe('settings in a drafted plan', () => {
+  const draft = (extras: object[]) => ({
+    workflowName: 'Offices',
+    questions: [],
+    steps: [
+      {
+        id: 's1',
+        source: 'Click New',
+        action: 'click',
+        label: 'New',
+        kind: 'button',
+        section: null,
+        menuPath: [],
+        sampleData: null,
+        name: 'Start an office',
+        text: 'Click New.',
+        optional: false,
+        final: false,
+      },
+    ],
+    extras,
+  })
+  const planWith = async (procedure: string, extras: object[]) => {
+    const { url } = await serve([{ body: REPLIES.openai(JSON.stringify(draft(extras))) }])
+    const config = {
+      provider: 'openai',
+      model: 'm',
+      apiKeyEnv: 'K',
+      baseUrl: url,
+      timeoutSeconds: 10,
+    } as const
+    const provider = createProvider(config, { K: 'secret' })
+    const { signal } = new AbortController()
+    const style = { highlight: 'highlight', colour: 2 } as const
+    return createAssistant(provider, signal, () => undefined, style).plan(procedure, 'Test application')
+  }
+
+  it('uses the house style, and what the procedure says on top of it', async () => {
+    const plan = await planWith('Click New. It blinks. Offer the video How to approve as "Watch".', [
+      { stepId: 's1', setting: 'highlight', value: 'blink' },
+      { stepId: 's1', setting: 'button', value: 'Watch > video > How to approve' },
+    ])
+    expect(plan.questions).toEqual([])
+    expect(plan.steps[0]!.settings).toMatchObject({
+      highlight: 'blink',
+      colour: 2,
+      buttons: [{ label: 'Watch', opens: 'video', target: 'How to approve' }],
+    })
+  })
+
+  it('asks about a rule that is not in the procedure instead of using it', async () => {
+    const plan = await planWith('Click New.', [
+      { stepId: 's1', setting: 'entry-rule', value: 'User is an admin' },
+      { stepId: 's1', setting: 'place', value: 'center' },
+      { stepId: 'gone', setting: 'highlight', value: 'blink' },
+    ])
+    expect(plan.steps[0]!.settings.entryRule).toBeNull()
+    expect(plan.questions).toEqual([expect.stringContaining('"User is an admin" is not in your text.')])
+  })
+})
+
 describe('answers that cannot be used', () => {
   it('takes a number that is not on the list as "not sure"', async () => {
     const { url } = await serve([{ body: REPLIES.openai(JSON.stringify({ choice: 9, reason: '' })) }])

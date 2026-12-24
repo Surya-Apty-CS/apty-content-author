@@ -59,8 +59,8 @@ Sample values come from you or the procedure. One that the AI made up is shown a
 - A preview that something else ended says nothing about a step, good or bad. It is played again.
 - While Studio waits for a pick, the page holds back a press that Studio does not take. If your click ends the picking,
   the tool's own click can't reach the application instead.
-- What you type is turned into one of a few kinds of change: wording, sample value, another control, another trigger, a new
-  step, a step less. There is no kind for publishing, for switching off a check or for pressing a final button.
+- What you type is turned into one of a few kinds of change: wording, sample value, another control, another trigger, a
+  setting, a new step, a branch, a step less. Rules and content must be named in your own words. There is no kind for publishing, for switching off a check or for pressing a final button.
 
 ## Finding a control
 
@@ -80,6 +80,20 @@ if the labels support it too. What the application shows is passed to the AI as 
 8. **Preview**: the step showed on the right element in a fresh session
 9. **Balloon**: nothing covers it. If something does, another side is chosen and saved
 10. **Screen before**: the selector finds nothing else on the screen before, where the balloon would show too early
+11. **Look**: the highlight and the extra buttons show. What a button opens isn't tried, because that leaves the workflow
+
+## Settings, messages and branches
+
+Each setting is entered in Studio's own form. The saved draft is then compared with the plan, setting by setting. Studio
+stores rules and content by ID, so for those the check shows that one is set, not which one. The name is matched exactly
+when it is chosen, and two of the same name are a question to you.
+
+Messages and branches belong to no control, so they are put in when all other steps stand: messages first, because a
+branch can lead to one. Studio takes a picture of the application for each message, and that picture shows the last screen.
+
+The preview plays one way through the workflow: the one the rules give at that moment. The report names the branches it
+came through, what it passed over, and which way was not played. A step that was passed over is never reported as tested.
+What starts by itself isn't tested either, because the preview is started by hand.
 
 ## Situations it handles
 
@@ -96,6 +110,7 @@ if the labels support it too. What the application shows is passed to the AI as 
 | Two controls with one name, or a grid filter named like a field | Told apart by section, path and kind; otherwise asked        |
 | Unexpected dialogs and new tabs                                 | Reported, and never confirmed for you                        |
 | The application open in two tabs                                | You are asked before the other one is closed                 |
+| A rule or content that is not in Studio                         | You are asked: make it now, do without it, or stop           |
 | A preview ended by another window or tab                        | Played again from the start, twice at most                   |
 | Screens that are only drawn, with no elements                   | **NEEDS YOU**: there is nothing a selector could name        |
 | Studio dropping the first pick, or a session that ends          | Tried again, or you are asked to sign in                     |

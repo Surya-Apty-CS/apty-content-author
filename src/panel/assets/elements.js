@@ -10,3 +10,17 @@ export const el = (tag, props = {}, ...children) => {
 }
 
 export const field = (label, control, wide) => el('label', wide ? { className: 'wide' } : {}, label, control)
+
+/**
+ * A part that folds, and stays as it is while the page is drawn again. The press itself is noted, because the
+ * browser's own event for it comes too late when something is drawn right after.
+ */
+export function folding(opened, id, props, title, ...children) {
+  const press = () => opened[opened.has(id) ? 'delete' : 'add'](id)
+  return el(
+    'details',
+    { open: opened.has(id) },
+    el('summary', { ...props, onclick: press }, title),
+    ...children,
+  )
+}
