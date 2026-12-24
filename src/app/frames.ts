@@ -57,19 +57,6 @@ async function inTime<T>(work: Promise<T>, patience = PATIENCE): Promise<T> {
   }
 }
 
-/**
- * The address a frame's content comes from. An empty frame has none, and is controlled by whoever emptied it. Only the
- * frame itself knows who that is: its `origin`. Where that is not given, it counts to the page around it.
- */
-export function frameUrl(frame: Frame, origin?: string): string {
-  const url = frame.url()
-  if (url.startsWith('blob:')) return new URL(url).origin
-  const isEmpty = url === '' || /^about:blank\b/.test(url)
-  if (isEmpty && origin !== undefined) return origin
-  const parent = frame.parentFrame()
-  return parent && (isEmpty || url === 'about:srcdoc') ? frameUrl(parent) : url
-}
-
 /** A frame as a person would name it, for reports. Addresses are left out because they hold session IDs. */
 export const frameLabel = (frame: Frame): string =>
   frame.parentFrame() ? `frame "${frame.name() || 'unnamed'}" at level ${frameDepth(frame)}` : 'the main page'
@@ -92,6 +79,23 @@ async function inFrameElement<T>(
   } finally {
     element.dispose().catch(() => undefined)
   }
+}
+
+/**
+ * The address a frame's content comes from, or nothing when that cannot be told. A frame without an address belongs to
+ * whoever filled or emptied it. The frame could lie about that, so the page around it is asked: the browser lets it reach
+ * into its own frames only. Each page that answers is judged in the same way, up to one with an address.
+ */
+export async function frameUrl(frame: Frame): Promise<string> {
+  const url = frame.url()
+  if (url.startsWith('blob:')) return new URL(url).origin
+  const parent = frame.parentFrame()
+  if (!parent || (url !== '' && !/^about:(?:blank|srcdoc)\b/.test(url))) return url
+  const isOwn = await inFrameElement(frame, element => {
+    const { contentDocument } = element as HTMLIFrameElement
+    return Boolean(contentDocument)
+  })
+  return isOwn ? frameUrl(parent) : ''
 }
 
 type Call = {

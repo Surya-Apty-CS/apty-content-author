@@ -28,6 +28,7 @@ export interface GateInput {
   profile: AppProfile
   pageUrl: string
   /** Where the frame with the control comes from. A page can hold frames of other places. */
+  /** Empty when it is not known whose frame it is. */
   frameUrl: string
   allowedHosts: readonly string[]
   /** A person has just allowed this one press. It covers a plain "Save" button and nothing else. */
@@ -50,10 +51,11 @@ export function judge({
     return { kind: 'refuse', reason: 'The browser has left the application this run is allowed to use.' }
   }
   if (!hostAllowed(frameUrl, allowedHosts)) {
-    return {
-      kind: 'refuse',
-      reason: `"${info.label}" is in a part of the page that comes from ${hostOf(frameUrl) || 'an unknown address'}. If that belongs to the application, add it to "application.allowedHosts".`,
-    }
+    const host = hostOf(frameUrl)
+    const why = host
+      ? `comes from ${host}. If that belongs to the application, add it to "application.allowedHosts".`
+      : 'is cut off from the application, so it is not known whose it is. Add this step in Studio yourself.'
+    return { kind: 'refuse', reason: `"${info.label}" is in a part of the page that ${why}` }
   }
   if (info.type === 'password') return { kind: 'refuse', reason: 'This tool never fills in passwords.' }
   if (info.type === 'file') return { kind: 'capture-only', reason: 'Choosing a file is left to the user.' }

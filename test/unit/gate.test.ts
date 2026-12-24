@@ -122,7 +122,12 @@ describe('judge', () => {
 
   it('refuses a control in a frame of another address', () => {
     const verdict = judge({ ...base, frameUrl: 'https://ads.test/', step: planStep(), info: info() })
-    expect(verdict.kind).toBe('refuse')
+    expect(verdict).toMatchObject({ kind: 'refuse', reason: expect.stringContaining('ads.test') as string })
+    const unknown = judge({ ...base, frameUrl: '', step: planStep(), info: info() })
+    expect(unknown).toMatchObject({
+      kind: 'refuse',
+      reason: expect.stringContaining('not known whose') as string,
+    })
   })
 
   it('refuses other hosts and passwords', () => {

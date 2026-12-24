@@ -156,21 +156,26 @@ it('knows who controls a frame that has no address of its own', async () => {
     page(`<iframe name="plain" src="${elsewhere('<button>A</button>')}"></iframe>
       <iframe name="moved" src="${moved}"></iframe><iframe name="emptied" src="${emptied}"></iframe>
       <iframe name="data" src="data:text/html,<button>C</button>"></iframe>
-      <iframe name="written"></iframe><iframe name="srcdoc" srcdoc="<button>D</button>"></iframe>
-      <script>frames.written.document.body.innerHTML = '<button>E</button>'</script>`),
+      <iframe name="written"></iframe>
+      <iframe name="cut-off" sandbox="allow-scripts" srcdoc="<button>D</button>"></iframe>
+      <script>frames.written.document.body.innerHTML =
+        '<button>E</button><iframe name="nested" srcdoc="<button>F</button>"></iframe>'</script>`),
   )
-  const from = async (name: string) => {
-    const frame = app.page.frame({ name })!
-    return hostOf(frameUrl(frame, (await app.frames.call(frame, 'identity')).origin)).split(':')[0]
-  }
+  const from = async (name: string) => hostOf(await frameUrl(app.page.frame({ name })!)).replace(/:\d+$/, '')
   await expect.poll(() => app.page.frame({ name: 'moved' })!.url()).toMatch(/^blob:/)
   await expect.poll(() => app.page.frame({ name: 'emptied' })!.url()).toBe('about:blank')
-  expect(await from('plain')).toBe('localhost')
-  expect(await from('moved')).toBe('localhost')
-  expect(await from('emptied')).toBe('localhost')
-  expect(await from('data')).toBe('')
-  expect(await from('written')).toBe('127.0.0.1')
-  expect(await from('srcdoc')).toBe('127.0.0.1')
+  // What the other site can do in the frame it emptied: claim to be the application, and vouch for a frame inside.
+  await app.page.frame({ name: 'emptied' })!.evaluate(claimed => {
+    Object.assign(self, { origin: claimed })
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentDocument', { get: () => document })
+    document.body.innerHTML = '<iframe name="vouched" srcdoc="<button>G</button>"></iframe>'
+  }, new URL(app.page.url()).origin)
+  await expect.poll(() => app.page.frame({ name: 'vouched' })?.url()).toBe('about:srcdoc')
+
+  for (const name of ['plain', 'moved']) expect([name, await from(name)]).toEqual([name, 'localhost'])
+  for (const name of ['emptied', 'vouched', 'data', 'cut-off'])
+    expect([name, await from(name)]).toEqual([name, ''])
+  for (const name of ['written', 'nested']) expect([name, await from(name)]).toEqual([name, '127.0.0.1'])
 })
 
 it('takes the button below a ServiceNow form for the same as the one above it', async () => {

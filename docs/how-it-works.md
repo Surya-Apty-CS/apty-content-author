@@ -129,7 +129,8 @@ What starts by itself isn't tested either, because the preview is started by han
 - A workflow that this run did not make is never changed. Steps that somebody added to its draft in the meantime are only
   taken out after you say so.
 - The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
-  in a frame of a host that isn't listed, and a question about a missing control names that host.
+  in a frame of a host that isn't listed, and a question about a missing control names that host. A frame without an address
+  counts to the page around it only if the browser lets that page reach into it.
 - The AI gets the procedure or wish, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along

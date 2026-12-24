@@ -319,7 +319,8 @@ export class RunState {
   /** Hosts of parts of the page that nobody allowed. Nothing is done there, and a person should know. */
   async foreignHosts(): Promise<string[]> {
     const { app, config } = this.context
-    const urls = (await app.screen()).frames.map(({ frame }) => frameUrl(frame))
+    const { frames } = await app.screen()
+    const urls = await Promise.all(frames.map(({ frame }) => frameUrl(frame).catch(() => '')))
     const foreign = urls.filter(url => !hostAllowed(url, config.application.allowedHosts))
     return [...new Set(foreign.map(hostOf))].filter(Boolean)
   }
@@ -331,13 +332,13 @@ export class RunState {
 
   private async judged(step: PlanStep, target: Target, saveAllowed = false): Promise<Verdict> {
     const { app, config } = this.context
-    const { profileId, origin } = await app.frames.call(target.frame, 'identity')
+    const { profileId } = await app.frames.call(target.frame, 'identity')
     const verdict = judge({
       step,
       info: target.info,
       profile: getProfile(profileId, config.profiles),
       pageUrl: app.page.url(),
-      frameUrl: frameUrl(target.frame, origin),
+      frameUrl: await frameUrl(target.frame),
       allowedHosts: config.application.allowedHosts,
       saveAllowed,
     })
