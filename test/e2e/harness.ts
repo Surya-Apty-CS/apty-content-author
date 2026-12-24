@@ -8,6 +8,7 @@ import { parseConfig } from '../../src/core/config.js'
 import { Ledger } from '../../src/core/ledger.js'
 import type { Plan, PlanStep } from '../../src/core/plan.js'
 import { RunControl } from '../../src/core/control.js'
+import { STUDIO_DEFAULTS, type Settings } from '../../src/core/settings.js'
 import type { LiveEvent, Speed } from '../../src/core/live.js'
 import { Conversation } from '../../src/orchestrator/corrections.js'
 import type { HumanAnswer, HumanQuestion } from '../../src/orchestrator/human.js'
@@ -18,7 +19,9 @@ import type { FixtureApps } from '../fixtures/apps/server.js'
 
 const EXTENSION = fileURLToPath(new URL('../fixtures/studio-extension', import.meta.url))
 
-export const step = (changes: Partial<PlanStep> & Pick<PlanStep, 'id' | 'label'>): PlanStep => ({
+type Changes = Omit<Partial<PlanStep>, 'settings'> & { settings?: Partial<Settings> }
+
+export const step = ({ settings, ...changes }: Changes & Pick<PlanStep, 'id' | 'label'>): PlanStep => ({
   source: changes.label,
   action: 'click',
   kind: null,
@@ -32,7 +35,9 @@ export const step = (changes: Partial<PlanStep> & Pick<PlanStep, 'id' | 'label'>
   origin: 'procedure',
   reason: null,
   proposedData: null,
+  branch: null,
   ...changes,
+  settings: { ...STUDIO_DEFAULTS, ...settings },
 })
 
 interface RunExtras {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Assistant, Correction } from '../../src/ai/assistant.js'
 import { RunControl } from '../../src/core/control.js'
 import type { Plan } from '../../src/core/plan.js'
+import { StyleSchema } from '../../src/core/settings.js'
 import {
   commandIn,
   Conversation,
@@ -29,7 +30,12 @@ const plan: Plan = {
     planStep({ id: 's3', source: 'Click Close', label: 'Close', name: 'Close it', text: 'Click Close.' }),
   ],
 }
-const progress = { procedure: PROCEDURE, captured: ['s1', 's2'], currentId: 's3' }
+const progress = {
+  procedure: PROCEDURE,
+  captured: ['s1', 's2'],
+  currentId: 's3',
+  style: StyleSchema.parse({ highlight: 'highlight' }),
+}
 const said = (correction: Pending['correction'], words = 'as I said'): Pending => ({
   said: words,
   correction,

@@ -15,6 +15,9 @@ const FITS: Record<ActionKind, ReadonlySet<ElementKind> | null> = {
   click: null,
   hover: null,
   'right-click': null,
+  // Nothing on the screen ever belongs to these.
+  message: new Set(),
+  branch: new Set(),
 }
 
 export interface Ranked<T> {

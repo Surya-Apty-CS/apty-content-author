@@ -13,6 +13,7 @@ import { lastingProblems } from './checker/selection.js'
 import { loadConfig, type Config } from './core/config.js'
 import { Ledger } from './core/ledger.js'
 import { PlanSchema, type Plan } from './core/plan.js'
+import { withStyle } from './core/settings.js'
 import { SPEEDS } from './core/live.js'
 import { cleanWish, readProcedure } from './core/procedure.js'
 import { AuthoringError, StoppedError } from './core/types.js'
@@ -49,6 +50,8 @@ const EXAMPLE = {
     profile: null,
     testSystem: false,
   },
+  // How every step looks unless its plan says otherwise. Each one can be changed before the run starts.
+  steps: { highlight: 'highlight', colour: 1, side: null, scroll: true, offScreen: false, wait: null },
 }
 
 const print = (text: string): void => void process.stdout.write(`${text}\n`)
@@ -92,7 +95,7 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
   const provider = createProvider(config.ai)
   const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
   try {
-    const assistant = createAssistant(provider, panel.signal, call => ledger.recordAi(call))
+    const assistant = createAssistant(provider, panel.signal, call => ledger.recordAi(call), config.steps)
     const conversation = new Conversation(panel.control, () => assistant)
     panel.converse(text => conversation.say(text), true)
     const result = await runPlan({
@@ -145,9 +148,15 @@ async function run(
     panel.planning({ basis, text })
     const calls: AiCallRecord[] = []
     let plan: Plan
-    if (planPath) plan = PlanSchema.parse(JSON.parse(readFileSync(planPath, 'utf8')))
+    if (planPath)
+      plan = PlanSchema.parse(withStyle(JSON.parse(readFileSync(planPath, 'utf8')) as Plan, config.steps))
     else {
-      const assistant = createAssistant(createProvider(config.ai), panel.signal, call => calls.push(call))
+      const assistant = createAssistant(
+        createProvider(config.ai),
+        panel.signal,
+        call => calls.push(call),
+        config.steps,
+      )
       const { application } = config.studio
       plan =
         basis === 'wish' && assistant.outline

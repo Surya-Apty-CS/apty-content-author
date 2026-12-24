@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { Assistant, Correction } from '../../src/ai/assistant.js'
-import type { Plan } from '../../src/core/plan.js'
+import { DraftStepSchema, type Plan } from '../../src/core/plan.js'
 import type { LiveEvent } from '../../src/core/live.js'
 import { StudioDriver } from '../../src/studio/driver.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
@@ -132,7 +132,7 @@ it.concurrent(
   'changes what a person types, also in steps that are saved, and checks it again',
   () =>
     withBench(openBench(apps, '/office'), async bench => {
-      const address = step({ id: 'n', label: 'Address', name: 'Open the address' })
+      const address = DraftStepSchema.parse(step({ id: 'n', label: 'Address', name: 'Open the address' }))
       const assistant = understanding({
         wording: { kind: 'wording', stepId: 's1', name: 'Begin a new office', text: 'Click New to begin.' },
         address: { kind: 'add-step', afterStepId: 's3', step: address },

@@ -9,6 +9,10 @@ export type ActionKind =
   | 'press-enter'
   | 'hover'
   | 'right-click'
+  /** A balloon that belongs to no control. */
+  | 'message'
+  /** A fork, decided by a rule. */
+  | 'branch'
 
 export type ElementKind =
   | 'button'
@@ -63,6 +67,7 @@ export const CHECK_NAMES = [
   'preview',
   'balloon',
   'next-screen',
+  'look',
 ] as const
 export type CheckName = (typeof CHECK_NAMES)[number]
 export type CheckStatus = 'pass' | 'caution' | 'fail' | 'not-tested'

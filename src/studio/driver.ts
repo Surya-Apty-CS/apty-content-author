@@ -1,50 +1,17 @@
 import type { Frame, Locator, Page, Request, Response } from 'playwright'
-import { ONE_PRESS, RunControl } from '../core/control.js'
+import { ONE_PRESS, type RunControl } from '../core/control.js'
+import type { Highlight } from '../core/settings.js'
 import { squash } from '../core/text.js'
-import { AuthoringError, type Trigger } from '../core/types.js'
+import { AuthoringError } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
-import {
-  BROKEN_STEP,
-  CAPTURING,
-  HIDE_BALLOON,
-  MARKERS,
-  PAUSED,
-  PREVIEW_KEYS,
-  STEP_TEXT,
-  TRIGGER_LABELS,
-} from './markers.js'
+import { Drawing } from './drawing.js'
+import { BROKEN_STEP, CAPTURING, HIDE_BALLOON, MARKERS, PAUSED, PREVIEW_KEYS } from './markers.js'
 import { readStoredWorkflow, type StoredWorkflow } from './stored.js'
-
-export interface StepSettings {
-  name: string
-  text: string
-  trigger: Trigger
-  optional: boolean
-  /** Where the balloon goes. Missing while Apty may place it itself, which is right nearly always. */
-  position?: BalloonSide
-}
-
-export const BALLOON_SIDES = ['BOTTOM', 'TOP', 'RIGHT', 'LEFT'] as const
-export type BalloonSide = (typeof BALLOON_SIDES)[number]
+import type { StudioTiming } from './window.js'
 
 export type PreviewSign =
   | { kind: 'balloon'; stepName: string; frame: Frame; hasNext: boolean; hasDone: boolean }
   | { kind: 'broken'; order: number }
-
-export interface StudioTiming {
-  action: number
-  screen: number
-  save: number
-  /** How long a person gets to sign in. */
-  signIn: number
-}
-
-export const DEFAULT_STUDIO_TIMING: StudioTiming = {
-  action: 15_000,
-  screen: 60_000,
-  save: 90_000,
-  signIn: 10 * 60_000,
-}
 
 const WORKFLOW = /\/workflow(?:\/[0-9a-f-]{36})?(?:\?|$)/i
 const isSave = (request: Request): boolean =>
@@ -58,73 +25,18 @@ export const isWorkflowWrite = (method: string, url: string): boolean =>
 export type Shield = (press: () => Promise<void>) => Promise<void>
 
 /** Works Studio through its own screens. There is no publish function here, and there must never be one. */
-export class StudioDriver {
-  private host: Page | null = null
+export class StudioDriver extends Drawing {
   /** Tabs from before Studio opened the application. */
   private readonly earlier: ReadonlySet<Page>
 
-  constructor(
-    readonly popup: Page,
-    private readonly timing: StudioTiming,
-    protected readonly signal: AbortSignal,
-    private readonly control: RunControl = RunControl.from(signal),
-  ) {
+  constructor(popup: Page, timing: StudioTiming, signal: AbortSignal, control?: RunControl) {
+    super(popup, timing, signal, control)
     this.earlier = new Set(
       popup
         .context()
         .pages()
         .filter(page => !/^https?:/.test(page.url())),
     )
-  }
-
-  protected at(marker: string, root: Page | Locator | Frame = this.popup): Locator {
-    return root.locator(`[data-qa="${marker}"]`)
-  }
-
-  protected shown(marker: string, root: Page | Locator | Frame = this.popup): Locator {
-    return this.at(marker, root).filter({ visible: true }).first()
-  }
-
-  protected isShown(marker: string, root: Page | Locator | Frame = this.popup): Promise<boolean> {
-    return this.shown(marker, root)
-      .isVisible()
-      .catch(() => false)
-  }
-
-  protected async until(
-    what: string,
-    ask: () => Promise<boolean>,
-    timeout = this.timing.screen,
-  ): Promise<void> {
-    const reached = await poll(
-      async () => {
-        if (await this.isShown(MARKERS.common.signInAgain)) {
-          throw new AuthoringError('Studio signed you out.', 'Sign in again, then resume the run.')
-        }
-        return ask()
-      },
-      { timeout, interval: 150, signal: this.signal },
-    )
-    if (!reached) throw new AuthoringError(`Studio did not get to this point: ${what}.`)
-  }
-
-  protected async click(marker: string, root?: Page | Locator): Promise<void> {
-    await this.control.hold()
-    await this.control.acting(
-      () => this.shown(marker, root).click({ timeout: this.timing.action }),
-      root === this.host ? ONE_PRESS : {},
-    )
-  }
-
-  /** Bringing a window to the front would take it from a person who is at work in another. */
-  private async bringToFront(page: Page): Promise<void> {
-    await this.control.hold()
-    await page.bringToFront()
-  }
-
-  protected get hostPage(): Page {
-    if (!this.host || this.host.isClosed()) throw new AuthoringError('The application tab is closed.')
-    return this.host
   }
 
   isSignedIn(): Promise<boolean> {
@@ -271,10 +183,6 @@ export class StudioDriver {
     return this.captureStatus().then(status => status !== null)
   }
 
-  stepCount(): Promise<number> {
-    return this.at(MARKERS.workflow.step).count()
-  }
-
   /** Studio's own balloon can lie over the next element. */
   async hideBalloon(): Promise<void> {
     const hide = this.hostPage.getByRole('button', { name: HIDE_BALLOON, exact: true })
@@ -338,149 +246,6 @@ export class StudioDriver {
     await this.until('the workflow is open', () => this.isShown(MARKERS.workflow.canvas))
   }
 
-  protected async showCanvas(): Promise<void> {
-    await this.bringToFront(this.popup)
-    if (await this.isShown(MARKERS.workflow.stepDone)) await this.closeStep()
-    if (!(await this.isShown(MARKERS.workflow.canvas))) await this.click(MARKERS.form.back)
-    await this.until('the workflow drawing is open', () => this.isShown(MARKERS.workflow.canvas))
-    const balloons = this.at(MARKERS.workflow.balloons).locator('input').first()
-    if ((await balloons.count()) > 0 && (await balloons.isChecked())) {
-      await balloons.click({ timeout: this.timing.action, force: true })
-    }
-  }
-
-  protected stepCard(order: number): Locator {
-    return this.at(MARKERS.workflow.step).filter({
-      has: this.at(MARKERS.workflow.stepLabel).filter({ hasText: new RegExp(`^\\s*${order}\\.\\s`) }),
-    })
-  }
-
-  protected async openStep(order: number): Promise<void> {
-    await this.showCanvas()
-    const card = this.stepCard(order)
-    await this.until(`step ${order} is on the drawing`, async () => (await card.count()) === 1)
-    const title = this.at(MARKERS.workflow.stepLabel, card)
-    const label = squash((await title.textContent()) ?? '')
-    // Never the middle of the card: that can be its menu, which holds "Delete".
-    await title.click({ timeout: this.timing.action })
-    const name = this.at(MARKERS.workflow.stepName)
-    // The panel of the step before can still be up, and typing into it would change the wrong step.
-    await this.until(`the settings of step ${order} are open`, async () => {
-      const shown = await name.inputValue({ timeout: 500 }).catch(() => null)
-      return shown !== null && label === squash(`${order}. ${shown}`)
-    })
-  }
-
-  /** `changed` is false when nothing was entered: "Done" then stays grey for good, so waiting for it is idle. */
-  protected async closeStep(changed = true): Promise<void> {
-    const done = this.shown(MARKERS.workflow.stepDone)
-    if (!(await done.isVisible().catch(() => false))) return
-    // Studio notices changes with a delay, and "Done" stays grey until it has.
-    const ready = await poll(() => done.isEnabled(), {
-      timeout: changed ? 2_500 : 0,
-      interval: 50,
-      signal: this.signal,
-    })
-    await (ready ? done : this.shown(MARKERS.form.close)).click({ timeout: this.timing.action })
-    await this.until(
-      'the step settings are closed',
-      async () => !(await this.isShown(MARKERS.workflow.stepDone)),
-    )
-  }
-
-  protected async tab(tab: 'general' | 'settings'): Promise<void> {
-    const [button, panel] =
-      tab === 'general'
-        ? [MARKERS.form.generalTab, MARKERS.form.generalPanel]
-        : [MARKERS.form.settingsTab, MARKERS.form.settingsPanel]
-    if (await this.isShown(panel)) return
-    await this.click(button)
-    await this.until(`the ${tab} tab is open`, () => this.isShown(panel))
-  }
-
-  async configureStep(order: number, settings: StepSettings): Promise<void> {
-    await this.openStep(order)
-    await this.tab('general')
-    let changed = false
-    const name = this.at(MARKERS.workflow.stepName)
-    if ((await name.inputValue({ timeout: this.timing.action })) !== settings.name) {
-      await name.fill(settings.name, { timeout: this.timing.action })
-      changed = true
-    }
-    changed = (await this.setText(settings.text)) || changed
-    changed = (await this.setTrigger(settings.trigger)) || changed
-    if (settings.position) changed = (await this.setPosition(settings.position)) || changed
-    await this.tab('settings')
-    const optional = this.at(MARKERS.workflow.optional).locator('input[type="checkbox"]').first()
-    if ((await optional.isChecked({ timeout: this.timing.action })) !== settings.optional) {
-      await optional.setChecked(settings.optional, { timeout: this.timing.action, force: true })
-      changed = true
-    }
-    await this.closeStep(changed)
-  }
-
-  /** Each setter tells whether there was anything to change. */
-  private async setText(text: string): Promise<boolean> {
-    const field = this.popup.locator(STEP_TEXT).filter({ visible: true }).first()
-    const editable = field.locator('[contenteditable="true"]').first()
-    if (
-      (await editable.isVisible().catch(() => false)) &&
-      squash((await editable.textContent()) ?? '') === squash(text)
-    )
-      return false
-    const written = await poll(
-      async () => {
-        if (!(await editable.isVisible().catch(() => false)))
-          await field.click({ timeout: this.timing.action })
-        await editable.click({ timeout: 3_000 })
-        // Studio's editor ignores the select-all shortcut, so the selection is made directly.
-        await editable.selectText({ timeout: 3_000 })
-        await this.popup.keyboard.press('Backspace')
-        await this.popup.keyboard.insertText(text)
-        return squash((await editable.textContent()) ?? '') === squash(text)
-      },
-      { timeout: this.timing.action, interval: 400, signal: this.signal },
-    )
-    if (!written) throw new AuthoringError('Studio did not keep the step text.')
-    // The editor hands its text on after a pause, or when it is left; closing sooner loses it.
-    await editable.blur()
-    await sleep(200, this.signal)
-    return true
-  }
-
-  protected async setPosition(side: BalloonSide): Promise<boolean> {
-    const auto = this.at(MARKERS.position.auto).locator('input').or(this.at(MARKERS.position.auto)).last()
-    const dot = this.at(MARKERS.position.dot(side))
-    const wasAuto = await auto.isChecked({ timeout: this.timing.action })
-    if (wasAuto) await auto.setChecked(false, { timeout: this.timing.action, force: true })
-    if (!wasAuto && (await dot.getAttribute('aria-pressed')) === 'true') return false
-    await dot.click({ timeout: this.timing.action })
-    await this.until(`the balloon goes to the ${side} side`, async () => {
-      return (await dot.getAttribute('aria-pressed')) === 'true'
-    })
-    return true
-  }
-
-  private async setTrigger(trigger: Trigger): Promise<boolean> {
-    const tiles = this.popup.getByRole('group', { name: 'Advance on', exact: true }).getByRole('button')
-    await this.until('the "Advance on" choices are shown', async () => (await tiles.count()) > 0)
-    const wanted = TRIGGER_LABELS[trigger]
-    const states = await tiles.evaluateAll(all =>
-      all.map(tile => ({
-        label: tile.getAttribute('aria-label') ?? '',
-        on: tile.getAttribute('aria-pressed') === 'true',
-      })),
-    )
-    const target = states.findIndex(({ label }) => label === wanted)
-    if (target === -1) throw new AuthoringError(`Studio offers no "${wanted}" choice.`)
-    // Studio refuses to leave none selected, so the wanted one goes on before the others go off.
-    if (!states[target]!.on) await tiles.nth(target).click({ timeout: this.timing.action })
-    for (const [index, { on }] of states.entries()) {
-      if (on && index !== target) await tiles.nth(index).click({ timeout: this.timing.action })
-    }
-    return states.some(({ on }, index) => on !== (index === target))
-  }
-
   /** Corrects the selector of a picked element. The picking method stays, and with it the frame and screen. */
   async editSelector(order: number, selector: string): Promise<void> {
     await this.openStep(order)
@@ -521,34 +286,9 @@ export class StudioDriver {
     await this.bringToFront(this.popup)
   }
 
-  async deleteStep(order: number): Promise<void> {
-    await this.showCanvas()
-    const before = await this.stepCount()
-    await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
-    await this.click(MARKERS.workflow.stepDelete)
-    await this.until(`step ${order} is deleted`, async () => (await this.stepCount()) === before - 1)
-  }
-
   /** Continues capturing after the last step. */
   async addStepsAtEnd(): Promise<void> {
-    await this.showCanvas()
-    const item = this.at(MARKERS.workflow.addSteps)
-    const opened = await poll(
-      async () => {
-        const plus = this.at(MARKERS.workflow.plus)
-        const heights = await plus.evaluateAll(all => all.map(one => one.getBoundingClientRect().top))
-        const last = heights.indexOf(Math.max(...heights))
-        if (last >= 0 && !(await item.isVisible()))
-          await plus
-            .nth(last)
-            .click({ timeout: 3_000 })
-            .catch(() => undefined)
-        return poll(() => item.isVisible(), { timeout: 2_000, signal: this.signal })
-      },
-      { timeout: this.timing.screen, interval: 300, signal: this.signal },
-    )
-    if (!opened) throw new AuthoringError('Studio offers no place to add the next step.')
-    await item.click({ timeout: this.timing.action })
+    await this.openPlus(null, MARKERS.workflow.addSteps)
     await this.waitForCapture()
   }
 
@@ -698,12 +438,18 @@ export class StudioDriver {
     return this.isShown(MARKERS.workflow.previewStop)
   }
 
+  private balloonIn(frame: Frame): Locator {
+    const { balloon, message, layout } = MARKERS.playback
+    const any = [balloon, message, layout].map(marker => `[data-qa="${marker}"]`).join(', ')
+    return frame.locator(any).filter({ visible: true }).first()
+  }
+
   /** What the preview shows on the application right now, in whichever frame it shows it. */
   async previewSign(): Promise<PreviewSign | null> {
     for (const frame of this.hostPage.frames()) {
       if (frame.isDetached()) continue
       try {
-        const balloon = this.shown(MARKERS.playback.balloon, frame)
+        const balloon = this.balloonIn(frame)
         if (await balloon.isVisible()) {
           // Read in one go and with a short limit: a balloon can go at any moment.
           const stepName = await balloon.evaluate(
@@ -736,7 +482,7 @@ export class StudioDriver {
 
   /** How many of nine points of the balloon a user can really see. A dropdown can lie over it. */
   balloonReach(frame: Frame): Promise<number> {
-    return this.shown(MARKERS.playback.balloon, frame).evaluate(balloon => {
+    return this.balloonIn(frame).evaluate(balloon => {
       const { left, top, width, height } = balloon.getBoundingClientRect()
       const parts = [0.1, 0.5, 0.9]
       const isBalloon = (found: Element | null) => {
@@ -760,6 +506,29 @@ export class StudioDriver {
             isBalloon(document.elementFromPoint(x, y)),
         ).length
     })
+  }
+
+  /** Which of these custom actions the balloon does not show. They are looked at and never pressed. */
+  async missingButtons(frame: Frame, labels: readonly string[]): Promise<string[]> {
+    const balloon = this.balloonIn(frame)
+    const shown = await Promise.all(
+      labels.map(label => balloon.getByText(label, { exact: true }).first().isVisible()),
+    )
+    return labels.filter((_, index) => !shown[index])
+  }
+
+  /** The highlight is drawn in the frame of its element, which need not be the balloon's. */
+  async showsHighlight(highlight: Highlight): Promise<boolean> {
+    const marker = highlight === 'focus' ? MARKERS.playback.focus : MARKERS.playback.highlight
+    for (const frame of this.hostPage.frames())
+      if (
+        !frame.isDetached() &&
+        (await this.at(marker, frame)
+          .count()
+          .catch(() => 0)) > 0
+      )
+        return true
+    return false
   }
 
   async pressPreviewButton(frame: Frame, button: 'next' | 'done'): Promise<void> {

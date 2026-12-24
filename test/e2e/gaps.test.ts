@@ -192,7 +192,7 @@ it.concurrent(
         questions: [],
       })
       expect(statusOf(result.records[0]!, 'balloon')).toBe('pass')
-      expect(draftOf('Covered').steps[0]!.position).toBe('TOP')
+      expect(draftOf('Covered').steps[0]!.look.side).toBe('TOP')
       expect(result.records[0]!.repairs.join()).toContain('top side')
     }),
   TIMEOUT,

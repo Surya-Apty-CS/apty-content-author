@@ -82,6 +82,8 @@ const PICTURE_WAIT = 10_000
 const ASSETS: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html'],
   '/panel.js': ['panel.js', 'text/javascript'],
+  '/elements.js': ['elements.js', 'text/javascript'],
+  '/settings.js': ['settings.js', 'text/javascript'],
   '/panel.css': ['panel.css', 'text/css'],
 }
 const same = (given: string | null, wanted: string | null): boolean => {
@@ -89,6 +91,19 @@ const same = (given: string | null, wanted: string | null): boolean => {
   const [a, b] = [Buffer.from(given), Buffer.from(wanted)]
   return a.length === b.length && timingSafeEqual(a, b)
 }
+/** What a person has to fill in, said in the words of the panel. */
+function whatIsMissing(issue: { path: PropertyKey[]; message: string } | undefined): string {
+  const { path = [], message = '' } = issue ?? {}
+  const [part, index] = path
+  if (part !== 'steps' || typeof index !== 'number') return `${path.join(' ')} ${message}`.trim()
+  const what = path.includes('buttons')
+    ? 'A button in the balloon needs a label and the name of what it opens.'
+    : path.includes('branch')
+      ? 'The branch needs the name of a rule.'
+      : `${path.slice(2).join(' ')}: ${message}`
+  return `Step ${index + 1}. ${what}`
+}
+
 const asset = (name: string): Buffer => readFileSync(new URL(`assets/${name}`, import.meta.url))
 
 async function readBody(request: IncomingMessage): Promise<unknown> {
@@ -234,9 +249,7 @@ export async function startPanel({
       const parsed = PlanSchema.safeParse(plan)
       if (!parsed.success) {
         const [issue] = parsed.error.issues
-        throw new AuthoringError(
-          `The plan is not complete: ${issue?.path.join(' ') ?? ''} ${issue?.message ?? ''}`,
-        )
+        throw new AuthoringError(`The plan is not complete. ${whatIsMissing(issue)}`)
       }
       const problems = reviewPlan(parsed.data, state.procedure)
       change({ plan: parsed.data, problems })

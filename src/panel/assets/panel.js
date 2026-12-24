@@ -1,3 +1,8 @@
+// Nothing is served without the key, not even a script, so a plain import would be refused.
+const { search } = new URL(import.meta.url)
+const { el, field } = await import(`./elements.js${search}`)
+const { branchFields, newBranch, newMessage, settingsView } = await import(`./settings.js${search}`)
+
 const { key } = document.body.dataset
 const at = id => document.getElementById(id)
 const main = at('main')
@@ -22,6 +27,7 @@ const ACTIONS = [
   'press-enter',
   'hover',
   'right-click',
+  'message',
 ]
 const MODES = {
   running: 'I am working',
@@ -34,17 +40,6 @@ let latest = null
 let draft = null
 let shownStage = null
 let error = ''
-
-const el = (tag, props = {}, ...children) => {
-  const node = document.createElement(tag)
-  for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith('on')) node.addEventListener(name.slice(2), value)
-    else if (name in node) node[name] = value
-    else node.setAttribute(name, value)
-  }
-  node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false))
-  return node
-}
 
 async function post(path, body = {}, place = 'error') {
   const answer = await fetch(`${path}?key=${key}`, {
@@ -131,7 +126,6 @@ function procedureView() {
   ]
 }
 
-const field = (label, control, wide) => el('label', wide ? { className: 'wide' } : {}, label, control)
 const input = (step, name) =>
   el('input', {
     value: step[name] ?? '',
@@ -139,7 +133,7 @@ const input = (step, name) =>
       step[name] = event.target.value || (['name', 'text', 'label'].includes(name) ? '' : null)
     },
   })
-const tick = (step, name, label) =>
+const tick = (step, name, label, then = () => undefined) =>
   el(
     'label',
     { className: 'row' },
@@ -148,6 +142,7 @@ const tick = (step, name, label) =>
       checked: step[name],
       onchange: event => {
         step[name] = event.target.checked
+        then()
       },
     }),
     label,
@@ -156,9 +151,52 @@ const tick = (step, name, label) =>
 /** Where a step comes from, so that nobody has to guess what was asked for and what was added. */
 function sourceOf({ origin, source, reason }) {
   if (origin === 'screen') return `Added. ${reason ?? ''}`
-  if (origin === 'person') return `You said: ${source}`
+  if (origin === 'person' && !/^Added /.test(source)) return `You said: ${source}`
   if (origin === 'wish') return reason ? `For your wish: ${reason}` : 'For your wish'
   return source
+}
+
+/** A message has no control, so there is nothing to find or to fill in. */
+function stepFields(step, redraw) {
+  const hasControl = step.action !== 'message'
+  const action = el(
+    'select',
+    {
+      onchange: event => {
+        step.action = event.target.value
+        redraw()
+      },
+    },
+    ACTIONS.map(name =>
+      el(
+        'option',
+        { value: name, selected: name === step.action },
+        name === 'message' ? 'message, without a control' : name,
+      ),
+    ),
+  )
+  const path = el('input', {
+    value: step.menuPath.join(' > '),
+    oninput: event => {
+      step.menuPath = event.target.value
+        .split('>')
+        .map(part => part.trim())
+        .filter(Boolean)
+    },
+  })
+  return el(
+    'div',
+    { className: 'grid' },
+    field('Action', action),
+    hasControl && [
+      field('Control on the screen', input(step, 'label')),
+      field('Sample value', input(step, 'sampleData')),
+      field('Panel or group', input(step, 'section')),
+      field('Menu path', path),
+    ],
+    field('Step name', input(step, 'name')),
+    field('What the user reads', input(step, 'text'), true),
+  )
 }
 
 function planView(state) {
@@ -167,6 +205,20 @@ function planView(state) {
       .filter(problem => problem.stepId === id)
       .map(({ problem, blocking }) => el('p', { className: blocking ? 'bad' : 'warn' }, problem))
   const redraw = () => draw(state, true)
+  const insert = (index, step) => {
+    draft.steps.splice(index, 0, step)
+    redraw()
+  }
+  /** After the last step that comes before this line of the procedure, but never as the last one. */
+  const placeFor = line => {
+    const at = state.procedure.indexOf(line)
+    const before = draft.steps.findLastIndex(({ source }) => {
+      const found = state.procedure.indexOf(source)
+      return source && found >= 0 && found < at
+    })
+    return Math.min(before + 1, draft.steps.length - 1)
+  }
+  const branching = state.problems.filter(({ line }) => line)
   const move = (index, by) => {
     const [step] = draft.steps.splice(index, 1)
     draft.steps.splice(index + by, 0, step)
@@ -217,47 +269,22 @@ function planView(state) {
         ),
       ),
       problemsOf(null).filter(node => !state.plan.questions.includes(node.textContent)),
+      branching
+        .filter(({ line }) => !draft.steps.some(step => step.action === 'branch' && step.source === line))
+        .map(({ line }) =>
+          el(
+            'button',
+            { onclick: () => insert(placeFor(line), newBranch(draft.steps, line)) },
+            `Add a branch for "${line}"`,
+          ),
+        ),
     ),
     draft.steps.map((step, index) =>
       el(
         'section',
         { className: 'card', 'aria-label': `Step ${index + 1}` },
         el('p', { className: 'source' }, `${index + 1}. ${sourceOf(step)}`),
-        el(
-          'div',
-          { className: 'grid' },
-          field(
-            'Action',
-            el(
-              'select',
-              {
-                onchange: event => {
-                  step.action = event.target.value
-                },
-              },
-              ACTIONS.map(action =>
-                el('option', { value: action, selected: action === step.action }, action),
-              ),
-            ),
-          ),
-          field('Control on the screen', input(step, 'label')),
-          field('Sample value', input(step, 'sampleData')),
-          field('Panel or group', input(step, 'section')),
-          field(
-            'Menu path',
-            el('input', {
-              value: step.menuPath.join(' > '),
-              oninput: event => {
-                step.menuPath = event.target.value
-                  .split('>')
-                  .map(part => part.trim())
-                  .filter(Boolean)
-              },
-            }),
-          ),
-          field('Step name', input(step, 'name')),
-          field('What the user reads', input(step, 'text'), true),
-        ),
+        step.action === 'branch' ? branchFields(step, draft.steps, redraw) : stepFields(step, redraw),
         proposed.includes(step) &&
           el(
             'p',
@@ -265,12 +292,15 @@ function planView(state) {
             `Proposed sample value: "${step.proposedData}"`,
             el('button', { onclick: () => take([step]) }, 'Use it'),
           ),
+        step.action !== 'branch' && settingsView(step, redraw),
         problemsOf(step.id),
         el(
           'div',
           { className: 'row' },
-          tick(step, 'final', 'Never press it'),
-          tick(step, 'optional', 'Optional'),
+          !['branch', 'message'].includes(step.action) && [
+            tick(step, 'final', 'Never press it'),
+            tick(step, 'optional', 'Optional', redraw),
+          ],
           el('button', { disabled: index === 0, onclick: () => move(index, -1) }, 'Move up'),
           el(
             'button',
@@ -288,6 +318,17 @@ function planView(state) {
             },
             'Remove',
           ),
+          el(
+            'button',
+            { onclick: () => insert(index + 1, newMessage(draft.steps)) },
+            'Add a message after it',
+          ),
+          index < draft.steps.length - 1 &&
+            el(
+              'button',
+              { onclick: () => insert(index + 1, newBranch(draft.steps)) },
+              'Add a branch after it',
+            ),
         ),
       ),
     ),
@@ -491,7 +532,8 @@ function focusQuestion() {
 
 function drawLive(state) {
   const { question, plan, records, currentId, mode, understands } = state
-  at('phase').textContent = state.phase || 'Starting'
+  const isHeld = mode === 'paused' || mode === 'person-in-control'
+  at('phase').textContent = isHeld ? 'Waiting until you press Continue' : state.phase || 'Starting'
   part('steps', [plan, records, currentId], () => {
     at('steps').replaceChildren(stepList(state))
     at('steps').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
@@ -507,7 +549,6 @@ function drawLive(state) {
   drawLines(state.lines)
   if (state.hasPicture) void watchPicture()
 
-  const isHeld = mode === 'paused' || mode === 'person-in-control'
   part('pause', isHeld, () =>
     at('pause').replaceChildren(isHeld ? 'Continue ' : 'Pause ', el('kbd', {}, 'F8')),
   )
@@ -533,6 +574,8 @@ function draw(state, force = false) {
   if (isLive) drawLive(state)
   // Typing in the first form must survive messages that arrive meanwhile.
   else if (stage !== 'procedure' || isNew) main.replaceChildren(...views[stage](state).flat().filter(Boolean))
+  // A new part starts at its heading, not where the part before was scrolled to.
+  if (isNew) scrollTo(0, 0)
   shownStage = stage
   document.title = question ? `Needs you: ${question.title}` : 'Apty content author'
 }

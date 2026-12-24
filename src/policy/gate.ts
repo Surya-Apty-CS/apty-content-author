@@ -1,4 +1,4 @@
-import type { PlanStep } from '../core/plan.js'
+import { isDrawn, type PlanStep } from '../core/plan.js'
 import type { ElementInfo } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 import { consequenceOf, isPlainSave } from './consequence.js'
@@ -43,6 +43,8 @@ export function judge({
   allowedHosts,
   saveAllowed = false,
 }: GateInput): Verdict {
+  if (isDrawn(step))
+    return { kind: 'refuse', reason: 'This step has no control, so there is nothing to press.' }
   if (!hostAllowed(pageUrl, allowedHosts)) {
     return { kind: 'refuse', reason: 'The browser has left the application this run is allowed to use.' }
   }

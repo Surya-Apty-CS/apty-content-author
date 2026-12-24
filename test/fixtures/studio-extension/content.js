@@ -123,11 +123,25 @@
   let multiple = true
 
   let balloon = null
+  let marks = null
   let stopWatching = () => undefined
   const hide = () => {
     stopWatching()
     balloon?.remove()
+    marks?.remove()
     balloon = null
+    marks = null
+  }
+  const COLOURS = { COLOR_1: 'red', COLOR_2: 'orange', COLOR_3: 'green', COLOR_4: 'blue', COLOR_5: 'purple' }
+  const mark = (element, { highlightType, highlightColor }) => {
+    if (!element || highlightType === 'NONE') return
+    const box = element.getBoundingClientRect()
+    marks = document.createElement('apty-highlight')
+    marks.style.cssText = `position:fixed;pointer-events:none;z-index:2147483640;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;outline:2px solid ${COLOURS[highlightColor]}`
+    const name = highlightType === 'FOCUS_ELEMENT' ? 'focus' : 'highlight'
+    marks.attachShadow({ mode: 'open' }).innerHTML =
+      `<div data-qa="studio-recording-workflow-step-${name}" style="width:100%;height:100%"></div>`
+    document.documentElement.append(marks)
   }
   const lookUp = ({ pickedSelector, shadowRootSelectors, screenToken }) => {
     let scope = document
@@ -154,18 +168,21 @@
   }
   const show = async ({ step, workflow, last }) => {
     hide()
-    if (JSON.stringify(await path) !== JSON.stringify(step.element.iframesPath)) return
+    const isMessage = step.stepType === 'FLOATING'
+    if (JSON.stringify(await path) !== JSON.stringify(isMessage ? [] : step.element.iframesPath)) return
     let stopped = false
     stopWatching = () => {
       stopped = true
     }
-    const until = Date.now() + 6000
+    const until = Date.now() + (step.optionalTimeOut ? step.optionalTimeOut * 1000 : 6000)
     let element = null
-    while (!stopped && !element && Date.now() < until) {
+    while (!isMessage && !stopped && !element && Date.now() < until) {
       element = lookUp(step.element)
       if (!element) await new Promise(resolve => setTimeout(resolve, 100))
     }
     if (stopped) return
+    if (!element && step.enableOptional) return send({ type: 'advance', order: step.order })
+    if (step.scrollToElement) element?.scrollIntoView({ block: 'nearest' })
     balloon = document.createElement('apty-balloon')
     const box = element?.getBoundingClientRect()
     const { autoPosition, toolPosition } = step
@@ -174,27 +191,39 @@
       !autoPosition && toolPosition === 'TOP'
         ? `bottom:${innerHeight - box.top + 6}px`
         : `top:${Math.min(innerHeight - 60, (box?.bottom ?? 20) + 4)}px`
-    balloon.style.cssText = `position:fixed;z-index:2147483646;background:#ffd;border:1px solid;padding:4px;left:${Math.max(4, Math.min(innerWidth - 220, left))}px;${vertical}`
-    balloon.attachShadow({ mode: 'open' }).innerHTML = element
-      ? `<div data-qa="studio-recording-step-balloon"><p></p><button data-qa="studio-recording-step-balloon-${last ? 'done' : 'next'}-button">${last ? 'Done' : 'Next'}</button></div>`
-      : `<div data-qa="workflow-recovery[${workflow}]-step[${step.order}]"><button>Next</button></div>`
+    const at = step.popupPosition ?? { x: 50, y: 50 }
+    balloon.style.cssText = isMessage
+      ? `position:fixed;z-index:2147483646;background:#ffd;border:1px solid;padding:4px;left:${at.x}%;top:${at.y}%;transform:translate(-${at.x}%,-${at.y}%)`
+      : `position:fixed;z-index:2147483646;background:#ffd;border:1px solid;padding:4px;left:${Math.max(4, Math.min(innerWidth - 220, left))}px;${vertical}`
+    balloon.attachShadow({ mode: 'open' }).innerHTML =
+      element || isMessage
+        ? `<div data-qa="studio-recording-${isMessage ? 'floating-' : ''}step-balloon"><p></p><button data-qa="studio-recording-step-balloon-${last ? 'done' : 'next'}-button">${last ? 'Done' : 'Next'}</button></div>`
+        : `<div data-qa="workflow-recovery[${workflow}]-step[${step.order}]"><button>Next</button></div>`
     document.documentElement.append(balloon)
     const advance = () => {
       stopWatching()
       hide()
       send({ type: 'advance', order: step.order })
     }
-    if (!element) return
+    if (!element && !isMessage) return
+    mark(element, step)
     const inner = balloon.shadowRoot.querySelector('div')
     inner.setAttribute('data-apty-workflow-step', step.locales[0].name)
     inner.querySelector('p').textContent = step.locales[0].name
     inner.querySelector('button').addEventListener('click', advance)
+    for (const { displayAs, locales } of step.ctas) {
+      const extra = document.createElement(displayAs === 'BUTTON' ? 'button' : 'a')
+      extra.textContent = locales[0].label
+      extra.addEventListener('click', () => send({ type: 'pressed-extra' }))
+      inner.append(extra)
+    }
     const events = {
       CLICK_ELEMENT: 'mousedown',
       CHANGE_ELEMENT: 'change',
       MOUSEOVER_ELEMENT: 'mouseover',
       MOUSE_RIGHT_CLICK: 'contextmenu',
     }
+    if (isMessage) return
     const types = step.advanceOn.map(name => events[name]).filter(Boolean)
     types.forEach(type => element.addEventListener(type, advance))
     stopWatching = () => types.forEach(type => element.removeEventListener(type, advance))

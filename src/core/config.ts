@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
 import { SPEEDS } from './live.js'
 import { isKnownProfile, type ProfileOverrides } from '../profiles/index.js'
+import { StyleSchema } from './settings.js'
 import { AuthoringError } from './types.js'
 
 const AiSchema = z.strictObject({
@@ -49,6 +50,8 @@ const ConfigSchema = z.strictObject({
       picture: z.boolean().default(true),
     })
     .prefault({}),
+  /** The house style: how every step looks and behaves unless its plan says otherwise. */
+  steps: StyleSchema.prefault({}),
   browser: z
     .strictObject({ profileDir: z.string().default('.browser'), headless: z.boolean().default(false) })
     .default({ profileDir: '.browser', headless: false }),

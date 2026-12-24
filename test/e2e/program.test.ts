@@ -108,6 +108,7 @@ it.concurrent(
     const plan = {
       workflowName: 'Open the folder',
       questions: [],
+      extras: [],
       steps: [
         step({ id: 's1', label: 'Common', source: 'Click Common' }),
         step({ id: 's2', label: 'Master Data', source: 'Open Master Data', menuPath: ['Common'] }),
@@ -137,6 +138,7 @@ it.concurrent(
     const outline = {
       workflowName: 'Open the master data',
       questions: [],
+      extras: [],
       steps: [step({ id: 's1', label: 'Master Data', source: 'open Master Data', name: 'Open Master Data' })],
     }
     const correction = {
@@ -147,6 +149,7 @@ it.concurrent(
       value: null,
       section: null,
       trigger: null,
+      setting: null,
       step: null,
       question: null,
     }

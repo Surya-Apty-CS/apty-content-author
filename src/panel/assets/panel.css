@@ -164,6 +164,28 @@ label select {
   white-space: pre-line;
 }
 
+html {
+  scroll-padding-top: 72px;
+}
+summary {
+  cursor: pointer;
+}
+section details {
+  margin-top: 12px;
+}
+section details[open] > summary {
+  margin-bottom: 10px;
+}
+section details > .row {
+  margin: 10px 0;
+}
+.part {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+button.low {
+  align-self: end;
+}
 .grid + .row,
 .card > p + .row {
   margin-top: 12px;

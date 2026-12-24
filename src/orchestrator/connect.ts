@@ -5,7 +5,8 @@ import { RunControl } from '../core/control.js'
 import { AuthoringError } from '../core/types.js'
 import { poll } from '../core/wait.js'
 import { hostAllowed } from '../policy/gate.js'
-import { DEFAULT_STUDIO_TIMING, StudioDriver } from '../studio/driver.js'
+import { StudioDriver } from '../studio/driver.js'
+import { DEFAULT_STUDIO_TIMING } from '../studio/window.js'
 import type { Human, HumanQuestion } from './human.js'
 
 const SIGN_IN = 10 * 60_000

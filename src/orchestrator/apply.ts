@@ -1,12 +1,11 @@
 import type { Target } from '../app/driver.js'
 import { prove } from '../checker/selection.js'
-import { checkSaved } from '../checker/saved.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
-import type { PlanStep } from '../core/plan.js'
+import { isDrawn, type PlanStep } from '../core/plan.js'
 import { AuthoringError, type Trigger } from '../core/types.js'
-import { commit } from './commit.js'
+import { commit, savedCheck } from './commit.js'
 import { revise, type Effect, type Pending } from './corrections.js'
-import type { RunState, Work } from './state.js'
+import { settingsOf, type RunState, type Work } from './state.js'
 import { decide, rank } from './target.js'
 
 /**
@@ -26,6 +25,7 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     procedure: ledger.procedure,
     captured: run.captured,
     currentId: run.currentId,
+    style: run.context.config.steps,
   })
   if (!revision.ok) {
     human.tell(`That was not changed. ${revision.reason}`)
@@ -37,11 +37,19 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     human.tell(`That was not changed. ${refused}`)
     return unsaved
   }
+  const isBranch = ledger.plan.steps.some(({ id, action }) => id === stepId && action === 'branch')
+  const branch = isBranch && effect.kind === 'delete' ? run.nth(stepId) : null
   run.changePlan(plan, { stepId, origin: 'person', text })
   if (effect.kind === 'plan-only') return unsaved
-  if (effect.kind === 'delete') return remove(run, stepId, unsaved)
+  if (effect.kind === 'delete') return remove(run, stepId, unsaved, branch)
 
   const step = plan.steps.find(({ id }) => id === stepId)!
+  const save = async (): Promise<string[]> => {
+    if (!unsaved.includes(stepId))
+      await run.attempt(stepId, 'The correction could not be saved', () => commit(run, [stepId]))
+    return unsaved
+  }
+  if (isDrawn(step)) return save()
   const work = run.work.get(stepId)!
   if (effect.kind === 'other-control') {
     work.step = step
@@ -56,11 +64,9 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
   }
   const trigger = pending.correction.kind === 'trigger' ? pending.correction.trigger : work.settings.trigger
   work.step = step
-  work.settings = { ...work.settings, name: step.name, text: step.text, trigger }
+  work.settings = settingsOf(step, trigger)
   if (pending.correction.kind === 'trigger') run.check(stepId, [triggerCheck(run, work, trigger)])
-  if (unsaved.includes(stepId)) return unsaved
-  await run.attempt(stepId, 'The correction could not be saved', () => commit(run, [stepId]))
-  return unsaved
+  return save()
 }
 
 const triggerCheck = (run: RunState, { step, events }: Work, trigger: Trigger) =>
@@ -70,6 +76,7 @@ function refusalOf(run: RunState, { correction }: Pending, effect: Effect): stri
   if (effect.kind === 'plan-only') return null
   if (effect.kind === 'delete')
     return run.captured.length === 1 ? 'It is the only step in Studio so far. Say it again later.' : null
+  if (isDrawn(run.planned(effect.stepId))) return null
   const work = run.work.get(effect.stepId)
   if (!work) return 'That step was captured in an earlier run. Change it in Studio.'
   if (correction.kind !== 'trigger') return null
@@ -90,12 +97,7 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
   const { step } = work
   const { info } = target
   const permitted = await run.permit(step, target)
-  const settings = {
-    ...work.settings,
-    name: step.name,
-    text: step.text,
-    trigger: chooseTrigger(step.action, info, null),
-  }
+  const settings = settingsOf(step, chooseTrigger(step.action, info, null))
   Object.assign(work, {
     target,
     proof: await prove(app, target, config.profiles),
@@ -126,16 +128,24 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
   })
 }
 
-async function remove(run: RunState, stepId: string, unsaved: string[]): Promise<string[]> {
+/** `branch` is the number among the branches, if it is one. The plan has forgotten the step already. */
+async function remove(
+  run: RunState,
+  stepId: string,
+  unsaved: string[],
+  branch: number | null,
+): Promise<string[]> {
   const { studio, ledger } = run.context
   await run.attempt(stepId, 'The step could not be taken out', async () => {
     await studio.endCapture()
     const at = run.captured.indexOf(stepId)
     if (at >= 0) {
-      await studio.deleteStep(at + 1)
+      if (branch) await studio.deleteBranch(branch)
+      else await studio.deleteStep(at + 1)
       run.captured.splice(at, 1)
     }
     run.work.delete(stepId)
+    run.entered.delete(stepId)
     run.toRetarget.delete(stepId)
     run.renumber()
     const stored = await studio.save(ledger.plan.workflowName)
@@ -145,10 +155,9 @@ async function remove(run: RunState, stepId: string, unsaved: string[]): Promise
         `The saved draft has ${stored.steps.length} steps, not ${run.captured.length}.`,
       )
     }
-    for (const [index, id] of run.captured.entries()) {
-      const work = run.work.get(id)
-      if (work && !unsaved.includes(id))
-        run.check(id, [checkSaved(stored.steps[index], index + 1, work.settings)])
+    for (const id of run.captured) {
+      if ((run.work.has(id) || isDrawn(run.planned(id))) && !unsaved.includes(id))
+        run.check(id, [savedCheck(run, id, stored)])
     }
   })
   return unsaved.filter(id => id !== stepId)

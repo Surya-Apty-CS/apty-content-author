@@ -6,6 +6,7 @@ import { HandedBack, RunControl } from '../core/control.js'
 import type { LiveEvent } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import type { Plan, PlanStep } from '../core/plan.js'
+import type { Settings } from '../core/settings.js'
 import {
   AuthoringError,
   StoppedError,
@@ -13,13 +14,15 @@ import {
   type ElementInfo,
   type Outcome,
   type StepState,
+  type Trigger,
   type WatchedEvents,
 } from '../core/types.js'
 import { isGone } from '../app/frames.js'
 import { isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
-import type { StepSettings, StudioDriver } from '../studio/driver.js'
+import type { StudioDriver } from '../studio/driver.js'
+import type { StepSettings } from '../studio/form.js'
 import type { StoredWorkflow } from '../studio/stored.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
@@ -38,6 +41,15 @@ export interface Work {
   /** What the element received when the step was carried out. */
   events: WatchedEvents | null
 }
+
+/** What goes into the step's form in Studio. */
+export const settingsOf = (step: PlanStep, trigger: Trigger): StepSettings => ({
+  name: step.name,
+  text: step.text,
+  trigger,
+  optional: step.optional,
+  look: step.settings,
+})
 
 export interface RunListener {
   step(record: StepRecord): void
@@ -92,8 +104,10 @@ const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, 
 export class RunState {
   readonly records = new Map<string, StepRecord>()
   readonly work = new Map<string, Work>()
-  /** Step IDs in Studio's order. */
+  /** Step IDs in Studio's order. Messages and branches are among them. */
   readonly captured: string[] = []
+  /** The settings each step has in Studio, as they were entered last. */
+  readonly entered = new Map<string, Settings>()
   stored: StoredWorkflow | null = null
   /** Whether steps are being made, not played. */
   isAuthoring = false
@@ -120,6 +134,33 @@ export class RunState {
 
   record(stepId: string): StepRecord {
     return this.records.get(stepId)!
+  }
+
+  planned(stepId: string): PlanStep {
+    return this.context.ledger.plan.steps.find(({ id }) => id === stepId)!
+  }
+
+  /** How many cards Studio's drawing has. A branch is not one. */
+  get cards(): number {
+    return this.captured.filter(id => this.planned(id).action !== 'branch').length
+  }
+
+  /** Which one a message or a branch is among its kind, counted from the top of the drawing. */
+  nth(stepId: string): number {
+    const { action } = this.planned(stepId)
+    const kind = this.captured.filter(id => this.planned(id).action === action)
+    return kind.indexOf(stepId) + 1
+  }
+
+  /** Changes a step in the plan and in what goes to Studio at once, so that nothing undoes it later. */
+  adjust(stepId: string, changes: Partial<PlanStep>, text: string): void {
+    const { plan } = this.context.ledger
+    const steps = plan.steps.map(step => (step.id === stepId ? { ...step, ...changes } : step))
+    this.changePlan({ ...plan, steps }, { stepId, origin: 'screen', text })
+    const work = this.work.get(stepId)
+    if (!work) return
+    work.step = this.planned(stepId)
+    work.settings = settingsOf(work.step, work.settings.trigger)
   }
 
   update(stepId: string, changes: Partial<StepRecord>): StepRecord {
@@ -187,6 +228,8 @@ export class RunState {
     this.context.ledger.write({ type: 'note', stepId, text })
     if (stepId) {
       const before = this.record(stepId).note
+      // A preview that is played again finds the same things.
+      if (before?.includes(text)) return
       this.update(stepId, { note: before ? `${before} ${text}` : text })
     } else this.context.human.tell(text)
   }

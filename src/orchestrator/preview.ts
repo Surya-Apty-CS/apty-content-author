@@ -1,21 +1,26 @@
 import type { Target } from '../app/driver.js'
 import { prove } from '../checker/selection.js'
 import { HandedBack } from '../core/control.js'
+import { isDrawn, type PlanStep } from '../core/plan.js'
+import { MAIN_SIDES, type Settings } from '../core/settings.js'
 import { squash } from '../core/text.js'
 import { AuthoringError, StoppedError, type CheckResult } from '../core/types.js'
 import { poll } from '../core/wait.js'
-import { BALLOON_SIDES, type PreviewSign } from '../studio/driver.js'
+import type { PreviewSign } from '../studio/driver.js'
 import { applyCorrections, retarget } from './apply.js'
 import { commit } from './commit.js'
 import type { HumanQuestion } from './human.js'
 import { CORRECTED, type RunState } from './state.js'
 import { decide, rank, sameControl } from './target.js'
+import { waysAfter, waysIn, type Way } from './ways.js'
 
 const NEXT: ReadonlySet<string> = new Set(['CLICK_NEXT'])
 /** Of nine points on the balloon, so many have to be in sight. */
 const IN_SIGHT = 6
 /** How often a preview that something else ended is played again without asking. */
 const REPLAYS = 2
+/** How much longer than for any other step Apty may take, because it waits for the rule of a branch. */
+const FOR_A_RULE = 10_000
 
 /** What stopped the play, and what can be done about it before the next one. */
 type Trouble =
@@ -26,6 +31,18 @@ type Trouble =
   | { kind: 'hidden-balloon'; stepId: string }
   /** A person said that the step is about another control, and here is its screen. */
   | { kind: 'other-control'; stepId: string }
+
+type Balloon = Extract<PreviewSign, { kind: 'balloon' }>
+type Arrival =
+  | { kind: 'step'; index: number; sign: Balloon }
+  | { kind: 'broken'; index: number }
+  | { kind: 'end' }
+  | { kind: 'elsewhere' }
+/** What a coming step's selector found on the screen before, and which screen that was. */
+interface Before {
+  hit: Target | null
+  screen: string
+}
 
 /** Nothing is wrong with the draft: a window came forward, or a person had the application. */
 class Interrupted extends Error {
@@ -50,35 +67,54 @@ class Preview {
     private readonly accepted: ReadonlySet<string>,
   ) {}
 
-  private async signFor(name: string, order: number): Promise<PreviewSign | null> {
+  /** Waits for the first sign of any of these ways, or null when none came. */
+  private async arrive(ways: readonly Way[]): Promise<Arrival | null> {
     const { control } = this.run
     for (;;) {
       const { interruptions } = control
-      const sign = await this.waitForSign(name, order)
+      const arrival = await this.waitForSign(ways)
       // Throws when a person had the application, because the preview has to start over then.
       await control.checkpoint()
-      if (sign || control.interruptions === interruptions) return sign
+      if (arrival || control.interruptions === interruptions) return arrival
     }
   }
 
-  private async waitForSign(name: string, order: number): Promise<PreviewSign | null> {
+  private async waitForSign(ways: readonly Way[]): Promise<Arrival | null> {
     const { studio, config, signal, app } = this.run.context
+    const steps = this.steps()
+    const indexes = ways.map(({ to }) => to).filter(to => typeof to === 'number')
+    const isWay = (to: Way['to']) => ways.some(way => way.to === to)
+    const isBranched = ways.some(({ branches }) => branches.length > 0)
+    const patience = indexes.map(at => (steps[at]!.optional ? (steps[at]!.settings.wait ?? 0) : 0))
     let endedSince = 0
     const found = await poll(
-      async () => {
+      async (): Promise<Arrival | 'ended' | null> => {
         const sign = await studio.previewSign()
-        if (sign?.kind === 'broken') return sign.order === order ? sign : null
-        if (sign && squash(sign.stepName) === squash(name)) return sign
+        if (sign?.kind === 'broken') {
+          const index = indexes.find(at => at + 1 === sign.order)
+          return index === undefined ? null : { kind: 'broken', index }
+        }
+        if (sign) {
+          const index = indexes.find(at => squash(steps[at]!.name) === squash(sign.stepName))
+          if (index !== undefined) return { kind: 'step', index, sign }
+          const isOwn = steps.some(({ name }) => squash(name) === squash(sign.stepName))
+          if (!isOwn && isWay('elsewhere')) return { kind: 'elsewhere' }
+        }
         // Waiting for a preview that is over would only cost time. A redrawn window can look like that, too.
         if (await studio.isPreviewing()) endedSince = 0
         else endedSince ||= Date.now()
         return endedSince && Date.now() - endedSince > 1_000 ? 'ended' : null
       },
-      { timeout: config.timing.previewSeconds * 1000, interval: 150, signal },
+      {
+        timeout:
+          (config.timing.previewSeconds + Math.max(0, ...patience)) * 1000 + (isBranched ? FOR_A_RULE : 0),
+        interval: 150,
+        signal,
+      },
     )
-    if (found === 'ended') return null
+    if (found === 'ended') return isWay('end') ? { kind: 'end' } : null
     if (found) await app.settle(2_000)
-    return found
+    return found || null
   }
 
   /** The element a stored selection leads to right now, by Apty's own lookup. */
@@ -105,90 +141,155 @@ class Preview {
     }
   }
 
-  private nameOf(stepId: string): string {
-    return this.run.context.ledger.plan.steps.find(({ id }) => id === stepId)!.name
+  /** The steps as Studio has them, messages and branches included. */
+  private steps(): PlanStep[] {
+    return this.run.captured.map(id => this.run.planned(id))
   }
 
   async play(): Promise<Trouble | null> {
     const { studio, app, config, signal } = this.run.context
-    const { captured } = this.run
     await this.run.control.hold()
     // It starts from the first screen, so whatever a person did before does not matter.
     this.run.control.takeHandedOver()
     await app.goto(config.application.startUrl)
     await studio.startPreview()
-    /** What the coming step's selector found on the screen before, and which screen that was. */
-    let before: { hit: Target | null; screen: string } | null = null
     try {
-      for (const [index, stepId] of captured.entries()) {
-        this.run.currentId = stepId
-        this.run.doing(stepId, `Playing step ${index + 1} of ${captured.length}: ${this.nameOf(stepId)}`)
-        const record = this.run.record(stepId)
-        const isLast = index === captured.length - 1
-        if (this.run.toRetarget.has(stepId) && (await this.isOnScreen(stepId)))
-          return { kind: 'other-control', stepId }
-
-        const sign = await this.signFor(this.nameOf(stepId), index + 1)
-        if (sign?.kind !== 'balloon') {
-          if (!sign) await this.assertPlaying(index)
-          const why = sign
-            ? 'Apty could not find the element and showed its recovery card.'
-            : 'Its balloon did not appear.'
-          this.run.check(stepId, [result('fail', why)])
-          this.skipFrom(index + 1)
-          const work = this.run.work.get(stepId)
-          const { target: known } = await this.targetOf(stepId)
-          return { kind: 'element', stepId, target: known ?? (work ? await app.renew(work.target) : null) }
-        }
-        const { target, problem } = await this.targetOf(stepId)
-        if (!target || problem) {
-          this.run.check(stepId, [result('fail', problem ?? 'Its element is not on the screen.')])
-          this.skipFrom(index + 1)
-          return { kind: 'element', stepId, target: null }
-        }
-        const trouble = await this.judge(index, target, sign, before)
-        if (trouble && !this.accepted.has(`${trouble.kind} ${stepId}`)) {
-          this.skipFrom(index)
-          return trouble
-        }
-        this.run.check(stepId, [
-          result(
-            'pass',
-            sign.frame === target.frame
-              ? 'Its balloon appeared on the right element.'
-              : 'Its balloon appeared, drawn by another frame than the element.',
-          ),
-        ])
-        this.run.move(stepId, 'previewed')
-
-        const captureOnly = this.run.work.get(stepId)?.captureOnly ?? !record.performed
-        if (captureOnly) {
-          const why = record.performed
-            ? 'The step before was pressed once and is not pressed again, so the preview stops there.'
-            : 'The step before is never pressed, so the preview stops there.'
-          if (!isLast) this.skipFrom(index + 1, why)
-          return null
-        }
-        const nextId = captured[index + 1]
-        before = nextId ? { hit: await this.hitOf(nextId), screen: await app.screenKey() } : null
-        // Afterwards it could not be told apart any more: the last step ends the preview as well.
-        await this.run.control.hold()
-        await this.assertPlaying(index)
-        await this.act(stepId, target, sign, isLast)
-        if (this.isTriggerOpen(stepId)) {
-          if (!nextId || (await this.signFor(this.nameOf(nextId), index + 2))?.kind === 'balloon') {
-            this.run.check(stepId, [
-              { name: 'trigger', status: 'pass', detail: 'The preview moved on after it.' },
-            ])
-          }
-        }
-      }
-      const ended = await poll(async () => (await studio.previewSign()) === null, { timeout: 5_000, signal })
-      if (!ended) this.run.note(null, 'The preview still showed a balloon after the last step.')
-      return null
+      return await this.playSteps()
     } finally {
       this.run.currentId = null
       if (!signal.aborted && !app.page.isClosed()) await studio.stopPreview()
+    }
+  }
+
+  private async playSteps(): Promise<Trouble | null> {
+    const { studio, signal } = this.run.context
+    const steps = this.steps()
+    const before = new Map<string, Before>()
+    let ways = waysIn(steps)
+    let at = -1
+    let openTrigger: string | null = null
+    const triggerWorked = () => {
+      if (openTrigger)
+        this.run.check(openTrigger, [
+          { name: 'trigger', status: 'pass', detail: 'The preview moved on after it.' },
+        ])
+      openTrigger = null
+    }
+    while (at < steps.length - 1) {
+      // The way on which no rule holds always leads to a step, because a branch is never the last one.
+      const expected = ways[0]!.to as number
+      const coming = steps[expected]!
+      this.run.currentId = coming.id
+      this.run.doing(coming.id, `Playing step ${expected + 1} of ${steps.length}: ${coming.name}`)
+      for (const { to } of ways) {
+        const id = typeof to === 'number' ? steps[to]!.id : null
+        if (id && this.run.toRetarget.has(id) && (await this.isOnScreen(id)))
+          return { kind: 'other-control', stepId: id }
+      }
+
+      const arrival = await this.arrive(ways)
+      if (!arrival) await this.assertPlaying(at + 1)
+      if (arrival?.kind === 'end' || arrival?.kind === 'elsewhere') {
+        triggerWorked()
+        const isEnd = arrival.kind === 'end'
+        const passed = this.noteWay(ways, isEnd ? 'end' : 'elsewhere', isEnd ? 'the end' : 'another workflow')
+        this.passOver(at + 1, steps.length, passed)
+        return null
+      }
+      const index = arrival ? arrival.index : expected
+      const step = steps[index]!
+      if (arrival?.kind !== 'step') return this.notArrived(index, arrival?.kind === 'broken')
+      triggerWorked()
+      const passed = this.noteWay(ways, index, `"${step.name}"`)
+      this.passOver(at + 1, index, passed)
+
+      const { sign } = arrival
+      let target: Target | null = null
+      if (!isDrawn(step)) {
+        const found = await this.judgeTarget(index, before.get(step.id))
+        if ('kind' in found) return found
+        target = found
+      }
+      const trouble = await this.judgeBalloon(index, sign, target)
+      if (trouble) return trouble
+      this.run.move(step.id, 'previewed')
+      if (this.isCaptureOnly(step.id)) {
+        const why = this.run.record(step.id).performed
+          ? 'The step before was pressed once and is not pressed again, so the preview stops there.'
+          : 'The step before is never pressed, so the preview stops there.'
+        this.skipFrom(index + 1, why)
+        return null
+      }
+
+      ways = waysAfter(steps, index)
+      before.clear()
+      await this.remember(ways, before)
+      // Afterwards it could not be told apart any more: the last step ends the preview as well.
+      await this.run.control.hold()
+      await this.assertPlaying(index)
+      await this.act(step, target, sign, index === steps.length - 1)
+      if (this.isTriggerOpen(step.id)) openTrigger = step.id
+      at = index
+    }
+    const ended = await poll(async () => (await studio.previewSign()) === null, { timeout: 5_000, signal })
+    if (ended) triggerWorked()
+    else this.run.note(null, 'The preview still showed a balloon after the last step.')
+    return null
+  }
+
+  private isCaptureOnly(stepId: string): boolean {
+    return this.run.work.get(stepId)?.captureOnly ?? !this.run.record(stepId).performed
+  }
+
+  private async remember(ways: readonly Way[], before: Map<string, Before>): Promise<void> {
+    const screen = await this.run.context.app.screenKey()
+    for (const { to } of ways) {
+      const id = typeof to === 'number' ? this.run.captured[to] : undefined
+      if (id) before.set(id, { hit: await this.hitOf(id), screen })
+    }
+  }
+
+  private async notArrived(index: number, isBroken: boolean): Promise<Trouble> {
+    const stepId = this.run.captured[index]!
+    const why = isBroken
+      ? 'Apty could not find the element and showed its recovery card.'
+      : 'Its balloon did not appear.'
+    this.run.check(stepId, [result('fail', why)])
+    this.skipFrom(index + 1)
+    const work = this.run.work.get(stepId)
+    const known = isDrawn(this.run.planned(stepId)) ? null : (await this.targetOf(stepId)).target
+    const target = known ?? (work ? await this.run.context.app.renew(work.target) : null)
+    return { kind: 'element', stepId, target }
+  }
+
+  /** Which way a play took through the branches. The other one stays untested, and the report says so. */
+  private noteWay(ways: readonly Way[], arrivedAt: Way['to'], where: string): ReadonlySet<string> {
+    const taken = ways.filter(({ to }) => to === arrivedAt)
+    const branches = taken[0]?.branches ?? []
+    for (const { id, held } of branches) {
+      const isClear = taken.length === 1
+      const detail = isClear
+        ? `Its rule ${held ? 'held' : 'did not hold'}, so the preview went on to ${where}.`
+        : `The preview went on to ${where}. More than one way leads there, so it is open which one it took.`
+      this.run.check(id, [result('pass', detail)])
+      this.run.move(id, 'previewed')
+      const other = isClear ? `while its rule ${held ? 'does not hold' : 'holds'}` : 'both ways'
+      this.run.note(id, `Only one way of this branch was played. Try it ${other}, too.`)
+    }
+    return new Set(branches.map(({ id }) => id))
+  }
+
+  private passOver(from: number, to: number, passed: ReadonlySet<string>): void {
+    const isEntry = from === 0 && Boolean(this.steps()[to]?.settings.entryRule)
+    for (const id of this.run.captured.slice(from, to)) {
+      if (passed.has(id)) continue
+      const why =
+        passed.size > 0
+          ? 'A branch led past this step'
+          : isEntry
+            ? 'The workflow started at a later step'
+            : 'It is optional and its control did not come up'
+      this.run.check(id, [result('not-tested', `${why}, so it was not played.`)])
     }
   }
 
@@ -208,8 +309,8 @@ class Preview {
   }
 
   private async isOnScreen(stepId: string): Promise<boolean> {
-    const { app, ledger, config, signal } = this.run.context
-    const step = ledger.plan.steps.find(({ id }) => id === stepId)!
+    const { app, config, signal } = this.run.context
+    const step = this.run.planned(stepId)
     const found = await poll(
       async () => decide(rank(step, await app.inventory(), ({ info }) => info)).kind === 'certain',
       { timeout: config.timing.findSeconds * 1000, interval: 250, signal },
@@ -217,29 +318,47 @@ class Preview {
     return found === true
   }
 
-  /** What only the preview can show: a hidden balloon, and a control on the old screen that looks the same. */
-  private async judge(
-    index: number,
-    target: Target,
-    sign: Extract<PreviewSign, { kind: 'balloon' }>,
-    before: { hit: Target | null; screen: string } | null,
-  ): Promise<Trouble | null> {
-    const { studio, app, signal } = this.run.context
+  /** The element a balloon belongs to, or what is wrong with it. */
+  private async judgeTarget(index: number, before: Before | undefined): Promise<Target | Trouble> {
     const stepId = this.run.captured[index]!
-    if (before?.hit && !isSame(before.hit, target) && (await app.screenKey()) !== before.screen) {
-      this.run.check(stepId, [
-        {
-          name: 'next-screen',
-          status: 'fail',
-          detail:
-            'Its selector also finds a control on the screen before, so the balloon can show up there for a moment.',
-        },
-      ])
-      return { kind: 'look-alike', stepId, target }
+    const { target, problem } = await this.targetOf(stepId)
+    if (!target || problem) {
+      this.run.check(stepId, [result('fail', problem ?? 'Its element is not on the screen.')])
+      this.skipFrom(index + 1)
+      return { kind: 'element', stepId, target: null }
     }
+    if (await this.isLookAlike(stepId, target, before)) {
+      const trouble = { kind: 'look-alike' as const, stepId, target }
+      if (!this.accepted.has(`${trouble.kind} ${stepId}`)) {
+        this.skipFrom(index)
+        return trouble
+      }
+    }
+    return target
+  }
+
+  /** What only the preview can show: a control on the screen before that looks the same. */
+  private async isLookAlike(stepId: string, target: Target, before: Before | undefined): Promise<boolean> {
+    const { app } = this.run.context
+    const isAlike =
+      Boolean(before?.hit && !isSame(before.hit, target)) && (await app.screenKey()) !== before?.screen
     this.run.check(stepId, [
-      { name: 'next-screen', status: 'pass', detail: 'Its selector finds nothing on the screen before.' },
+      isAlike
+        ? {
+            name: 'next-screen',
+            status: 'fail',
+            detail:
+              'Its selector also finds a control on the screen before, so the balloon can show up there for a moment.',
+          }
+        : { name: 'next-screen', status: 'pass', detail: 'Its selector finds nothing on the screen before.' },
     ])
+    return isAlike
+  }
+
+  /** Whether a user can read the balloon, and whether it looks as it was meant to. */
+  private async judgeBalloon(index: number, sign: Balloon, target: Target | null): Promise<Trouble | null> {
+    const { studio, signal } = this.run.context
+    const stepId = this.run.captured[index]!
     let inSight = 0
     await poll(
       async () => {
@@ -259,18 +378,68 @@ class Preview {
           : 'The balloon is covered or off the screen, so a user cannot read it.',
       },
     ])
-    return isSeen ? null : { kind: 'hidden-balloon', stepId }
+    if (!isSeen && !this.accepted.has(`hidden-balloon ${stepId}`)) {
+      this.skipFrom(index)
+      return { kind: 'hidden-balloon', stepId }
+    }
+    await this.judgeLook(stepId, sign)
+    const where = !target
+      ? 'Its message appeared.'
+      : sign.frame === target.frame
+        ? 'Its balloon appeared on the right element.'
+        : 'Its balloon appeared, drawn by another frame than the element.'
+    this.run.check(stepId, [result('pass', where)])
+    return null
   }
 
-  private async act(
-    stepId: string,
-    target: Target,
-    sign: Extract<PreviewSign, { kind: 'balloon' }>,
-    isLast: boolean,
-  ): Promise<void> {
-    const { app, studio, ledger } = this.run.context
-    const step = ledger.plan.steps.find(({ id }) => id === stepId)!
-    const record = this.run.record(stepId)
+  /** The highlight and the extra buttons. Those are looked at only, because a press would leave the workflow. */
+  private async judgeLook(stepId: string, sign: Balloon): Promise<void> {
+    const { studio, signal } = this.run.context
+    const { action, settings } = this.run.planned(stepId)
+    const highlight = action === 'message' ? 'none' : settings.highlight
+    const labels = settings.buttons.map(({ label }) => label)
+    if (highlight === 'none' && labels.length === 0) return
+    let wrong: string[] = []
+    await poll(
+      async () => {
+        const missing = await studio.missingButtons(sign.frame, labels).catch(() => labels)
+        const isHighlighted = highlight === 'none' || (await studio.showsHighlight(highlight))
+        wrong = [
+          ...(isHighlighted ? [] : ['The highlight does not show.']),
+          ...missing.map(label => `The button "${label}" does not show.`),
+        ]
+        return wrong.length === 0
+      },
+      { timeout: 1_500, interval: 100, signal },
+    )
+    const seen = [highlight !== 'none' && 'highlight', labels.length > 0 && 'extra buttons'].filter(Boolean)
+    this.run.check(stepId, [
+      {
+        name: 'look',
+        status: wrong.length === 0 ? 'pass' : 'fail',
+        detail:
+          wrong.join(' ') ||
+          `The balloon shows its ${seen.join(' and ')}. What a button opens was not tried.`,
+      },
+    ])
+  }
+
+  private async act(step: PlanStep, target: Target | null, sign: Balloon, isLast: boolean): Promise<void> {
+    const { app, studio } = this.run.context
+    const { trigger } = this.run.record(step.id)
+    if (target) await this.perform(step, target)
+    if (trigger && NEXT.has(trigger)) {
+      const now = (await studio.previewSign()) ?? sign
+      if (now.kind !== 'balloon') return
+      await studio.pressPreviewButton(now.frame, isLast && now.hasDone ? 'done' : 'next')
+    }
+    if (!target) return
+    app.takeSurprises()
+    this.run.assertInside(step)
+  }
+
+  private async perform(step: PlanStep, target: Target): Promise<void> {
+    const { app } = this.run.context
     try {
       await this.run.perform(step, target)
       if (target.info.expanded === true && step.action === 'click') {
@@ -285,13 +454,6 @@ class Preview {
         error.advice,
       )
     }
-    if (record.trigger && NEXT.has(record.trigger)) {
-      const now = (await studio.previewSign()) ?? sign
-      if (now.kind !== 'balloon') return
-      await studio.pressPreviewButton(now.frame, isLast && now.hasDone ? 'done' : 'next')
-    }
-    app.takeSurprises()
-    this.run.assertInside(step)
   }
 
   private skipFrom(from: number, why = 'The preview did not get this far.'): void {
@@ -322,15 +484,7 @@ class Repairs {
       return true
     }
     if (trouble.kind === 'hidden-balloon') {
-      const work = run.work.get(stepId)
-      const at = this.sides.get(stepId) ?? 0
-      const side = BALLOON_SIDES[at]
-      if (!work || !side) return this.accept(trouble)
-      this.sides.set(stepId, at + 1)
-      work.settings = { ...work.settings, position: side }
-      await commit(run, [stepId])
-      run.repaired(stepId, `Its balloon was hidden, so it was moved to the ${side.toLowerCase()} side.`)
-      return true
+      return (await this.show(stepId)) || this.accept(trouble)
     }
     const { target } = trouble
     if (!target) return false
@@ -343,6 +497,30 @@ class Repairs {
     const stored = await studio.save(ledger.plan.workflowName)
     run.record(stepId).selection = stored.steps[order - 1]?.selection ?? null
     run.repaired(stepId, 'Its selector was replaced after the preview.')
+    return true
+  }
+
+  /** Tries the next thing that can bring a hidden balloon into sight, or returns false when none is left. */
+  private async show(stepId: string): Promise<boolean> {
+    const { run } = this
+    if (!run.work.has(stepId)) return false
+    const { settings } = run.planned(stepId)
+    const at = this.sides.get(stepId) ?? 0
+    const side = MAIN_SIDES[at]
+    let change: Partial<Settings>
+    let what: string
+    if (!settings.scroll) {
+      change = { scroll: true }
+      what = 'scrolling to its element was turned on'
+    } else if (side) {
+      this.sides.set(stepId, at + 1)
+      change = { side }
+      what = `it was moved to the ${side.toLowerCase()} side`
+    } else return false
+    const text = `Its balloon was hidden, so ${what}.`
+    run.adjust(stepId, { settings: { ...settings, ...change } }, text)
+    await commit(run, [stepId])
+    run.repaired(stepId, text)
     return true
   }
 

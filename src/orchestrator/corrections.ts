@@ -1,8 +1,18 @@
 import type { Assistant, Correction } from '../ai/assistant.js'
 import type { RunControl } from '../core/control.js'
-import { PlanStepSchema, reviewPlan, type Plan, type PlanStep } from '../core/plan.js'
+import {
+  isDrawn,
+  MAX_BALLOON_TEXT,
+  MAX_STEP_NAME,
+  PlanStepSchema,
+  reviewPlan,
+  type Branch,
+  type Plan,
+  type PlanStep,
+} from '../core/plan.js'
 import { cleanWish } from '../core/procedure.js'
-import { normalise, similarity } from '../core/text.js'
+import { applySetting, describeSettings, settingFits, STUDIO_DEFAULTS, type Style } from '../core/settings.js'
+import { clip, normalise, similarity } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
 
 export type Command = 'stop' | 'pause' | 'continue' | 'skip'
@@ -66,6 +76,8 @@ export interface Progress {
   captured: readonly string[]
   /** The step being worked on. Everything up to it is settled. */
   currentId: string | null
+  /** How a new step looks unless something else is said. */
+  style: Style
 }
 
 const freeId = (plan: Plan, prefix: string): string => {
@@ -92,6 +104,48 @@ export function insertStep(
 /** A sample value is always a person's own, never one the AI came up with. */
 const isSaid = (value: string, said: string): boolean =>
   Boolean(normalise(value)) && ` ${normalise(said)} `.includes(` ${normalise(value)} `)
+
+/** Where a branch leads: a step of the plan, the end, or "other workflow > its step". */
+function wayFrom(plan: Plan, target: string, rule: string): Branch {
+  const nowhere = { rule, stepId: null, workflow: null, step: null }
+  if (normalise(target) === 'end') return { ...nowhere, to: 'end' }
+  if (plan.steps.some(({ id }) => id === target)) return { ...nowhere, to: 'step', stepId: target }
+  const [workflow = '', step = ''] = target.split('>').map(part => part.trim())
+  return { ...nowhere, to: 'workflow', workflow, step }
+}
+
+/** A branch as a step of the plan. Its name and text are for the panel only: Studio gives a branch neither. */
+export function branchStep(plan: Plan, branch: Branch): PlanStep {
+  const target = plan.steps.find(({ id }) => id === branch.stepId)
+  const leads =
+    branch.to === 'end'
+      ? 'ends the workflow'
+      : branch.to === 'step'
+        ? `goes to "${target?.name ?? ''}"`
+        : `goes to "${branch.workflow}"`
+  return {
+    id: '',
+    source: '',
+    origin: 'person',
+    reason: null,
+    action: 'branch',
+    label: branch.rule,
+    kind: null,
+    section: null,
+    menuPath: [],
+    sampleData: null,
+    proposedData: null,
+    name: clip(`If "${branch.rule}"`, MAX_STEP_NAME),
+    text: clip(`While "${branch.rule}" holds, it ${leads}.`, MAX_BALLOON_TEXT),
+    optional: false,
+    final: false,
+    settings: STUDIO_DEFAULTS,
+    branch,
+  }
+}
+
+const inOwnWords = (name: string): string =>
+  `"${name}" has to be in your own words. Say the correction again with the exact name it has in Studio.`
 
 /** Works out what a correction does to the plan. Pure: nothing is changed in Studio or the application here. */
 export function revise(plan: Plan, { said, correction }: Pending, progress: Progress): Revision {
@@ -123,7 +177,8 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
     const at = after ? numberOf(after) : steps.length
     // Studio adds steps at the end, and the application has moved on from the screens before.
     const settled = steps.findLastIndex(({ id }) => isCaptured(id) || id === progress.currentId) + 1
-    if (at < settled) {
+    // A message needs no screen, so it can go anywhere.
+    if (at < settled && !isDrawn(correction.step)) {
       return no(
         `A step can only be added after step ${settled}, because the screens before it are gone. Add this one in Studio.`,
       )
@@ -138,6 +193,8 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
         correction.step.sampleData && isSaid(correction.step.sampleData, said)
           ? correction.step.sampleData
           : null,
+      settings: { ...STUDIO_DEFAULTS, ...progress.style },
+      branch: null,
     }
     const { plan: next, id } = insertStep(plan, step, at, 'p')
     const added = next.steps.find(other => other.id === id)!
@@ -148,10 +205,23 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
     return checked(next, id, `New step ${at + 1}: ${added.name}`, { kind: 'plan-only' })
   }
 
+  if (correction.kind === 'add-branch') {
+    const { afterStepId, rule, target } = correction
+    const names = [rule, ...(plan.steps.some(({ id }) => id === target) ? [] : target.split('>'))]
+    const unsaid = names.find(name => normalise(name) !== 'end' && !isSaid(name, said))
+    if (unsaid) return no(inOwnWords(unsaid.trim()))
+    const at = afterStepId ? numberOf(afterStepId) : steps.length
+    const step = { ...branchStep(plan, wayFrom(plan, target, rule)), source: said }
+    const { plan: next, id } = insertStep(plan, step, at, 'b')
+    return checked(next, id, `New branch after step ${at}: ${step.text}`, { kind: 'plan-only' })
+  }
+
   const { stepId } = correction
   const number = numberOf(stepId)
   const step = steps[number - 1]
   if (!step) return no('That step is no longer in the plan.')
+  if (isDrawn(step) && ['sample-data', 'other-control', 'trigger'].includes(correction.kind))
+    return no(`Step ${number} has no control in the application, so there is nothing of that kind to change.`)
   switch (correction.kind) {
     case 'wording': {
       const name = correction.name?.trim() || step.name
@@ -160,6 +230,21 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
         withStep(stepId, { name, text }),
         stepId,
         `Step ${number} now reads "${name}": ${text}`,
+        isCaptured(stepId) ? { kind: 'settings', stepId } : { kind: 'plan-only' },
+      )
+    }
+    case 'setting': {
+      const { setting, value } = correction
+      if (!settingFits(step.action, setting)) return no(`Step ${number} has no such setting.`)
+      const result = applySetting(step, setting, value)
+      if (!result.ok) return no(result.reason)
+      const unsaid = result.names.find(name => !isSaid(name, said))
+      if (unsaid) return no(inOwnWords(unsaid))
+      const { settings, optional } = result
+      return checked(
+        withStep(stepId, { settings, optional }),
+        stepId,
+        `Step ${number} is now ${[optional && 'optional', describeSettings(settings)].filter(Boolean).join(', ') || 'as Studio makes it'}.`,
         isCaptured(stepId) ? { kind: 'settings', stepId } : { kind: 'plan-only' },
       )
     }
@@ -330,6 +415,10 @@ function describeCorrection(correction: Pending['correction'], plan: Plan): stri
       return `Step ${at(correction.stepId)} is about "${correction.description}". ${later}`
     case 'add-step':
       return `A new step "${correction.step.name}"${correction.afterStepId ? ` after step ${at(correction.afterStepId)}` : ''}. ${later}`
+    case 'add-branch':
+      return `A new branch by "${correction.rule}"${correction.afterStepId ? ` after step ${at(correction.afterStepId)}` : ''}. ${later}`
+    case 'setting':
+      return `Step ${at(correction.stepId)}: ${correction.setting} is "${correction.value}". ${later}`
     case 'remove-step':
       return `Step ${at(correction.stepId)} is taken out. ${later}`
     case 'trigger':

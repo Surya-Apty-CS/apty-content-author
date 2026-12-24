@@ -6,7 +6,8 @@ import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import { reviewPlan, sampleValues } from '../core/plan.js'
+import { isDrawn, reviewPlan, sampleValues } from '../core/plan.js'
+import { describeSettings } from '../core/settings.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import { chooseTrigger } from '../checker/trigger.js'
 import { StudioDriver } from '../studio/driver.js'
@@ -16,7 +17,7 @@ import type { Conversation } from './corrections.js'
 import type { Human, HumanQuestion } from './human.js'
 import { previewAll } from './preview.js'
 import { sameControl } from './target.js'
-import { outcomeOf, RunState, type RunListener } from './state.js'
+import { outcomeOf, RunState, settingsOf, type RunListener } from './state.js'
 
 export interface RunOptions {
   config: Config
@@ -67,7 +68,12 @@ async function catchUp(run: RunState): Promise<Set<string>> {
   })
   if (saved.length === 0) return new Set()
   const stored = await studio.reopen(ledger.plan.workflowName)
-  const kept = saved.filter((step, index) => stored.steps[index]?.name === step.name)
+  // Studio gives a branch a name of its own.
+  const kept = saved.filter((step, index) =>
+    step.action === 'branch'
+      ? stored.steps[index]?.kind === 'branch'
+      : stored.steps[index]?.name === step.name,
+  )
   if (kept.length !== saved.length) {
     throw new AuthoringError(
       'The draft in Studio no longer matches this run.',
@@ -83,6 +89,8 @@ async function catchUp(run: RunState): Promise<Set<string>> {
     if (record) run.records.set(step.id, record)
     if (!record || record.order === null || !saved.includes(step)) continue
     run.captured.push(step.id)
+    run.entered.set(step.id, step.settings)
+    if (isDrawn(step)) continue
     const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
     const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
     const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
@@ -108,12 +116,7 @@ async function catchUp(run: RunState): Promise<Set<string>> {
       step,
       target,
       proof: null,
-      settings: {
-        name: step.name,
-        text: step.text,
-        trigger: record.trigger ?? chooseTrigger(step.action, info, null),
-        optional: step.optional,
-      },
+      settings: settingsOf(step, record.trigger ?? chooseTrigger(step.action, info, null)),
       captureOnly: !permitted,
       events: null,
     })
@@ -136,7 +139,9 @@ async function catchUp(run: RunState): Promise<Set<string>> {
     })
     run.assertInside(step)
   }
-  return new Set(settled.map(({ id }) => id))
+  // A message or branch is put in last, so one that is not saved yet can stand among steps that are.
+  const isDone = (id: string) => run.captured.includes(id) || run.record(id).state === 'blocked'
+  return new Set(settled.filter(step => !isDrawn(step) || isDone(step.id)).map(({ id }) => id))
 }
 
 /** For a wish, nobody has seen the finished steps yet: the outline was a guess at what the screens showed. */
@@ -144,9 +149,10 @@ async function approveSteps(run: RunState): Promise<void> {
   const { ledger } = run.context
   const list = ledger.plan.steps
     .filter(({ id }) => run.captured.includes(id))
-    .map(({ name, text, origin }, index) => {
+    .map(({ name, text, origin, settings }, index) => {
       const added = origin === 'screen' ? ' (added on the way)' : ''
-      return `${index + 1}. ${name}${added}: ${text}`
+      const look = describeSettings(settings)
+      return `${index + 1}. ${name}${added}: ${text}${look ? ` [${look}]` : ''}`
     })
   const question: HumanQuestion = {
     stepId: null,

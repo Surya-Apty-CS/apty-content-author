@@ -2,14 +2,15 @@ import type { Target } from '../app/driver.js'
 import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
 import { HandedBack } from '../core/control.js'
-import { MAX_STEP_NAME, type PlanStep } from '../core/plan.js'
+import { isDrawn, MAX_STEP_NAME, type PlanStep } from '../core/plan.js'
+import { STUDIO_DEFAULTS } from '../core/settings.js'
 import { clip, normalise } from '../core/text.js'
 import { AuthoringError, StoppedError, type ActionKind, type ElementInfo } from '../core/types.js'
 import { applyCorrections } from './apply.js'
-import { commit } from './commit.js'
+import { commit, insertDrawn } from './commit.js'
 import { insertStep, renamed } from './corrections.js'
 import { find, lookAhead, place, type Found, type WayThere } from './finder.js'
-import { CORRECTED, type RunState, type Work } from './state.js'
+import { CORRECTED, settingsOf, type RunState, type Work } from './state.js'
 
 /** Menus and tabs opened in a row without getting on with the plan. After that, a person has to say. */
 const MAX_OPENED = 3
@@ -37,6 +38,8 @@ const DOES: Record<ActionKind, string> = {
   'press-enter': 'Pressing Enter in',
   hover: 'Pointing at',
   'right-click': 'Right-clicking',
+  message: 'Showing',
+  branch: 'Deciding by',
 }
 
 /** What is about to happen, and why, in words for the person who watches. */
@@ -93,12 +96,18 @@ export class Author {
     for (;;) {
       await run.control.hold()
       this.open = await applyCorrections(run, this.open)
-      const { steps } = ledger.plan
+      const steps = ledger.plan.steps.filter(step => !isDrawn(step))
       const index = steps.findIndex(({ id }) => !this.handled.has(id))
       const step = steps[index]
-      if (!step) break
+      if (!step) {
+        await this.save()
+        // Something can have been typed meanwhile.
+        if (await this.addDrawn()) continue
+        break
+      }
       run.currentId = step.id
-      listener.phase(`Step ${index + 1} of ${steps.length}: ${step.name}`)
+      const number = ledger.plan.steps.indexOf(step) + 1
+      listener.phase(`Step ${number} of ${ledger.plan.steps.length}: ${step.name}`)
       // From here the screen is read from the start, so what a person did before does not matter.
       run.control.takeHandedOver()
       try {
@@ -117,13 +126,44 @@ export class Author {
     await this.save()
   }
 
+  /**
+   * Messages and branches have no control to find, so they are put in once all other steps stand. A branch
+   * can lead to a message, which is why branches come last. Returns whether there was any to add.
+   */
+  private async addDrawn(): Promise<boolean> {
+    const { run } = this
+    const { ledger, listener, studio, human } = run.context
+    const waiting = ledger.plan.steps.filter(step => isDrawn(step) && !this.handled.has(step.id))
+    if (waiting.length === 0 || run.captured.length === 0) return false
+    listener.phase('Adding messages and branches')
+    await studio.endCapture()
+    const next = waiting.find(({ action }) => action === 'message') ?? waiting[0]!
+    const { id, name, branch } = next
+    run.currentId = id
+    this.handled.add(id)
+    if (run.control.takeSkip()) return this.leaveOut(id)
+    if (branch?.to === 'step' && !run.captured.includes(branch.stepId ?? '')) {
+      human.tell(`"${name}" is left out, because the step it leads to is not in the workflow.`)
+      run.update(id, { state: 'blocked', note: 'The step it leads to is not in the workflow.' })
+      return true
+    }
+    run.doing(id, `Adding "${name}"`)
+    await run.timed(id, 'capture', () =>
+      run.attempt(id, `"${name}" could not be added`, async () => {
+        if (await insertDrawn(run, id)) this.open.push(id)
+        else this.leaveOut(id)
+      }),
+    )
+    return true
+  }
+
   private async save(): Promise<void> {
     const { run } = this
     const ids = this.open
     if (ids.length === 0) return
     await run.timed(ids.at(-1)!, 'save', () =>
       run.attempt(ids[0]!, 'The draft could not be saved', async () => {
-        if ((await run.context.studio.stepCount()) > run.captured.length) {
+        if ((await run.context.studio.stepCount()) > run.cards) {
           await run.context.studio.endCapture()
           await this.dropStrays(0)
         }
@@ -139,8 +179,8 @@ export class Author {
     human.tell(
       'Studio had captured a step that is not in the plan, from the moment you took over. It is not kept. If you want one more step, type it here.',
     )
-    for (let count = await studio.stepCount(); count > this.run.captured.length + keep; count--)
-      await studio.deleteStep(count)
+    const strays = (await studio.stepCount()) - this.run.cards
+    for (let stray = strays; stray > keep; stray--) await studio.deleteStep(this.run.captured.length + stray)
   }
 
   private async ensureCapturing(stepId: string): Promise<void> {
@@ -192,11 +232,16 @@ export class Author {
     return targets.filter((_, index) => verdicts[index]!.kind === 'allow')
   }
 
-  private addBefore(step: PlanStep, added: Omit<PlanStep, 'id'>, target: Target): void {
+  private addBefore(
+    step: PlanStep,
+    added: Omit<PlanStep, 'id' | 'settings' | 'branch'>,
+    target: Target,
+  ): void {
     const { run } = this
-    const { ledger } = run.context
+    const { ledger, config } = run.context
     const at = ledger.plan.steps.findIndex(({ id }) => id === step.id)
-    const { plan, id } = insertStep(ledger.plan, { ...added, id: '' }, at, 'x')
+    const settings = { ...STUDIO_DEFAULTS, ...config.steps }
+    const { plan, id } = insertStep(ledger.plan, { ...added, id: '', settings, branch: null }, at, 'x')
     this.seen.set(id, target)
     run.changePlan(plan, {
       stepId: id,
@@ -378,12 +423,7 @@ export class Author {
       step,
       target,
       proof,
-      settings: {
-        name: step.name,
-        text: step.text,
-        trigger: chooseTrigger(step.action, info, null),
-        optional: step.optional,
-      },
+      settings: settingsOf(step, chooseTrigger(step.action, info, null)),
       captureOnly: !permitted,
       events: null,
     }
@@ -443,7 +483,7 @@ export class Author {
         work.target = live
         await app.clearPointer()
         const shielded = (press: () => Promise<void>) => app.shielded(press)
-        const strays = (await studio.stepCount()) - run.captured.length
+        const strays = (await studio.stepCount()) - run.cards
         if (strays > 0) {
           // A person pressed something while Studio was picking. Its step becomes this one.
           await studio.endCapture()
