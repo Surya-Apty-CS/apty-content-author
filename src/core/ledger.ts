@@ -39,6 +39,8 @@ export type LedgerEvent =
   | { type: 'saved'; workflowId: string; sourceId: string | null; steps: number; order: string[] }
   /** Something nobody expected, with where it happened. */
   | { type: 'error'; detail: string }
+  /** Something did not work, and is tried again. */
+  | { type: 'retry'; stepId: string; what: string; detail: string }
   | { type: 'question'; stepId: string | null; title: string; answer: string; milliseconds: number }
   | { type: 'note'; stepId: string | null; text: string }
   | { type: 'live'; event: RecordedEvent }
@@ -73,6 +75,8 @@ export function redact(text: string, samples: readonly string[]): string {
 }
 
 const FREE_TEXT = new Set([
+  'what',
+  'workflowName',
   'text',
   'detail',
   'title',
@@ -98,6 +102,12 @@ function clean(value: unknown, samples: readonly string[], isFree = isFreeText, 
   return Object.fromEntries(
     Object.entries(value).map(([name, item]) => [name, clean(item, samples, isFree, name)]),
   )
+}
+
+export function latestRecords(entries: readonly Entry[]): Map<string, StepRecord> {
+  const latest = new Map<string, StepRecord>()
+  for (const entry of entries) if (entry.type === 'step') latest.set(entry.record.stepId, entry.record)
+  return latest
 }
 
 /** One folder per run. Everything is written as it happens, so a crash loses nothing. */
@@ -180,6 +190,11 @@ export class Ledger {
     return clean(value, [...this.samples]) as T
   }
 
+  /** For a text of its own, such as the name of a step. */
+  hideSamples(text: string): string {
+    return redact(text, [...this.samples])
+  }
+
   recordAi(call: AiCallRecord): void {
     const { prompt, answer } = clean(
       { prompt: call.prompt, answer: call.answer },
@@ -220,9 +235,6 @@ export class Ledger {
 
   /** The latest record of every step. */
   steps(): Map<string, StepRecord> {
-    const latest = new Map<string, StepRecord>()
-    for (const entry of this.entries())
-      if (entry.type === 'step') latest.set(entry.record.stepId, entry.record)
-    return latest
+    return latestRecords(this.entries())
   }
 }

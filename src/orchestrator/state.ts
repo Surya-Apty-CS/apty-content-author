@@ -5,7 +5,7 @@ import type { Proof } from '../checker/selection.js'
 import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { LiveEvent } from '../core/live.js'
-import type { Ledger, StepRecord } from '../core/ledger.js'
+import { latestRecords, type Ledger, type StepRecord } from '../core/ledger.js'
 import { sampleValues, type Plan, type PlanStep } from '../core/plan.js'
 import { settle, withOwn } from '../core/rules.js'
 import { describeSettings, type Settings } from '../core/settings.js'
@@ -151,7 +151,9 @@ export class RunState {
     this.saveSpent = entries.some(({ type }) => type === 'save-spent')
     this.sourceId = entries.findLast(entry => entry.type === 'saved')?.sourceId ?? null
     this.control = context.control ?? RunControl.from(context.signal)
-    for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
+    // The records are written once more at the end, also by a run that was resumed and got no further.
+    const earlier = latestRecords(entries)
+    for (const { id } of context.ledger.plan.steps) this.records.set(id, earlier.get(id) ?? freshRecord(id))
   }
 
   /** Saves the draft, and notes what is in it. */
@@ -519,6 +521,7 @@ export class RunState {
         if (!isRetriable(error) || this.context.app.page.isClosed()) throw error
         failures++
         this.record(stepId).retries++
+        this.context.ledger.write({ type: 'retry', stepId, what, detail: firstLine(error) })
         if (failures <= retries) {
           await this.context.app.settle(5_000)
           continue

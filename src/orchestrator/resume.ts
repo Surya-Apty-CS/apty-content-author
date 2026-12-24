@@ -108,8 +108,6 @@ export async function catchUp(run: RunState): Promise<CaughtUp> {
   const { ledger } = run.context
   const before = ledger.steps()
   const { steps } = ledger.plan
-  // First of all, because the records are written again at the end, also when this run gets no further.
-  for (const { id } of steps) run.records.set(id, before.get(id) ?? freshRecord(id))
   const saved = await openDraft(run)
   const unsaved: string[] = []
 

@@ -130,8 +130,15 @@ export class Drawing extends StepForm {
     return entry
   }
 
+  /** The menu can also go right before the press. It is opened again then, rather than waited for. */
   protected async openPlus(index: number | null, item: string): Promise<void> {
-    await (await this.openPlusMenu(index, item)).click({ timeout: this.timing.action })
+    await this.until('the next step is added', async () => {
+      const entry = await this.openPlusMenu(index, item)
+      return entry.click({ timeout: 1_500 }).then(
+        () => true,
+        () => false,
+      )
+    })
   }
 
   /** Puts a balloon without a control in as number `order`. What it says is entered afterwards. */

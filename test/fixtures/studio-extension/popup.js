@@ -305,15 +305,28 @@ const plus = index =>
               openForm(index, true)
             }, 200)
           }),
-          button(`${W}add-split-menu-item`, 'Add split', () => {
-            menu = null
-            const step = insert(index, {
-              stepType: 'SPLIT',
-              splitStep: { ruleId: null, waitForSplit: 5, flowId: null, stepId: null },
-              locales: [{ name: `Step ${index + 1}`, contentHTML: '' }],
-            })
-            openBranch(step)
-          }),
+          button(
+            `${W}add-split-menu-item`,
+            'Add split',
+            () => {
+              menu = null
+              const step = insert(index, {
+                stepType: 'SPLIT',
+                splitStep: { ruleId: null, waitForSplit: 5, flowId: null, stepId: null },
+                locales: [{ name: `Step ${index + 1}`, contentHTML: '' }],
+              })
+              openBranch(step)
+            },
+            {
+              // Studio can draw anew at any moment, and once it does so right before the press.
+              onpointerenter: () => {
+                if (!config.losesMenu) return
+                config.losesMenu = false
+                menu = null
+                draw()
+              },
+            },
+          ),
         )
       : null,
   )
@@ -393,8 +406,10 @@ async function chooseApp(name) {
   // Another application has another page, and another host than a run may use.
   const url = new URL(isWanted ? config.url : '/office?wait=1500', config.url)
   if (!isWanted) url.hostname = 'other.localhost'
+  const openSecond = () => chrome.tabs.create({ url: config.url, active: false })
+  if (isWanted && config.opensTwice === 'before') await openSecond()
   hostTab = (await chrome.tabs.create({ url: url.href })).id
-  if (isWanted && config.opensTwice) await chrome.tabs.create({ url: config.url, active: false })
+  if (isWanted && config.opensTwice === 'after') await openSecond()
   loading = false
   draw()
 }
@@ -529,10 +544,12 @@ document.addEventListener('keydown', event => {
 })
 // Studio works with the tab in front. When another one comes forward, a preview is over.
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  if (!preview || tabId === hostTab) return
+  if (hostTab === null || tabId === hostTab) return
   // A tab that has only just opened has no address yet, and one can be gone again already.
   const { url } = await chrome.tabs.get(tabId).catch(() => ({}))
-  if (!url?.startsWith('chrome-extension:')) stopPreview()
+  if (preview) {
+    if (!url?.startsWith('chrome-extension:')) stopPreview()
+  } else if (!capturing && url?.startsWith(new URL(config.url).origin)) hostTab = tabId
 })
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.tab?.id !== hostTab) return

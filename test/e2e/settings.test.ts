@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { Assistant, Correction } from '../../src/ai/assistant.js'
 import type { Branch, Plan, PlanStep } from '../../src/core/plan.js'
+import type { Ledger } from '../../src/core/ledger.js'
 import type { LiveEvent } from '../../src/core/live.js'
 import { branchStep } from '../../src/orchestrator/corrections.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
@@ -25,8 +26,8 @@ const withBench = async (bench: Promise<Bench>, work: (bench: Bench) => Promise<
   }
 }
 /** A second try can hide that the first one went wrong, and it costs seconds each time. */
-const triedAgain = (records: Array<{ stepId: string; retries: number }>) =>
-  records.filter(({ retries }) => retries > 0).map(({ stepId }) => stepId)
+const triedAgain = (ledger: Ledger) =>
+  ledger.entries().flatMap(entry => (entry.type === 'retry' ? [`${entry.stepId}: ${entry.detail}`] : []))
 const said = (event: LiveEvent, start: string) => event.type === 'doing' && event.text.startsWith(start)
 
 const NEW = { id: 's1', label: 'New', name: 'Start an office', text: 'Click New.' }
@@ -98,8 +99,8 @@ it.concurrent(
         step({ ...COUNTRY, settings: { highlight: 'focus', entryRule: 'User is an approver' } }),
         step(CLOSE),
       ])
-      const { records, problem } = await bench.run(plan)
-      expect({ problem, questions: bench.questions, again: triedAgain(records) }).toEqual({
+      const { records, problem, ledger } = await bench.run(plan)
+      expect({ problem, questions: bench.questions, again: triedAgain(ledger) }).toEqual({
         problem: null,
         questions: [],
         again: [],
@@ -197,8 +198,8 @@ it.concurrent(
       const base = planOf('With a branch', steps)
       const split = branch('b1', base, { to: 'step', stepId: 's4' })
       const plan = { ...base, steps: [...steps.slice(0, 3), split, ...steps.slice(3)] }
-      const { records, problem } = await bench.run(plan)
-      expect({ problem, questions: bench.questions, again: triedAgain(records) }).toEqual({
+      const { records, problem, ledger } = await bench.run(plan)
+      expect({ problem, questions: bench.questions, again: triedAgain(ledger) }).toEqual({
         problem: null,
         questions: [],
         again: [],
@@ -231,14 +232,14 @@ it.concurrent(
   'follows a branch whose rule holds, and does not call the steps it passes over tested',
   () =>
     withBench(
-      openBench(apps, '/office', () => 'stop', { holds: ['User is new'] }),
+      openBench(apps, '/office', () => 'stop', { holds: ['User is new'], losesMenu: true }),
       async bench => {
         const steps = [step(NEW), step(NAME), step(COUNTRY), step(CLOSE)]
         const base = planOf('Rule holds', steps)
         const split = branch('b1', base, { to: 'step', stepId: 's4' })
         const jump = { ...base, steps: [steps[0]!, split, ...steps.slice(1)] }
-        const { records, problem } = await bench.run(jump)
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        const { records, problem, ledger } = await bench.run(jump)
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
         const preview = records.map(({ checks }) => checks.find(({ name }) => name === 'preview')!)
         expect(preview.map(({ status }) => status)).toEqual([
           'pass',
@@ -280,7 +281,7 @@ it.concurrent(
           step(CLOSE),
         ])
         const { records, problem, ledger } = await bench.run(plan)
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
         const isDone = (done: typeof records) => {
           expect(done.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED', 'PASSED'])
           expect(done.map(({ state }) => state)).toEqual(Array(4).fill('previewed'))
@@ -318,10 +319,10 @@ it.concurrent(
     withBench(
       openBench(apps, '/office', () => 'stop', { narrow: true }),
       async bench => {
-        const { records, problem } = await bench.run(
+        const { records, problem, ledger } = await bench.run(
           planOf('Narrow', [step(NEW), step(COUNTRY), step(CLOSE)]),
         )
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
         expect(records.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED'])
       },
     ),
@@ -390,8 +391,8 @@ it.concurrent(
         ]
         const lost = branch('b1', planOf('x', steps), { rule: 'Also missing' })
         const plan = planOf('Without them', [steps[0]!, lost, ...steps.slice(1)])
-        const { records, problem } = await bench.run(plan)
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        const { records, problem, ledger } = await bench.run(plan)
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
         expect(bench.questions.map(({ title }) => title)).toEqual([
           'Studio does not offer "Lost film"',
           'Studio does not offer "Unfinished film"',
@@ -441,7 +442,7 @@ it.concurrent(
         'approver branch: User is an approver',
       ]
       let isPlayed = false
-      const { records, problem } = await bench.run(plan, {
+      const { records, problem, ledger } = await bench.run(plan, {
         assistant,
         procedure: plan.steps.map(({ source }) => source).join('\n'),
         onLive: (event, { say }) => {
@@ -453,7 +454,7 @@ it.concurrent(
           }
         },
       })
-      expect({ problem, questions: bench.questions, again: triedAgain(records) }).toEqual({
+      expect({ problem, questions: bench.questions, again: triedAgain(ledger) }).toEqual({
         problem: null,
         questions: [],
         again: [],

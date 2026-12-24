@@ -195,7 +195,10 @@ export class StudioDriver extends Drawing {
         .context()
         .pages()
         .filter(page => !page.isClosed() && page !== this.popup)
-    /** The first tab that is new is Studio's own, even when one that came later has loaded sooner. */
+    /**
+     * The first tab that is new is Studio's own, even when one that came later has loaded sooner. Two that open
+     * at the same moment can be listed either way. That does no harm: Studio works with the tab in front.
+     */
     const first = async () => {
       const opened = tabs().find(page => !this.earlier.has(page))
       if (opened) return /^https?:/.test(opened.url()) ? opened : null

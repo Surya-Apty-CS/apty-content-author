@@ -217,14 +217,14 @@ it.concurrent(
   TIMEOUT,
 )
 
-it.concurrent(
-  'asks before it closes a second tab of the application',
-  () =>
+it.concurrent.each(['after', 'before'])(
+  'asks before it closes a second tab of the application, opened %s its own',
+  opensTwice =>
     withBench(
-      openBench(apps, '/office', () => 'keep', { opensTwice: true }),
+      openBench(apps, '/office', () => 'keep', { opensTwice }),
       async bench => {
         const result = await bench.run({
-          workflowName: 'Two tabs',
+          workflowName: `Two tabs, ${opensTwice}`,
           questions: [],
           steps: [step({ id: 's1', label: 'New' })],
         })

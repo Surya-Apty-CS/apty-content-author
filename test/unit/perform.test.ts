@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Target } from '../../src/app/driver.js'
-import type { ElementInfo } from '../../src/core/types.js'
-import { RunState, type RunContext } from '../../src/orchestrator/state.js'
+import type { LedgerEvent } from '../../src/core/ledger.js'
+import { AuthoringError, StoppedError, type ElementInfo } from '../../src/core/types.js'
+import type { HumanQuestion } from '../../src/orchestrator/human.js'
+import { freshRecord, RunState, type RunContext } from '../../src/orchestrator/state.js'
 import { sameControl } from '../../src/orchestrator/target.js'
 import { info, planStep } from './make.js'
 
@@ -109,6 +111,88 @@ describe('acting on the application', () => {
     await expect(run.perform(step, target)).rejects.toThrow('was not pressed')
     expect(perform).not.toHaveBeenCalled()
   })
+})
+
+describe('what fails', () => {
+  /** A run in which a person gives these answers, one after the other. */
+  const attempting = (answers: string[]) => {
+    const questions: HumanQuestion[] = []
+    const written: LedgerEvent[] = []
+    const run = new RunState({
+      app: { settle: async () => ({ ready: true, busy: false }), page: { isClosed: () => false } },
+      ledger: { plan: { steps: [planStep()] }, write: (event: LedgerEvent) => written.push(event) },
+      listener: { step: () => undefined, phase: () => undefined },
+      human: {
+        ask: async (question: HumanQuestion) => {
+          questions.push(question)
+          return answers.shift() ?? 'stop'
+        },
+        tell: () => undefined,
+      },
+      signal: new AbortController().signal,
+    } as unknown as RunContext)
+    return { run, questions, written }
+  }
+  const failing = (times: number) => {
+    let left = times
+    return vi.fn(async () => {
+      if (left-- > 0) throw new AuthoringError('It is covered.', 'Close what covers it.')
+    })
+  }
+
+  it('is tried twice more before a person is asked, and as often again after "Try again"', async () => {
+    const { run, questions, written } = attempting(['retry'])
+    const action = failing(4)
+    expect(await run.attempt('s1', 'It could not be done', action)).toBe('ok')
+    expect(action).toHaveBeenCalledTimes(5)
+    expect(questions).toMatchObject([
+      {
+        stepId: 's1',
+        title: 'It could not be done',
+        detail: 'It is covered. Close what covers it.',
+        options: [{ id: 'retry' }, { id: 'stop' }],
+      },
+    ])
+    expect(run.record('s1').retries).toBe(4)
+    expect(written.filter(({ type }) => type === 'retry')).toEqual(
+      Array(4).fill({
+        type: 'retry',
+        stepId: 's1',
+        what: 'It could not be done',
+        detail: 'It is covered.',
+      }),
+    )
+  })
+
+  it('is left to a person only where that is possible, and then not done again', async () => {
+    const { run, questions } = attempting(['done'])
+    const action = failing(9)
+    expect(await run.attempt('s1', 'x', action, { byHand: true, retries: 0 })).toBe('done')
+    expect(action).toHaveBeenCalledOnce()
+    expect(questions[0]!.options.map(({ id }) => id)).toEqual(['retry', 'done', 'stop'])
+  })
+
+  it('ends the run when the person says so, and is not tried again when it is a mistake of ours', async () => {
+    await expect(attempting(['stop']).run.attempt('s1', 'x', failing(9))).rejects.toThrow(StoppedError)
+    const broken = vi.fn(async () => {
+      throw new TypeError('x is not a function')
+    })
+    const { run, questions } = attempting([])
+    await expect(run.attempt('s1', 'x', broken)).rejects.toThrow(TypeError)
+    expect([broken.mock.calls.length, questions.length]).toEqual([1, 0])
+  })
+})
+
+it('starts from what an earlier run noted, so that nothing of it is lost when it gets no further', () => {
+  const record = { ...freshRecord('s1'), state: 'saved', order: 1 }
+  const run = new RunState({
+    ledger: {
+      plan: { steps: [planStep(), planStep({ id: 's2' })] },
+      entries: () => [{ type: 'step', record }],
+    },
+    signal: new AbortController().signal,
+  } as unknown as RunContext)
+  expect([run.record('s1'), run.record('s2')]).toEqual([record, freshRecord('s2')])
 })
 
 it('knows a control again by kind and label, and a record by kind', () => {
