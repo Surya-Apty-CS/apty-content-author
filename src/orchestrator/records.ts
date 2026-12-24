@@ -7,7 +7,7 @@ import type { Config } from '../core/config.js'
 import { RunControl } from '../core/control.js'
 import type { LiveEvent } from '../core/live.js'
 import { latestRecords, type Ledger, type StepRecord } from '../core/ledger.js'
-import { sampleValues, type Plan, type PlanStep } from '../core/plan.js'
+import { assertReady, sampleValues, type Plan, type PlanStep } from '../core/plan.js'
 import { settle, withOwn } from '../core/rules.js'
 import { describeSettings, type Settings } from '../core/settings.js'
 import { apart } from '../core/settle.js'
@@ -29,6 +29,13 @@ import type { StartScreen } from './start.js'
 
 /** What is answered when a person typed something else instead of choosing. */
 export const CORRECTED = 'corrected'
+
+interface AskOptions {
+  /** Something typed meanwhile ends the question, and the answer is `CORRECTED`. */
+  orCorrection?: boolean
+  /** Finds the answer on the screen. Whichever comes first counts: this, or what a person chooses. */
+  until?: (signal: AbortSignal) => Promise<string>
+}
 
 /** A captured step while it is being worked on. */
 export interface Work {
@@ -227,8 +234,10 @@ export class RunRecords {
     if (!reading || this.isRead || (!reading.hasMore && !nextIsUnknown)) return false
     if (!reading.hasMore) listener.phase('Reading the next step')
     const { steps, open = [] } = await reading.take()
-    const { plan } = ledger
-    this.changePlan({ ...plan, steps: apart([...plan.steps, ...steps]), open })
+    const { plan, procedure } = ledger
+    const grown = { ...plan, steps: apart([...plan.steps, ...steps]), open }
+    assertReady(grown, procedure)
+    this.changePlan(grown)
     this.isRead = reading.isOver
     if (this.isRead) {
       ledger.write({ type: 'reading', isOver: true })
@@ -309,11 +318,13 @@ export class RunRecords {
   }
 
   async ask(question: HumanQuestion, orCorrection = false): Promise<string> {
-    return (await this.askFor(question, orCorrection)).option
+    return (await this.askFor(question, { orCorrection })).option
   }
 
-  /** With `orCorrection`, something typed meanwhile ends the question, and the answer is `CORRECTED`. */
-  async askFor(question: HumanQuestion, orCorrection = false): Promise<HumanAnswer> {
+  async askFor(
+    question: HumanQuestion,
+    { orCorrection = false, until }: AskOptions = {},
+  ): Promise<HumanAnswer> {
     const { human, signal } = this.context
     const { control } = this
     await control.hold()
@@ -323,13 +334,24 @@ export class RunRecords {
     this.say({ type: 'question', number: this.questions, title: question.title })
     // What a person does in the application to answer is no reason to stop.
     const heard = new AbortController()
-    const forget = orCorrection ? this.context.conversation?.onInput(() => heard.abort()) : undefined
+    let isCorrected = false
+    const onTyped = (): void => {
+      isCorrected = true
+      heard.abort()
+    }
+    const forget = orCorrection ? this.context.conversation?.onInput(onTyped) : undefined
+    const answered = new AbortController()
     const given = await control
-      .invite(async () =>
-        heard.signal.aborted ? CORRECTED : human.ask(question, AbortSignal.any([signal, heard.signal])),
-      )
+      .invite(async () => {
+        if (isCorrected) return CORRECTED
+        const asked = human.ask(question, AbortSignal.any([signal, heard.signal]))
+        if (!until) return asked
+        const seen = until(AbortSignal.any([signal, answered.signal]))
+        // The other one is given up, so that no question stays open.
+        return Promise.race([asked.finally(() => answered.abort()), seen.finally(() => heard.abort())])
+      })
       .catch((error: unknown) => {
-        if (heard.signal.aborted && !signal.aborted) return CORRECTED
+        if (isCorrected && !signal.aborted) return CORRECTED
         throw error
       })
       .finally(forget)

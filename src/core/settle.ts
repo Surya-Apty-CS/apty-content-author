@@ -45,10 +45,11 @@ export function settlePlan(plan: Plan, text: string): Plan {
   const wanted = normalise(text)
   const steps = plan.steps.flatMap(step => {
     const quote = normalise(step.source)
-    const isQuoted = step.origin !== 'procedure' || (quote && wanted.includes(quote))
+    const isFromText = step.origin === 'procedure' || step.origin === 'wish'
+    const isQuoted = !isFromText || (quote && wanted.includes(quote))
     const source = isQuoted ? step.source : lineMeant(step, lines)
     if (source === null) {
-      open.push(`"${step.name}" is left out, because the document does not ask for it.`)
+      open.push(`"${step.name}" is left out, because your text does not ask for it.`)
       return []
     }
     const [wrong] = settingProblems(step.settings, step.optional).filter(([, blocking]) => blocking)

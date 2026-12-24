@@ -7,7 +7,7 @@ import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import { reviewPlan, sampleValues } from '../core/plan.js'
+import { assertReady, sampleValues } from '../core/plan.js'
 import { describeSettings } from '../core/settings.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import { StudioDriver } from '../studio/driver.js'
@@ -120,12 +120,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   const control = options.control ?? RunControl.from(options.signal)
   const { signal } = control
   const started = Date.now()
-  const blocking = reviewPlan(ledger.plan, procedure).filter(problem => problem.blocking)
-  if (blocking.length > 0) {
-    throw new AuthoringError(
-      `The plan is not ready:\n${blocking.map(({ problem }) => `  ${problem}`).join('\n')}`,
-    )
-  }
+  assertReady(ledger.plan, procedure)
 
   let run: RunState | null = null
   let status: RunResult['status'] = 'finished'

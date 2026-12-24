@@ -125,9 +125,13 @@ describe('ledger', () => {
     const usage = { input: 1, output: 1 }
     const call = { name: 'n', provider: 'p', model: 'm', milliseconds: 1, usage }
     ledger.recordAi({ ...call, prompt: 'Enter saved', answer: { steps: [{ sampleData: 'saved' }] } })
+    // These are not in the plan yet: the AI is ahead of the run.
+    const later = { steps: [{ source: 'Enter Bikes Ltd', sampleData: 'Bikes Ltd', proposedData: null }] }
+    ledger.recordAi({ ...call, prompt: 'Enter Bikes Ltd', answer: later })
+    ledger.recordAi({ ...call, prompt: 'use Wheels', answer: { kind: 'sample-data', value: 'Wheels' } })
     const log = readFileSync(join(ledger.folder, 'ai-log.jsonl'), 'utf8')
     expect(log).toContain('Enter [sample]')
-    expect(log).not.toContain('saved')
+    expect(log).not.toMatch(/saved|Bikes|Wheels/)
   })
 
   it('does not open a run outside its folder', () => {

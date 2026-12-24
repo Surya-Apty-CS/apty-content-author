@@ -112,16 +112,17 @@ describe('settlePlan', () => {
     expect(steps.map(({ name }) => name)).toEqual(['Start a new record', 'Start a new record 2', 'New'])
   })
 
-  it('finds the line a loose quote means, and leaves out what the text does not ask for', () => {
+  it.each(['procedure', 'wish'] as const)('leaves out what a %s does not ask for', origin => {
     const line = '3. Click the New button in the toolbar'
     const { steps, open } = settled(
       [
-        planStep({ source: 'Click New button in toolbar' }),
-        planStep({ id: 's2', name: 'Approve', source: 'Approve the order' }),
+        // A quote that is not exact is tied to the line it means.
+        planStep({ origin, source: 'Click New button in toolbar' }),
+        planStep({ origin, id: 's2', name: 'Approve', source: 'Approve the order' }),
       ],
       line,
     )
     expect(steps.map(({ source }) => source)).toEqual([line])
-    expect(open).toEqual(['"Approve" is left out, because the document does not ask for it.'])
+    expect(open).toEqual(['"Approve" is left out, because your text does not ask for it.'])
   })
 })

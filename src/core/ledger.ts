@@ -106,6 +106,19 @@ function clean(value: unknown, samples: readonly string[], isFree = isFreeText, 
   )
 }
 
+/** The sample values in what the AI answered: a plan, a step or a typed correction. */
+function valuesIn(answer: unknown): string[] {
+  if (answer === null || typeof answer !== 'object') return []
+  const { sampleData, proposedData, kind, value } = answer as Record<string, unknown>
+  return [
+    ...[sampleData, proposedData, kind === 'sample-data' ? value : null]
+      .filter(found => typeof found === 'string')
+      .map(found => found.trim())
+      .filter(found => found.length > 0),
+    ...Object.values(answer).flatMap(valuesIn),
+  ]
+}
+
 export function latestRecords(entries: readonly Entry[]): Map<string, StepRecord> {
   const latest = new Map<string, StepRecord>()
   for (const entry of entries) if (entry.type === 'step') latest.set(entry.record.stepId, entry.record)
@@ -198,6 +211,8 @@ export class Ledger {
   }
 
   recordAi(call: AiCallRecord): void {
+    // An answer is written down before its steps are in the plan.
+    for (const value of valuesIn(call.answer)) this.samples.add(value)
     const { prompt, answer } = clean(
       { prompt: call.prompt, answer: call.answer },
       [...this.samples],

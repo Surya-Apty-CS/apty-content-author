@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { HouseRulesSchema } from './rules.js'
 import { settingProblems, SettingsSchema } from './settings.js'
 import { normalise, squash } from './text.js'
-import { ACTIONS, KINDS, type ActionKind } from './types.js'
+import { ACTIONS, AuthoringError, KINDS, type ActionKind } from './types.js'
 
 export const MAX_STEP_NAME = 80
 export const MAX_BALLOON_TEXT = 300
@@ -229,6 +229,15 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
     }
   }
   return problems
+}
+
+/** The last gate before a plan is carried out, for all of it and for every part that is read later. */
+export function assertReady(plan: Plan, procedure: string): void {
+  const blocking = reviewPlan(plan, procedure).filter(problem => problem.blocking)
+  if (blocking.length > 0)
+    throw new AuthoringError(
+      `The plan is not ready:\n${blocking.map(({ problem }) => `  ${problem}`).join('\n')}`,
+    )
 }
 
 export const sampleValues = (plan: Plan): string[] =>
