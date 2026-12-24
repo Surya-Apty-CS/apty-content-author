@@ -99,11 +99,22 @@ export class Drawing extends StepForm {
     })
   }
 
+  /** Presses an entry in the menu of one step. One that is open already can belong to another step. */
+  protected async pressInStepMenu(order: number, item: string): Promise<void> {
+    const entry = this.shown(item)
+    await this.pressFleeting(`the menu of step ${order} is used`, async () => {
+      if (await entry.isVisible()) await this.popup.keyboard.press('Escape')
+      await this.shown(MARKERS.workflow.stepMore, this.stepCard(order))
+        .click({ timeout: 1_500 })
+        .catch(() => undefined)
+      return entry
+    })
+  }
+
   async deleteStep(order: number): Promise<void> {
     await this.showCanvas()
     const before = await this.stepCount()
-    await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
-    await this.click(MARKERS.workflow.stepDelete)
+    await this.pressInStepMenu(order, MARKERS.workflow.stepDelete)
     await this.confirmDeleting(
       `step ${order} is deleted`,
       async () => (await this.stepCount()) === before - 1,
@@ -130,15 +141,8 @@ export class Drawing extends StepForm {
     return entry
   }
 
-  /** The menu can also go right before the press. It is opened again then, rather than waited for. */
   protected async openPlus(index: number | null, item: string): Promise<void> {
-    await this.until('the next step is added', async () => {
-      const entry = await this.openPlusMenu(index, item)
-      return entry.click({ timeout: 1_500 }).then(
-        () => true,
-        () => false,
-      )
-    })
+    await this.pressFleeting('the next step is added', () => this.openPlusMenu(index, item))
   }
 
   /** Puts a balloon without a control in as number `order`. What it says is entered afterwards. */

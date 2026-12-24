@@ -108,7 +108,20 @@ const ruleCards = (use, close) => {
             )
             return el(
               'div',
-              { 'data-qa': 'rule-library-rule-card', onmouseenter: () => actions.removeAttribute('hidden') },
+              {
+                'data-qa': 'rule-library-rule-card',
+                onmouseenter: () => {
+                  actions.removeAttribute('hidden')
+                  // The list can load once more just after the pointer has come, and the rule stands elsewhere then.
+                  if (!config.losesCard) return
+                  config.losesCard = false
+                  setTimeout(() => {
+                    cards.replaceChildren()
+                    cards.style.paddingTop = '400px'
+                    setTimeout(() => show(found), 150)
+                  })
+                },
+              },
               el('h6', {}, name),
               actions,
             )

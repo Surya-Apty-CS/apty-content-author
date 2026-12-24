@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { frameUrl, isGone } from '../app/frames.js'
 import type { Target } from '../app/screen.js'
 import { HandedBack } from '../core/control.js'
@@ -22,6 +23,12 @@ export const isRetriable = (error: unknown): error is Error =>
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
 
 export const firstLine = (error: Error): string => error.message.split('\n')[0]!
+
+/** For whoever looks into a run: a time limit alone does not say what never came. */
+export function whatFailed(error: Error): string {
+  const awaited = /waiting for .+/.exec(stripVTControlCharacters(error.message))?.[0]
+  return [firstLine(error), awaited].filter(Boolean).join(' ')
+}
 
 const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, info.fingerprint].join(' ')
 
@@ -208,7 +215,7 @@ export class RunState extends RunRecords {
         if (!isRetriable(error) || this.context.app.page.isClosed()) throw error
         failures++
         this.record(stepId).retries++
-        this.context.ledger.write({ type: 'retry', stepId, what, detail: firstLine(error) })
+        this.context.ledger.write({ type: 'retry', stepId, what, detail: whatFailed(error) })
         if (failures <= retries) {
           await this.context.app.settle(5_000)
           continue

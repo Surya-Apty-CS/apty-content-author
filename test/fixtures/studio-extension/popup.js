@@ -305,28 +305,15 @@ const plus = index =>
               openForm(index, true)
             }, 200)
           }),
-          button(
-            `${W}add-split-menu-item`,
-            'Add split',
-            () => {
-              menu = null
-              const step = insert(index, {
-                stepType: 'SPLIT',
-                splitStep: { ruleId: null, waitForSplit: 5, flowId: null, stepId: null },
-                locales: [{ name: `Step ${index + 1}`, contentHTML: '' }],
-              })
-              openBranch(step)
-            },
-            {
-              // Studio can draw anew at any moment, and once it does so right before the press.
-              onpointerenter: () => {
-                if (!config.losesMenu) return
-                config.losesMenu = false
-                menu = null
-                draw()
-              },
-            },
-          ),
+          button(`${W}add-split-menu-item`, 'Add split', () => {
+            menu = null
+            const step = insert(index, {
+              stepType: 'SPLIT',
+              splitStep: { ruleId: null, waitForSplit: 5, flowId: null, stepId: null },
+              locales: [{ name: `Step ${index + 1}`, contentHTML: '' }],
+            })
+            openBranch(step)
+          }),
         )
       : null,
   )
@@ -530,6 +517,16 @@ function stopPreview() {
   draw()
 }
 
+// Studio can draw anew at any moment. Here it does so right before the first press on every kind of entry.
+const lost = new Set()
+document.addEventListener('pointerover', event => {
+  const entry = event.target.closest('[data-qa$="-menu-item"], [role="menuitem"]')
+  const name = entry?.dataset.qa ?? entry?.textContent
+  if (!config.losesMenu || !entry || lost.has(name)) return
+  lost.add(name)
+  menu = null
+  draw()
+})
 // A press beside an open menu closes it, as Studio's menus do.
 document.addEventListener('mousedown', event => {
   if (!menu || event.target.closest('button, [role]')) return

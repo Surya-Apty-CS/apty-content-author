@@ -450,8 +450,7 @@ export class StudioDriver extends Playback {
   ): Promise<void> {
     if (this.holds) await this.waitForHold()
     await this.showCanvas()
-    await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
-    await this.click(MARKERS.workflow.stepReRecord)
+    await this.pressInStepMenu(order, MARKERS.workflow.stepReRecord)
     await this.bringToFront(this.hostPage)
     await sleep(500, this.signal)
     await this.control.whole(async () => {

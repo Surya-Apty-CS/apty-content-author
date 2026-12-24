@@ -165,6 +165,15 @@ describe('what fails', () => {
     )
   })
 
+  it('leaves on record what never came, not only that time was up', async () => {
+    const { run, written } = attempting([])
+    const late = new Error(
+      "click: Timeout.\nCall log:\n\u001b[2m  - waiting for locator('x')\u001b[22m\n  - more",
+    )
+    await run.attempt('s1', 'x', vi.fn().mockRejectedValueOnce(late).mockResolvedValue(undefined))
+    expect(written).toMatchObject([{ detail: "click: Timeout. waiting for locator('x')" }])
+  })
+
   it('is left to a person only where that is possible, and then not done again', async () => {
     const { run, questions } = attempting(['done'])
     const action = failing(9)

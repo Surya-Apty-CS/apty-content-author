@@ -181,7 +181,7 @@ it.concurrent(
 it.concurrent(
   'puts messages and a branch in their places, and plays the way on which the rule does not hold',
   () =>
-    withBench(openBench(apps, '/office'), async bench => {
+    withBench(openBench(apps, '/office', undefined, { losesCard: true }), async bench => {
       const steps = [
         message({
           id: 'm1',
@@ -413,7 +413,7 @@ it.concurrent(
 it.concurrent(
   'changes settings, messages and branches while it runs, also in steps that are saved',
   () =>
-    withBench(openBench(apps, '/office'), async bench => {
+    withBench(openBench(apps, '/office', undefined, { losesMenu: true }), async bench => {
       const assistant = understanding({
         blink: { kind: 'setting', stepId: 's1', setting: 'highlight', value: 'blink' },
         'extra button': {
@@ -430,9 +430,16 @@ it.concurrent(
         },
         'no welcome': { kind: 'remove-step', stepId: 'm1' },
       })
+      const readMore = {
+        label: 'Read more',
+        as: 'link',
+        opens: 'link',
+        target: 'Intranet page',
+        step: null,
+      } as const
       const plan = planOf('Changed on the way', [
         message({ id: 'm1', name: 'Welcome', text: 'Hello.' }),
-        step(NEW),
+        step({ ...NEW, settings: { buttons: [readMore] } }),
         step(COUNTRY),
         step(CLOSE),
       ])
@@ -461,7 +468,10 @@ it.concurrent(
       })
       const draft = draftOf('Changed on the way')
       expect(draft.steps.map(({ kind }) => kind)).toEqual(['control', 'branch', 'control', 'control'])
-      expect(draft.steps[0]!.look).toMatchObject({ highlight: 'blink', buttons: [{ label: 'Watch' }] })
+      expect(draft.steps[0]!.look).toMatchObject({
+        highlight: 'blink',
+        buttons: [{ label: 'Read more' }, { label: 'Watch' }],
+      })
       expect(draft.steps[1]!.branch).toMatchObject({ hasRule: true, to: 'end' })
       expect(records.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED', 'PASSED'])
     }),

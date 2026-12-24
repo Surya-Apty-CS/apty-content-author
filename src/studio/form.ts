@@ -295,8 +295,11 @@ export class StepForm extends StudioWindow {
           : `Studio's library has more than one rule named "${name}".`,
       )
     }
-    await card.hover({ timeout: this.timing.action })
-    await this.click(MARKERS.rule.use, card)
+    // Its button only shows under the pointer, and the list can load once more after the search.
+    await this.pressFleeting('the rule is taken', async () => {
+      await card.hover({ timeout: 1_500 }).catch(() => undefined)
+      return this.shown(MARKERS.rule.use, card)
+    })
     await this.until('the rule library is closed', async () => !(await this.isShown(MARKERS.rule.search)))
   }
 
@@ -313,13 +316,16 @@ export class StepForm extends StudioWindow {
       labels.length === inOrder.length &&
       inOrder.every(({ label }, index) => squash(labels[index]!).includes(squash(label)))
     if (isThere && same(wanted, entered)) return false
+    const remove = this.popup.getByRole('menuitem', { name: 'Remove', exact: true })
     for (let left = labels.length; left > 0; left--) {
-      await rows
-        .first()
-        .getByRole('button', { name: /^Actions for / })
-        .click({ timeout: this.timing.action })
-      await this.popup.getByRole('menuitem', { name: 'Remove', exact: true }).click({
-        timeout: this.timing.action,
+      await this.pressFleeting('the custom action is taken out', async () => {
+        if (!(await remove.isVisible()))
+          await rows
+            .first()
+            .getByRole('button', { name: /^Actions for / })
+            .click({ timeout: 1_500 })
+            .catch(() => undefined)
+        return remove
       })
       await this.until('the custom action is taken out', async () => (await rows.count()) < left)
     }

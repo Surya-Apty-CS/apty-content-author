@@ -131,7 +131,7 @@ it.concurrent(
 it.concurrent(
   'changes what a person types, also in steps that are saved, and checks it again',
   () =>
-    withBench(openBench(apps, '/office'), async bench => {
+    withBench(openBench(apps, '/office', undefined, { losesMenu: true }), async bench => {
       const address = DraftStepSchema.parse(step({ id: 'n', label: 'Address', name: 'Open the address' }))
       const assistant = understanding({
         wording: { kind: 'wording', stepId: 's1', name: 'Begin a new office', text: 'Click New to begin.' },

@@ -87,6 +87,21 @@ export class StudioWindow {
     )
   }
 
+  /**
+   * Presses what only shows for a while, such as an entry of a menu. Studio can draw anew at any moment, and it is
+   * gone then. So it is brought up again, rather than waited for.
+   */
+  protected async pressFleeting(what: string, bringUp: () => Promise<Locator>): Promise<void> {
+    await this.control.hold()
+    await this.until(what, async () => {
+      const entry = await bringUp()
+      return entry.click({ timeout: 1_500 }).then(
+        () => true,
+        () => false,
+      )
+    })
+  }
+
   /** Bringing a window to the front would take it from a person who is at work in another. */
   protected async bringToFront(page: Page): Promise<void> {
     await this.control.hold()

@@ -2,7 +2,6 @@ import type { Frame, Locator } from 'playwright'
 import { ONE_PRESS } from '../core/control.js'
 import type { Highlight } from '../core/settings.js'
 import { squash } from '../core/text.js'
-import { poll } from '../core/wait.js'
 import { Drawing } from './drawing.js'
 import { BROKEN_STEP, MARKERS, PREVIEW_KEYS } from './markers.js'
 
@@ -23,14 +22,13 @@ export class Playback extends Drawing {
     await this.stopPreview()
     await this.forgetOldPreview()
     const draft = this.at(MARKERS.workflow.previewDraft)
-    await this.until('the preview menu is open', async () => {
-      if (await draft.isVisible()) return true
-      await this.shown(MARKERS.workflow.preview)
-        .click({ timeout: 2_000 })
-        .catch(() => undefined)
-      return Boolean(await poll(() => draft.isVisible(), { timeout: 1_500, signal: this.signal }))
+    await this.pressFleeting('the preview menu is open', async () => {
+      if (!(await draft.isVisible()))
+        await this.shown(MARKERS.workflow.preview)
+          .click({ timeout: 2_000 })
+          .catch(() => undefined)
+      return draft
     })
-    await draft.click({ timeout: this.timing.action })
     await this.until('the preview has started', () => this.isShown(MARKERS.workflow.previewStop))
     await this.bringToFront(this.hostPage)
   }
