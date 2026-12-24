@@ -2,6 +2,8 @@ import { z } from 'zod'
 import {
   DraftStepSchema,
   isDrawn,
+  MAX_BALLOON_TEXT,
+  MAX_STEP_NAME,
   PlanSchema,
   type DraftStep,
   type Plan,
@@ -15,7 +17,7 @@ import {
   type SettingName,
   type Settings,
 } from '../core/settings.js'
-import { normalise } from '../core/text.js'
+import { clip, normalise } from '../core/text.js'
 import { AuthoringError, TRIGGERS, type ElementInfo, type Trigger } from '../core/types.js'
 import { UnusableAnswer, type AiProvider, type Question, type Usage } from './provider.js'
 
@@ -41,12 +43,17 @@ export type Choice = z.infer<typeof ChoiceSchema>
 const ExtraSchema = z.object({ stepId: z.string(), setting: z.enum(SETTING_NAMES), value: z.string() })
 type Extra = z.infer<typeof ExtraSchema>
 
+/** Too long a name is cut. To ask for a whole plan again because of it takes minutes and may not help. */
+const LooseStepSchema = DraftStepSchema.extend({
+  name: z.string().min(1).describe(`At most ${MAX_STEP_NAME} characters.`),
+  text: z.string().min(1).describe(`At most ${MAX_BALLOON_TEXT} characters.`),
+})
 const DraftSchema = PlanSchema.omit({ basis: true }).extend({
-  steps: z.array(DraftStepSchema).min(1),
+  steps: z.array(LooseStepSchema).min(1),
   extras: z.array(ExtraSchema),
 })
 const OutlineSchema = DraftSchema.extend({
-  steps: z.array(DraftStepSchema.extend({ proposedData: z.string().nullable() })).min(1),
+  steps: z.array(LooseStepSchema.extend({ proposedData: z.string().nullable() })).min(1),
 })
 
 /** What a person's typed correction means. It has no form for anything a correction may not do. */
@@ -235,7 +242,11 @@ const describe = (info: ElementInfo, number: number): string =>
  * rule or of content only counts when it is in the text. The rest is asked, never guessed.
  */
 function planFrom(
-  draft: { steps: Array<Partial<PlanStep>>; questions: string[]; extras: Extra[] },
+  draft: {
+    steps: Array<Partial<PlanStep> & Pick<PlanStep, 'name' | 'text'>>
+    questions: string[]
+    extras: Extra[]
+  },
   text: string,
   style: Partial<Settings>,
   basis: Plan['basis'],
@@ -244,7 +255,12 @@ function planFrom(
   const usual = { ...STUDIO_DEFAULTS, ...style }
   const plan = PlanSchema.parse({
     ...rest,
-    steps: draft.steps.map(step => ({ ...step, settings: usual })),
+    steps: draft.steps.map(step => ({
+      ...step,
+      name: clip(step.name, MAX_STEP_NAME),
+      text: clip(step.text, MAX_BALLOON_TEXT),
+      settings: usual,
+    })),
     basis,
   })
   const given = normalise(text)
@@ -269,7 +285,8 @@ export function createAssistant(
   /** How every step looks unless the text says otherwise. */
   style: Partial<Settings> = {},
 ): Assistant {
-  const ask = async <T>(question: Question<T>): Promise<T> => {
+  const ask = async <T>(asked: Question<T>): Promise<T> => {
+    let question = asked
     for (let attempt = 0; ; attempt++) {
       const started = Date.now()
       try {
@@ -287,6 +304,9 @@ export function createAssistant(
       } catch (error) {
         if (!(error instanceof UnusableAnswer)) throw error
         if (attempt === 1) throw new AuthoringError(error.message, 'Try again, or use a stronger model.')
+        // The same question again would often get the same answer.
+        const { prompt } = asked
+        question = { ...asked, prompt: `${prompt}\n\nYour last answer could not be used. ${error.message}` }
       }
     }
   }
@@ -308,7 +328,7 @@ export function createAssistant(
     const answer = await ask({
       name,
       system,
-      prompt: `Step:\n${wanted.filter(Boolean).join('\n')}\n\nScreen: ${screen || 'no title'}\n\nControls:\n${candidates.map((info, index) => describe(info, index + 1)).join('\n')}`,
+      prompt: `Step:\n${wanted.filter(Boolean).join('\n')}\n\nScreen: ${screen || 'not known'}\n\nControls:\n${candidates.map((info, index) => describe(info, index + 1)).join('\n')}`,
       schema: ChoiceSchema,
     })
     const inRange = answer.choice !== null && answer.choice >= 1 && answer.choice <= candidates.length

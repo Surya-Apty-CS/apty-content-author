@@ -312,3 +312,26 @@ it('lets a person set how a step looks, and add a message and a branch', async (
     await panel.close()
   }
 })
+
+it('keeps changes to the plan that were not sent yet when the page is loaded again', async () => {
+  const panel = await startPanel()
+  const page = await browser.newPage()
+  try {
+    void panel.approve({ workflowName: 'W', questions: [], steps: [planStep()] }, 'Click New').catch(() => 0)
+    await page.goto(panel.url)
+    const name = page.getByLabel('Workflow name')
+    await name.fill('A better name')
+    // Something else that happens is no reason to forget it either.
+    panel.tell('Something else')
+    await page.reload()
+    await expect.poll(() => name.inputValue()).toBe('A better name')
+    // A plan that is really another one wins.
+    void panel
+      .approve({ workflowName: 'Other', questions: [], steps: [planStep()] }, 'Click New')
+      .catch(() => 0)
+    await expect.poll(() => name.inputValue()).toBe('Other')
+  } finally {
+    await page.close()
+    await panel.close()
+  }
+})

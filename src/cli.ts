@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
@@ -10,7 +10,7 @@ import { AppDriver, DEFAULT_TIMING } from './app/driver.js'
 import { streamPicture } from './app/picture.js'
 import { startSession } from './browser/session.js'
 import { lastingProblems } from './checker/selection.js'
-import { loadConfig, type Config } from './core/config.js'
+import { loadConfig, readJson, type Config } from './core/config.js'
 import { Ledger } from './core/ledger.js'
 import { PlanSchema, type Plan } from './core/plan.js'
 import { withStyle } from './core/settings.js'
@@ -21,7 +21,7 @@ import { Conversation } from './orchestrator/corrections.js'
 import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
 import { startPanel, type Panel, type Request } from './panel/server.js'
-import { buildReport, headline, renderHtml, writeReport } from './report/report.js'
+import { buildReport, headline, renderHtml, TOOL_VERSION, writeReport } from './report/report.js'
 
 const HELP = `apty-author: turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
 
@@ -39,6 +39,7 @@ const HELP = `apty-author: turns a procedure or a wish into a checked draft work
   --config <file>   Settings file (default: author.config.json)
   --speed <speed>   watch, normal or fast (default: "live.speed" in the settings)
   --no-open         Do not open the panel in your browser
+  --version         Show the version
 `
 
 const EXAMPLE = {
@@ -55,6 +56,27 @@ const EXAMPLE = {
 }
 
 const print = (text: string): void => void process.stdout.write(`${text}\n`)
+
+function printError(error: unknown): void {
+  if (error instanceof StoppedError) print('Stopped.')
+  else if (error instanceof AuthoringError) print([error.message, error.advice].filter(Boolean).join('\n'))
+  else print(error instanceof Error ? (error.stack ?? error.message) : String(error))
+  process.exitCode = 1
+}
+
+/** Ctrl+C is an answer, too: whoever presses it here wants to be done. */
+async function pressEnter(text: string): Promise<void> {
+  if (!process.stdin.isTTY) return
+  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    await Promise.race([
+      terminal.question(text),
+      new Promise<void>(resolve => terminal.once('SIGINT', resolve)),
+    ])
+  } finally {
+    terminal.close()
+  }
+}
 
 function openInBrowser(url: string): void {
   const [command, args] =
@@ -76,24 +98,37 @@ async function withPanel(
   const { speed, pointer } = config.live
   const panel = await startPanel({ speed, drawsPointer: pointer === 'panel' })
   print(`Panel: ${panel.url}`)
+  if (config.ai.baseUrl) print(`The AI is asked at ${new URL(config.ai.baseUrl).host}.`)
   if (open) openInBrowser(panel.openingUrl)
+  // Like the Stop button: what is under way is finished first, because it can be a save in Studio.
+  const onInterrupt = (): void => {
+    if (panel.signal.aborted) process.exit(130)
+    print('Stopping. Press Ctrl+C once more to end at once.')
+    panel.control.stop()
+  }
+  process.on('SIGINT', onInterrupt)
   try {
     await work(panel)
   } catch (caught) {
     const error = panel.signal.aborted ? new StoppedError() : caught
+    printError(error)
     panel.fail(error instanceof Error ? error.message : String(error))
-    throw error
   } finally {
-    const terminal = createInterface({ input: process.stdin, output: process.stdout })
-    if (process.stdin.isTTY) await terminal.question('Press Enter to close the panel. ')
-    terminal.close()
+    await pressEnter('Press Enter to close the panel. ')
+    process.off('SIGINT', onInterrupt)
     await panel.close()
   }
 }
 
 async function build(config: Config, panel: Panel, ledger: Ledger, resume: boolean): Promise<void> {
+  // Said now, because nobody knows what may still go wrong.
+  print(`Run ${ledger.runId}. If it ends early, go on with: apty-author resume ${ledger.runId}`)
   const provider = createProvider(config.ai)
-  const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
+  const session = await startSession({
+    ...config.browser,
+    extensionPath: config.studio.extensionPath,
+    survivesInterrupt: true,
+  })
   try {
     const assistant = createAssistant(provider, panel.signal, call => ledger.recordAi(call), config.steps)
     const conversation = new Conversation(panel.control, () => assistant)
@@ -124,14 +159,19 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
     if (result.status !== 'finished') print(`Go on later with: apty-author resume ${ledger.runId}`)
     if (result.status !== 'finished' || report.counts['NEEDS YOU'] > 0) process.exitCode = 1
     // The browser stays until the panel is closed, so that the draft can be looked at in Studio.
-    if (process.stdin.isTTY) {
-      const terminal = createInterface({ input: process.stdin, output: process.stdout })
-      await terminal.question('Press Enter to close the browser. ')
-      terminal.close()
-    }
+    await pressEnter('Press Enter to close the browser. ')
   } finally {
     await session.close()
   }
+}
+
+function readPlan(path: string, config: Config): Plan {
+  const raw = readJson(path) as Plan | null
+  const isList = Array.isArray(raw?.steps) && raw.steps.every(step => typeof step === 'object' && step)
+  const parsed = PlanSchema.safeParse(isList ? withStyle(raw!, config.steps) : raw)
+  if (parsed.success) return parsed.data
+  const problems = parsed.error.issues.map(issue => `  ${issue.path.join('.') || 'file'}: ${issue.message}`)
+  throw new AuthoringError(`The plan file has problems:\n${problems.join('\n')}`)
 }
 
 async function run(
@@ -148,8 +188,7 @@ async function run(
     panel.planning({ basis, text })
     const calls: AiCallRecord[] = []
     let plan: Plan
-    if (planPath)
-      plan = PlanSchema.parse(withStyle(JSON.parse(readFileSync(planPath, 'utf8')) as Plan, config.steps))
+    if (planPath) plan = readPlan(planPath, config)
     else {
       const assistant = createAssistant(
         createProvider(config.ai),
@@ -208,7 +247,11 @@ async function doctor(config: Config): Promise<void> {
 
 /** Finds out before a run whether this version of Studio still has everything the tool works with. */
 async function doctorLive(config: Config): Promise<void> {
-  const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
+  const session = await startSession({
+    ...config.browser,
+    extensionPath: config.studio.extensionPath,
+    survivesInterrupt: true,
+  })
   const stopper = new AbortController()
   process.once('SIGINT', () => stopper.abort())
   const terminal = createInterface({ input: process.stdin, output: process.stdout })
@@ -299,9 +342,11 @@ async function main(): Promise<void> {
       live: { type: 'boolean', default: false },
       'no-open': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
+      version: { type: 'boolean', default: false },
     },
   })
   const [command, argument] = positionals
+  if (values.version) return print(TOOL_VERSION)
   if (values.help || !command) return print(HELP)
   const path = resolve(values.config)
   if (command === 'init') {
@@ -349,9 +394,4 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  if (error instanceof StoppedError) print('Stopped.')
-  else if (error instanceof AuthoringError) print([error.message, error.advice].filter(Boolean).join('\n'))
-  else print(error instanceof Error ? (error.stack ?? error.message) : String(error))
-  process.exitCode = 1
-})
+main().catch(printError)

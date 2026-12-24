@@ -17,7 +17,7 @@ const ACTIONS = [
   'message',
 ] as const satisfies readonly ActionKind[]
 
-const KINDS = [
+export const KINDS = [
   'button',
   'link',
   'menu-item',

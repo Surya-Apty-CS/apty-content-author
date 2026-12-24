@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import type { Plan } from '../core/plan.js'
@@ -20,7 +20,10 @@ export interface Report {
   steps: Array<{ name: string; label: string; record: StepRecord }>
 }
 
-export const TOOL_VERSION = '0.1.0'
+const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+  version: string
+}
+export const TOOL_VERSION = version
 
 export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Report {
   const counts: Record<Outcome, number> = { PASSED: 0, REPAIRED: 0, 'NEEDS YOU': 0 }
@@ -31,7 +34,8 @@ export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Repo
   })
   for (const { record } of steps) counts[record.outcome ?? 'NEEDS YOU']++
   const ai = ledger.entries().filter(entry => entry.type === 'ai')
-  return {
+  // The report is what people pass on.
+  return ledger.withoutSamples({
     runId: ledger.runId,
     workflowName: plan.workflowName,
     status: result.status,
@@ -48,7 +52,7 @@ export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Repo
     phases: phasesOf(ledger),
     versions: { node: process.version, tool: TOOL_VERSION, studio: result.studioVersion },
     steps,
-  }
+  })
 }
 
 function phasesOf(ledger: Ledger): Report['phases'] {

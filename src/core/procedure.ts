@@ -28,18 +28,49 @@ export async function readProcedure(path: string): Promise<string> {
   return procedureIn(path, data)
 }
 
+const TEXT_FORMS: Array<[mark: number[], name: string]> = [
+  [[0xff, 0xfe], 'utf-16le'],
+  [[0xfe, 0xff], 'utf-16be'],
+]
+
+/** Older programs save letters such as "é" in their own way. Read wrongly, no label with one would be found. */
+function readText(data: Uint8Array): string {
+  const form = TEXT_FORMS.find(([mark]) => mark.every((byte, index) => data[index] === byte))?.[1] ?? 'utf-8'
+  try {
+    return new TextDecoder(form, { fatal: true }).decode(data)
+  } catch {
+    throw new AuthoringError(
+      'Some letters in this file cannot be read.',
+      'Save it again with the encoding "UTF-8", or paste the text.',
+    )
+  }
+}
+
+async function readable(read: () => Promise<string>): Promise<string> {
+  try {
+    return await read()
+  } catch {
+    throw new AuthoringError(
+      'This file cannot be opened.',
+      'It may be damaged or have a password. Open it yourself and paste the text.',
+    )
+  }
+}
+
 /** The text of a procedure in a file. The name only says which kind of file it is. */
 export async function procedureIn(name: string, data: Buffer): Promise<string> {
   switch (extname(name).toLowerCase()) {
     case '.txt':
     case '.md':
-      return cleanProcedure(data.toString('utf8'))
+      return cleanProcedure(readText(data))
     case '.docx': {
       const { default: mammoth } = await import('mammoth')
-      return cleanProcedure((await mammoth.extractRawText({ buffer: data })).value)
+      return cleanProcedure(
+        await readable(async () => (await mammoth.extractRawText({ buffer: data })).value),
+      )
     }
     case '.pdf':
-      return cleanProcedure(await readPdf(new Uint8Array(data)))
+      return cleanProcedure(await readable(() => readPdf(new Uint8Array(data))))
     default:
       throw new AuthoringError('This kind of file cannot be read.', 'Use .txt, .md, .docx or .pdf.')
   }

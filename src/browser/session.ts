@@ -8,6 +8,8 @@ export interface BrowserOptions {
   /** Unpacked Studio 5.x extension. Null when it is already installed in the browser profile. */
   extensionPath: string | null
   headless: boolean
+  /** Set when Ctrl+C is dealt with elsewhere. Otherwise the browser closes at once, even while Studio saves. */
+  survivesInterrupt?: boolean
 }
 
 const POPUP = 'studio-popup.html'
@@ -43,6 +45,7 @@ export async function startSession(options: BrowserOptions): Promise<Session> {
     headless: options.headless,
     viewport: null,
     acceptDownloads: false,
+    handleSIGINT: !options.survivesInterrupt,
     ignoreDefaultArgs: options.extensionPath ? [] : ['--disable-extensions'],
     args: [
       ...extension,

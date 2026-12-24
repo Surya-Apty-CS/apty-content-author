@@ -1,3 +1,5 @@
+import { get, request } from 'node:http'
+import { connect } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { startPanel, type Panel, type PanelState } from '../../src/panel/server.js'
 import { planStep } from './make.js'
@@ -19,9 +21,18 @@ describe('panel', () => {
     panel = await startPanel()
     expect((await fetch(new URL('/', panel.url))).status).toBe(403)
     expect((await fetch(panel.url)).status).toBe(200)
-    expect(
-      (await fetch(panel.url.replace('127.0.0.1', 'localhost')).catch(() => ({ status: 403 }))).status,
-    ).toBe(403)
+    // Another site can point its own name at this computer. The browser then sends that name along.
+    const { port, pathname, search } = new URL(panel.url)
+    const status = await new Promise(resolve =>
+      get(
+        { host: '127.0.0.1', port, path: pathname + search, headers: { host: `evil.test:${port}` } },
+        answer => {
+          answer.resume()
+          resolve(answer.statusCode)
+        },
+      ),
+    )
+    expect(status).toBe(403)
   })
 
   it('can be opened once without its key', async () => {
@@ -147,6 +158,61 @@ describe('live panel', () => {
     expect(await (await next).text()).toBe('three')
     open.finish('Done', '')
     expect((await stateOf(open)).hasPicture).toBe(false)
+    // The browser stays open for a while, and goes on sending.
+    open.picture(Buffer.from('after the end'))
+    expect((await stateOf(open)).hasPicture).toBe(false)
+  })
+
+  it('tells only what has changed, once for everything that changed together', async () => {
+    const open = await running()
+    const url = new URL('/api/events', open.url)
+    url.search = new URL(open.url).search
+    const reader = (await fetch(url)).body!.getReader()
+    const next = async () =>
+      JSON.parse(new TextDecoder().decode((await reader.read()).value).replace(/^data: /, '')) as object
+    expect(Object.keys(await next())).toContain('procedure')
+    open.listener.phase('Saving')
+    open.tell('One')
+    open.tell('Two')
+    const told = await next()
+    expect(Object.keys(told).toSorted()).toEqual(['lines', 'phase'])
+    expect(told).toMatchObject({ phase: 'Saving', lines: [{ text: 'One' }, { text: 'Two' }] })
+    await reader.cancel()
+  })
+
+  it('does not pile up messages for a page that has stopped reading', async () => {
+    const open = await running()
+    const { hostname, port, search } = new URL(open.url)
+    const page = connect(Number(port), hostname)
+    try {
+      await new Promise<void>(resolve => page.once('connect', resolve))
+      page.write(`GET /api/events${search} HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\n\r\n`)
+      await new Promise(resolve => page.once('data', resolve))
+      page.pause()
+      const before = process.memoryUsage().rss
+      const long = 'x'.repeat(4_000)
+      for (let i = 0; i < 1_000; i++) {
+        open.tell(`${i} ${long}`)
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      // Every message holds 200 lines, which would come to 800 MB in all.
+      expect(process.memoryUsage().rss - before).toBeLessThan(300_000_000)
+    } finally {
+      page.destroy()
+    }
+  })
+
+  it('reads a letter that arrives in two parts', async () => {
+    panel = await startPanel()
+    const waiting = panel.request()
+    const url = new URL(panel.url)
+    url.pathname = '/api/procedure'
+    const body = Buffer.from(JSON.stringify({ text: '1. Klicken Sie auf Übernehmen' }))
+    const cut = body.indexOf(Buffer.from('Ü')) + 1
+    const sending = request(url, { method: 'POST' }, answer => answer.resume())
+    sending.write(body.subarray(0, cut))
+    setTimeout(() => sending.end(body.subarray(cut)), 100)
+    expect((await waiting).text).toBe('1. Klicken Sie auf Übernehmen')
   })
 
   it('reads a dropped file, and only the kinds it knows', async () => {

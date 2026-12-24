@@ -72,3 +72,22 @@ it('tells how long the work took, and with which Studio', () => {
   expect(report.phases).toEqual([{ phase: 'capture', times: 2, median: 900, longest: 900 }])
   expect(renderHtml(report)).toContain('Studio 5.0.1')
 })
+
+it('can be passed on: it holds no sample value', () => {
+  const ledger = Ledger.create(
+    mkdtempSync(join(tmpdir(), 'report-')),
+    { workflowName: 'W', questions: [], steps: [planStep({ action: 'type', sampleData: 'Example Bikes' })] },
+    'text',
+  )
+  const record = done('s1', { note: 'It has no choice named "Example Bikes".' })
+  const result = {
+    status: 'failed',
+    problem: 'No "Example Bikes" here.',
+    advice: null,
+    records: [record],
+    studioVersion: '5.0.1',
+    metrics: {},
+  }
+  const report = buildReport(ledger.plan, ledger, result as unknown as Parameters<typeof buildReport>[2])
+  expect(JSON.stringify(report) + renderHtml(report)).not.toContain('Example Bikes')
+})

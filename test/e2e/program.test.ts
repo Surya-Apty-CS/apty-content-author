@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -18,7 +18,8 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 async function runProgram(
   args: string[],
   reply: (prompt: string) => unknown,
-  person: (panel: Page) => Promise<void>,
+  person: (panel: Page, program: ChildProcess) => Promise<void>,
+  expected = 0,
 ) {
   const apps = await startFixtureApps()
   const folder = mkdtempSync(join(tmpdir(), 'program-'))
@@ -56,7 +57,11 @@ async function runProgram(
         baseUrl: `http://localhost:${(ai.address() as AddressInfo).port}`,
       },
       studio: { application: 'Test application', extensionPath: './studio' },
-      application: { startUrl: url, allowedHosts: [new URL(apps.outer).host], testSystem: true },
+      application: {
+        startUrl: url,
+        allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
+        testSystem: true,
+      },
       browser: { headless: true },
     }),
   )
@@ -79,10 +84,10 @@ async function runProgram(
   try {
     const page = await browser.newPage()
     await page.goto(await address)
-    await person(page).catch(async (error: unknown) => {
+    await person(page, program).catch(async (error: unknown) => {
       throw new Error(`${output}\n${await page.locator('body').innerText()}`, { cause: error })
     })
-    expect({ code: await ended, output }).toMatchObject({ code: 0 })
+    expect({ code: await ended, output }).toMatchObject({ code: expected })
 
     const [run] = readdirSync(join(folder, 'runs'))
     const read = (file: string) => readFileSync(join(folder, 'runs', run!, file), 'utf8')
@@ -180,6 +185,32 @@ it.concurrent(
     const names = readStoredWorkflow(drafts[0])!.steps.map(({ name }) => name)
     expect(names).toHaveLength(2)
     expect(names[1]).toBe('Open the master data folder')
+  },
+  120_000,
+)
+
+it.concurrent(
+  'ends in order on Ctrl+C, with a report and the way to go on',
+  async () => {
+    const plan = {
+      workflowName: 'Interrupted',
+      questions: [],
+      extras: [],
+      steps: [step({ id: 's1', label: 'Common', source: 'Click Common' })],
+    }
+    const { output, report } = await runProgram(
+      ['steps.md'],
+      () => plan,
+      async (panel, program) => {
+        await panel.getByRole('button', { name: 'Approve and start' }).click()
+        await panel.getByText('Looking for "Common"').first().waitFor({ timeout: 60_000 })
+        program.kill('SIGINT')
+      },
+      1,
+    )
+    expect(output).toContain('Stopping.')
+    expect(output).toContain(`Go on later with: apty-author resume ${report.runId}`)
+    expect(report.status).toBe('stopped')
   },
   120_000,
 )

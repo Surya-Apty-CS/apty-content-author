@@ -108,8 +108,10 @@ const asset = (name: string): Buffer => readFileSync(new URL(`assets/${name}`, i
 
 async function readBody(request: IncomingMessage): Promise<unknown> {
   let text = ''
+  // Decoded as one stream: a letter can be cut in two between chunks.
+  request.setEncoding('utf8')
   for await (const chunk of request) {
-    text += String(chunk)
+    text += chunk as string
     if (text.length > MAX_BODY) throw new AuthoringError('That is too long.')
   }
   try {
@@ -152,7 +154,8 @@ export async function startPanel({
   const opening = ticket
   const expiry = setTimeout(() => (ticket = null), 60_000)
   expiry.unref()
-  const watchers = new Set<ServerResponse>()
+  /** Who watches, and what has changed since they were told last. */
+  const watchers = new Map<ServerResponse, Set<keyof PanelState>>()
   const state: PanelState = {
     stage: 'procedure',
     basis: 'procedure',
@@ -179,10 +182,30 @@ export async function startPanel({
   let giveRequest: ((request: Request) => void) | null = null
   let givePlan: ((plan: Plan) => void) | null = null
 
-  const change = (changes: Partial<PanelState> = {}): void => {
+  /** A page that does not read keeps its place, and is told the latest once it reads again. */
+  const update = (watcher: ServerResponse): void => {
+    const changed = watchers.get(watcher)
+    if (!changed || changed.size === 0 || watcher.writableNeedDrain) return
+    const parts = Object.fromEntries([...changed].map(part => [part, state[part]]))
+    changed.clear()
+    watcher.write(`data: ${JSON.stringify(parts)}\n\n`)
+  }
+  const updateAll = (): void => {
+    for (const watcher of watchers.keys()) update(watcher)
+  }
+
+  let isDue = false
+  const change = (changes: Partial<PanelState>): void => {
     Object.assign(state, changes)
-    const message = `data: ${JSON.stringify(state)}\n\n`
-    for (const watcher of watchers) watcher.write(message)
+    for (const changed of watchers.values())
+      for (const part of Object.keys(changes)) changed.add(part as keyof PanelState)
+    if (isDue) return
+    isDue = true
+    // One step of the run often changes several things at once.
+    setImmediate(() => {
+      isDue = false
+      updateAll()
+    })
   }
 
   let lineNumber = 0
@@ -292,8 +315,9 @@ export async function startPanel({
     }
     if (request.method === 'GET' && url.pathname === '/api/events') {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      response.write(`data: ${JSON.stringify(state)}\n\n`)
-      watchers.add(response)
+      watchers.set(response, new Set(Object.keys(state) as Array<keyof PanelState>))
+      response.on('drain', () => update(response))
+      update(response)
       request.on('close', () => watchers.delete(response))
       return
     }
@@ -363,6 +387,8 @@ export async function startPanel({
       change({ understands })
     },
     picture(jpeg) {
+      // The browser stays open for a while after the end, and goes on sending.
+      if (state.stage === 'done') return
       shot = { number: (shot?.number ?? 0) + 1, jpeg }
       for (const done of [...waitingForPicture]) done()
       if (!state.hasPicture) change({ hasPicture: true })
@@ -373,7 +399,8 @@ export async function startPanel({
       live(event) {
         if (event.type === 'pointer') {
           const message = `event: pointer\ndata: ${JSON.stringify(event)}\n\n`
-          if (drawsPointer) for (const watcher of watchers) watcher.write(message)
+          if (drawsPointer)
+            for (const watcher of watchers.keys()) if (!watcher.writableNeedDrain) watcher.write(message)
           return
         }
         const line = lineFor(event)
@@ -427,7 +454,8 @@ export async function startPanel({
     },
     close: () =>
       new Promise(resolve => {
-        for (const watcher of watchers) watcher.end()
+        updateAll()
+        for (const watcher of watchers.keys()) watcher.end()
         server.closeAllConnections()
         server.close(() => resolve())
       }),

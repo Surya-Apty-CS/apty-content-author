@@ -502,6 +502,11 @@ async function watchPicture() {
   const shot = at('shot')
   let after = 0
   while (latest.hasPicture) {
+    // Nobody looks at it, and the browser allows only a few open requests for all tabs together.
+    if (document.hidden) {
+      await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }))
+      continue
+    }
     const answer = await fetch(`/picture?key=${key}&after=${after}`).catch(() => null)
     if (!answer?.ok) break
     if (answer.status === 204) continue
@@ -550,12 +555,27 @@ function drawLive(state) {
   at('speed').value = state.speed
 }
 
+/** Changes to the plan that nobody has sent yet. They survive a reload, and go with this tab. */
+const keepDraft = () =>
+  sessionStorage.setItem('draft', JSON.stringify({ of: JSON.stringify(latest.plan), draft }))
+function draftOf(plan) {
+  const kept = JSON.parse(sessionStorage.getItem('draft') ?? 'null')
+  sessionStorage.removeItem('draft')
+  return kept?.of === JSON.stringify(plan) ? kept.draft : structuredClone(plan)
+}
+// The last thing a tab is told before it is closed, loaded again or put away by the browser.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && latest?.stage === 'plan') keepDraft()
+  else sessionStorage.removeItem('draft')
+})
+
 function draw(state, force = false) {
+  const isOtherPlan = !draft || state.plan !== latest?.plan
   latest = state
   const { stage, question, mode } = state
   const isLive = stage === 'running'
   const isNew = stage !== shownStage
-  if (stage === 'plan' && !force) draft = structuredClone(state.plan)
+  if (stage === 'plan' && !force && isOtherPlan) draft = draftOf(state.plan)
   at('live').hidden = !isLive
   main.hidden = isLive
   at('controls').hidden = !['running', 'planning'].includes(stage)
@@ -597,7 +617,8 @@ at('say').addEventListener('submit', async event => {
 })
 
 const events = new EventSource(`/api/events?key=${key}`)
-events.onmessage = event => draw(JSON.parse(event.data))
+// Only what has changed is sent. A new connection starts with all of it.
+events.onmessage = event => draw({ ...latest, ...JSON.parse(event.data) })
 events.addEventListener('pointer', event => {
   const { x, y } = JSON.parse(event.data)
   pointer ??= el('div', { className: 'pointer' })

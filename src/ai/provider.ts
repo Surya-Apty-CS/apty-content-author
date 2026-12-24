@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sleep } from '../core/wait.js'
 import { AuthoringError } from '../core/types.js'
 
 export interface Question<T> {
@@ -102,24 +103,49 @@ export interface Call {
 
 const RETRIED = new Set([408, 429, 500, 502, 503, 504, 529])
 
+/** With the code of what went wrong, because a proxy, a certificate and a wrong name need different help. */
+export function unreachable(error: unknown, provider: string): AuthoringError {
+  if (error instanceof Error && error.name === 'TimeoutError')
+    return new AuthoringError(
+      `${provider} took too long.`,
+      'Raise "ai.timeoutSeconds", or give less at once.',
+    )
+  let code = ''
+  for (let at = error; at instanceof Error && !code; at = at.cause)
+    if ('code' in at && typeof at.code === 'string') code = ` (${at.code})`
+  return new AuthoringError(
+    `${provider} cannot be reached${code}.`,
+    'Behind a company proxy, set HTTPS_PROXY and NODE_USE_ENV_PROXY=1.',
+  )
+}
+
 /** Provider error texts are not passed on: some repeat the request. */
 export async function callJson(call: Call): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
-    let response: Response | null = null
+    let response: Response | null
+    let text = ''
     try {
       response = await fetch(call.url, {
         method: call.body === undefined ? 'GET' : 'POST',
         headers: { 'content-type': 'application/json', ...call.headers },
         ...(call.body === undefined ? {} : { body: JSON.stringify(call.body) }),
+        // The key must not follow to another place.
+        redirect: 'error',
         signal: AbortSignal.any([call.signal, AbortSignal.timeout(call.timeout)]),
       })
-      if (response.ok) return await response.json()
+      if (response.ok) text = await response.text()
     } catch (error) {
       call.signal.throwIfAborted()
-      if (attempt >= 2) {
-        const late = error instanceof Error && error.name === 'TimeoutError'
+      response = null
+      if (attempt >= 2) throw unreachable(error, call.provider)
+    }
+    if (response?.ok) {
+      try {
+        return JSON.parse(text)
+      } catch {
         throw new AuthoringError(
-          late ? `${call.provider} took too long.` : `${call.provider} cannot be reached.`,
+          `What came back is not from ${call.provider}.`,
+          'Something in between may have answered, such as a sign-in page of your network. Check "ai.baseUrl", too.',
         )
       }
     }
@@ -127,8 +153,7 @@ export async function callJson(call: Call): Promise<unknown> {
       throw new HttpError(response.status, call.provider)
     }
     const wait = Number(response?.headers.get('retry-after')) * 1000 || 1_000 * 2 ** attempt
-    await new Promise(resolve => setTimeout(resolve, Math.min(wait, 20_000)))
-    call.signal.throwIfAborted()
+    await sleep(Math.min(wait, 20_000), call.signal)
   }
 }
 
