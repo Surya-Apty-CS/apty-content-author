@@ -22,6 +22,7 @@ import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
 import { startPanel, type Panel, type Request } from './panel/server.js'
 import { buildReport, headline, renderHtml, TOOL_VERSION, writeReport } from './report/report.js'
+import { withTerminal, type Terminal } from './terminal.js'
 
 const HELP = `apty-author: turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
 
@@ -246,15 +247,12 @@ async function doctor(config: Config): Promise<void> {
 }
 
 /** Finds out before a run whether this version of Studio still has everything the tool works with. */
-async function doctorLive(config: Config): Promise<void> {
+async function doctorLive(config: Config, { ask, signal }: Terminal): Promise<void> {
   const session = await startSession({
     ...config.browser,
     extensionPath: config.studio.extensionPath,
     survivesInterrupt: true,
   })
-  const stopper = new AbortController()
-  process.once('SIGINT', () => stopper.abort())
-  const terminal = createInterface({ input: process.stdin, output: process.stdout })
   try {
     const { studioVersion, sightings, problem, stoppedWrites } = await survey(
       config,
@@ -263,13 +261,11 @@ async function doctorLive(config: Config): Promise<void> {
         tell: print,
         ask: async ({ title, detail, options }) => {
           const list = options.map(({ label }, index) => `  ${index + 1}  ${label}`).join('\n')
-          const answer = process.stdin.isTTY
-            ? await terminal.question(`${title}\n${detail}\n${list}\n> `)
-            : ''
+          const answer = process.stdin.isTTY ? await ask(`${title}\n${detail}\n${list}\n> `) : ''
           return (options[Number(answer) - 1] ?? options.at(-1)!).id
         },
       },
-      stopper.signal,
+      signal,
     )
     const missing = sightings.filter(({ seen }) => !seen)
     for (const { place, what } of missing) print(`MISSING  ${place}: ${what}`)
@@ -280,29 +276,29 @@ async function doctorLive(config: Config): Promise<void> {
     )
     if (missing.length > 0 || problem || stoppedWrites > 0) process.exitCode = 1
   } finally {
-    terminal.close()
     await session.close()
   }
 }
 
 /** Read only: a person moves through the application, and each screen is described as the tool sees it. */
-async function inspect(config: Config): Promise<void> {
-  const session = await startSession({ ...config.browser, extensionPath: config.studio.extensionPath })
-  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+async function inspect(config: Config, { ask, signal }: Terminal): Promise<void> {
+  const session = await startSession({
+    ...config.browser,
+    extensionPath: config.studio.extensionPath,
+    survivesInterrupt: true,
+  })
   try {
     const page = await session.context.newPage()
     const app = new AppDriver(
       page,
       { profileId: config.application.profile, overrides: config.profiles, samples: [] },
       { ...DEFAULT_TIMING, settle: config.timing.settleSeconds * 1000 },
-      new AbortController().signal,
+      signal,
     )
     await app.start()
     await page.goto(config.application.startUrl)
     for (;;) {
-      const answer = await terminal.question(
-        'Go to a screen in the browser, then press Enter to list it (q to end): ',
-      )
+      const answer = await ask('Go to a screen in the browser, then press Enter to list it (q to end): ')
       if (answer.trim() === 'q') return
       await app.settle()
       const { frames } = await app.screen()
@@ -328,7 +324,6 @@ async function inspect(config: Config): Promise<void> {
       }
     }
   } finally {
-    terminal.close()
     await session.close()
   }
 }
@@ -365,7 +360,7 @@ async function main(): Promise<void> {
   const open = !values['no-open']
   switch (command) {
     case 'doctor':
-      return values.live ? doctorLive(config) : doctor(config)
+      return values.live ? withTerminal(terminal => doctorLive(config, terminal)) : doctor(config)
     case 'models':
       return print((await createProvider(config.ai).models(AbortSignal.timeout(60_000))).join('\n'))
     case 'run':
@@ -390,7 +385,7 @@ async function main(): Promise<void> {
       })
     }
     case 'inspect':
-      return inspect(config)
+      return withTerminal(terminal => inspect(config, terminal))
     default:
       throw new AuthoringError(`There is no command "${command}".`, 'Run "apty-author --help".')
   }
