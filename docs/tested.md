@@ -24,6 +24,7 @@ purpose: it picks poor selectors and drops the first pick.
 - A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
+- A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
 - Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
   draft; Ctrl+C in the middle of a run
@@ -108,7 +109,7 @@ reads the list of applications.
 Go on only when a point is fine.
 
 1. `doctor` is green.
-2. `doctor --live` finds everything. If it names something, that version of Studio differs. Its names are in
+2. `doctor --live` names the right type for the application, such as `INFOR_LN`, and finds everything. If it names something, that version of Studio differs. Its names are in
    `src/studio/markers.ts`.
 3. `inspect` lists the LN menu and form with `ok`.
 4. Run a short procedure without Save, with `--speed watch`. Studio attaches to the application tab, and captured steps

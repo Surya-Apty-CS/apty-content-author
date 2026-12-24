@@ -97,23 +97,24 @@ What starts by itself isn't tested either, because the preview is started by han
 
 ## Situations it handles
 
-| Situation                                                       | What happens                                                 |
-| --------------------------------------------------------------- | ------------------------------------------------------------ |
-| Frames in frames, framesets, frames of other sites              | Each frame is read; the frame path is part of the checks     |
-| Open shadow roots, nested                                       | Read and captured through every level                        |
-| Closed shadow roots                                             | **NEEDS YOU**: Apty's player cannot reach into them          |
-| IDs that change on each visit                                   | Never used. The steady part is used where a profile knows it |
-| Addresses that do not change with the screen (LN)               | Screens are told apart by session code, title and content    |
-| Menus that only exist while open or hovered                     | Captured while they are held open                            |
-| Long lists that draw only visible rows                          | Scrolled until the row is there                              |
-| Hidden copies of a screen                                       | Told apart from the visible one                              |
-| Two controls with one name, or a grid filter named like a field | Told apart by section, path and kind; otherwise asked        |
-| Unexpected dialogs and new tabs                                 | Reported, and never confirmed for you                        |
-| The application open in two tabs                                | You are asked before the other one is closed                 |
-| A rule or content that is not in Studio                         | You are asked: make it now, do without it, or stop           |
-| A preview ended by another window or tab                        | Played again from the start, twice at most                   |
-| Screens that are only drawn, with no elements                   | **NEEDS YOU**: there is nothing a selector could name        |
-| Studio dropping the first pick, or a session that ends          | Tried again, or you are asked to sign in                     |
+| Situation                                                       | What happens                                                                               |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Frames in frames, framesets, frames of other sites              | Each frame is read; the frame path is part of the checks                                   |
+| Open shadow roots, nested                                       | Read and captured through every level                                                      |
+| Closed shadow roots                                             | **NEEDS YOU**: Apty's player cannot reach into them                                        |
+| IDs that change on each visit                                   | Never used. The steady part is used where a profile knows it                               |
+| Addresses that do not change with the screen (LN)               | Screens are told apart by session code, title and content                                  |
+| Menus that only exist while open or hovered                     | Captured while they are held open                                                          |
+| Long lists that draw only visible rows                          | Scrolled until the row is there                                                            |
+| Hidden copies of a screen                                       | Told apart from the visible one                                                            |
+| Two controls with one name, or a grid filter named like a field | Told apart by section, path and kind; otherwise asked                                      |
+| Unexpected dialogs and new tabs                                 | Reported, and never confirmed for you                                                      |
+| The application open in two tabs                                | You are asked before the other one is closed                                               |
+| A portal that opens without the application                     | You are asked to open it. The way back for the preview is remembered if the portal has one |
+| A rule or content that is not in Studio                         | You are asked: make it now, do without it, or stop                                         |
+| A preview ended by another window or tab                        | Played again from the start, twice at most                                                 |
+| Screens that are only drawn, with no elements                   | **NEEDS YOU**: there is nothing a selector could name                                      |
+| Studio dropping the first pick, or a session that ends          | Tried again, or you are asked to sign in                                                   |
 
 ## Safety
 

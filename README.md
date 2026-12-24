@@ -34,6 +34,10 @@ Fill in `author.config.json`:
 | `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses, also inside its frames. Nothing is done on any other |
 | `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                                                  |
 
+All Infor applications are reached through one portal and share its address. The tool goes by the application's type in
+Apty (Infor LN, Infor M3 and so on) and by what is on the screen, and asks you to open the application if it is not there yet. So
+set the type in Apty Admin.
+
 These may be left out:
 
 | Setting                 | Default    | Meaning                                                                                                               |
