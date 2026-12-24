@@ -76,20 +76,27 @@ describe('what a person does not see', () => {
   const SEEN = 'Click New'
   const words = (text: string, properties = '') => `<w:r><w:rPr>${properties}</w:rPr><w:t>${text}</w:t></w:r>`
 
-  it('is left out in Word, whether the words or their style say so', async () => {
-    const styles = `<w:styles ${W}><w:style w:styleId="Off"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>`
-    const body = `<w:p>${words(SEEN)}${words(' secret', '<w:vanish/>')}${words(' secret', '<w:rStyle w:val="Off"/>')}${words(' first', '<w:rStyle w:val="Off"/><w:vanish w:val="0"/>')}</w:p>`
-    expect((await read('a.docx', word(body, { 'word/styles.xml': styles }))).trim()).toBe(`${SEEN} first`)
+  it('is left out in Word, whether the words, their style or one it is built on say so', async () => {
+    const style = (id: string, basedOn: string, properties = '') =>
+      `<w:style w:styleId="${id}"><w:basedOn w:val="${basedOn}"/><w:rPr>${properties}</w:rPr></w:style>`
+    const styles = `<w:styles ${W}>${style('Off', 'Loop', '<w:vanish/>')}${style('Child', 'Off')}${style('Loop', 'Round')}${style('Round', 'Loop')}</w:styles>`
+    const box = `<w:r><w:pict><w:txbxContent><w:p>${words('in a box', '<w:vanish/>')}</w:p></w:txbxContent></w:pict></w:r>`
+    const body = `<w:p>${words(SEEN)}${words(' secret', '<w:vanish/>')}${words(' secret', '<w:rStyle w:val="Child"/>')}${words(' first', '<w:rStyle w:val="Off"/><w:vanish w:val="0"/>')}${words('.', '<w:rStyle w:val="Loop"/>')}${box}</w:p>
+      <w:p><w:pPr><w:pStyle w:val="Child"/></w:pPr>${words('secret')}</w:p>`
+    expect((await read('a.docx', word(body, { 'word/styles.xml': styles }))).trim()).toBe(`${SEEN} first.`)
   })
 
   it('is left out in rich text', async () => {
-    const rtf = String.raw`{\rtf1 Click {\v secret}New\v  secret\v0 \par {\deleted old }Save}`
+    const rtf = String.raw`{\rtf1 Click {\v secret}New\v  secret\v0 \par {\deleted old\v0  }Save}`
     expect(await read('a.rtf', rtf)).toBe('Click New\nSave')
   })
 
   it('is left out in the files of LibreOffice', async () => {
-    const content = `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:name="off"><style:text-properties text:display="none"/></style:style><office:body><office:text><text:p>Click <text:span text:style-name="off">secret </text:span>New</text:p></office:text></office:body></office:document-content>`
-    const file = zip({ mimetype: 'application/vnd.oasis.opendocument.text', 'content.xml': content })
+    const content = `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:name="child" style:parent-style-name="off"/><office:body><office:text><text:p>Click <text:span text:style-name="child">secret </text:span>New</text:p></office:text></office:body></office:document-content>`
+    const styles =
+      '<office:document-styles xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:name="off"><style:text-properties text:display="none"/></style:style></office:document-styles>'
+    const mimetype = 'application/vnd.oasis.opendocument.text'
+    const file = zip({ mimetype, 'content.xml': content, 'styles.xml': styles })
     expect(await read('a.odt', file)).toBe(SEEN)
   })
 })
@@ -99,6 +106,9 @@ describe('Excel', () => {
     const strings = `<si><t>${'x'.repeat(50_000)}</t></si>`
     const rows = '<row><c t="s"><v>0</v></c></row>'.repeat(100)
     await expect(read('a.xlsx', workbook([{ name: 'S', rows }], { strings }))).rejects.toThrow('too large')
+    const few = rows.slice(0, rows.length / 10)
+    const sheets = Array.from({ length: 10 }, (_, at) => ({ name: `S${at}`, rows: few }))
+    await expect(read('a.xlsx', workbook(sheets, { strings }))).rejects.toThrow('too large')
   })
 
   it('reads each sheet a person sees, with its name, and leaves out what is hidden', async () => {

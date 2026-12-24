@@ -2,8 +2,18 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { posix } from 'node:path'
 import { AuthoringError } from '../core/types.js'
 import { readSheet, styleOf } from './cells.js'
-import { tableLines } from './lines.js'
-import { allOf, attribute, childrenOf, firstOf, nameOf, parseXml, type Element } from './xml.js'
+import { counter, tableLines } from './lines.js'
+import {
+  allOf,
+  attribute,
+  childOf,
+  childrenOf,
+  firstOf,
+  inherited,
+  nameOf,
+  parseXml,
+  type Element,
+} from './xml.js'
 
 /** Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one. */
 const MOST_UNPACKED = 100_000_000
@@ -63,9 +73,10 @@ export function textOfWorkbook(parts: Parts): string {
   const sheets = allOf(workbook, 'sheet').filter(
     sheet => (attribute(sheet, 'state') ?? 'visible') === 'visible',
   )
+  const count = counter()
   const texts = sheets.flatMap(sheet => {
     const content = partOf(parts, links.get(linkId(sheet)) ?? '')
-    const lines = content ? tableLines(readSheet(content, shared, style)) : []
+    const lines = content ? tableLines(readSheet(content, shared, style)).map(count) : []
     return lines.length > 0 ? [`# ${attribute(sheet, 'name') ?? 'Sheet'}\n${lines.join('\n')}`] : []
   })
   return texts.join('\n\n')
@@ -107,10 +118,13 @@ export function textOfSlides(parts: Parts): string {
   const slides = allOf(partOf(parts, path)!, 'sldId').map(slide =>
     partOf(parts, links.get(linkId(slide)) ?? ''),
   )
+  const count = counter()
   return slides
     .flatMap((slide, index) => {
       if (!slide || attribute(slide, 'show') === '0') return []
-      const lines = slideLines(slide).filter(line => line.trim())
+      const lines = slideLines(slide)
+        .filter(line => line.trim())
+        .map(count)
       return lines.length > 0 ? [`# Slide ${index + 1}\n${lines.join('\n')}`] : []
     })
     .join('\n\n')
@@ -120,7 +134,7 @@ const MOST_REPEATS = 200
 const repeats = (element: Element, of: 'columns' | 'rows'): number =>
   Number(attribute(element, `number-${of}-repeated`) ?? 1)
 
-const openText = (element: Element, hidden: ReadonlySet<string | null>): string => {
+const openText = (element: Element, hidden: ReadonlySet<string>): string => {
   let text = ''
   for (let node = element.firstChild; node; node = node.nextSibling) {
     if (node.nodeType === 3) text += (node.nodeValue ?? '').replace(/\s+/g, ' ')
@@ -136,21 +150,33 @@ const openText = (element: Element, hidden: ReadonlySet<string | null>): string 
   return text
 }
 
-/** Sheets, slides and words that are not shown. LibreOffice says so in their style. */
-const hiddenStyles = (content: Element): Set<string | null> =>
-  new Set(
-    allOf(content, 'style')
-      .filter(style =>
-        childrenOf(style).some(
-          properties =>
-            (nameOf(properties) === 'table-properties' && attribute(properties, 'display') === 'false') ||
-            (nameOf(properties) === 'text-properties' && attribute(properties, 'display') === 'none') ||
-            (nameOf(properties) === 'drawing-page-properties' &&
-              attribute(properties, 'visibility') === 'hidden'),
-        ),
-      )
-      .map(style => attribute(style, 'name')),
+/** Where a style says whether something is shown, and with which word it hides it. */
+const SHOWN_BY: ReadonlyArray<[properties: string, attribute: string, hides: string]> = [
+  ['table-properties', 'display', 'false'],
+  ['drawing-page-properties', 'visibility', 'hidden'],
+  ['text-properties', 'display', 'none'],
+]
+
+/** The styles of sheets, slides and words that are not shown, by their names. */
+function hiddenStyles(roots: Array<Element | null>): Set<string> {
+  const styles = new Map(
+    roots
+      .flatMap(root => (root ? allOf(root, 'style') : []))
+      .map(style => {
+        const said = SHOWN_BY.flatMap(([properties, name, hides]) => {
+          const value = childOf(style, properties)
+          const word = value && attribute(value, name)
+          return word ? [word === hides] : []
+        })
+        const isHidden = said.length > 0 ? said.includes(true) : null
+        return [
+          attribute(style, 'name') ?? '',
+          { parent: attribute(style, 'parent-style-name'), said: isHidden },
+        ]
+      }),
   )
+  return new Set([...styles.keys()].filter(name => inherited(styles, name)))
+}
 
 const isFolded = (element: Element): boolean =>
   ['collapse', 'filter'].includes(attribute(element, 'visibility') ?? '')
@@ -176,7 +202,8 @@ function openTable(table: Element, lines: (cell: Element) => string[]): string[]
 /** Text, sheets and slides of LibreOffice and others. */
 export function textOfOpenDocument(parts: Parts): string {
   const content = partOf(parts, 'content.xml')!
-  const hidden = hiddenStyles(content)
+  const hidden = hiddenStyles([partOf(parts, 'styles.xml'), content])
+  const count = counter()
   const isSheet = Boolean(firstOf(content, 'spreadsheet'))
 
   const linesOf = (element: Element, level = 0): string[] =>
@@ -194,7 +221,7 @@ export function textOfOpenDocument(parts: Parts): string {
         case 'list':
           return linesOf(child, level + 1)
         case 'table': {
-          const lines = openTable(child, cell => linesOf(cell))
+          const lines = openTable(child, cell => linesOf(cell)).map(count)
           return lines.length > 0 && isSheet ? [`# ${attribute(child, 'name') ?? 'Sheet'}`, ...lines] : lines
         }
         case 'tracked-changes':

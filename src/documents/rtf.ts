@@ -23,8 +23,9 @@ const SAID: Record<string, string> = {
 
 interface Group {
   isLeftOut: boolean
-  /** Hidden words, and ones that were taken out while changes are kept. */
   isHidden: boolean
+  /** Taken out by someone, and only still there because changes are kept. */
+  isDeleted: boolean
   /** How many characters stand in for a Unicode one, for old programs. */
   fallback: number
 }
@@ -36,11 +37,11 @@ export function textOfRtf(data: Uint8Array): string {
   const letters = decoderFor(page)
   const token = /\\([a-z]+)(-?\d+)? ?|\\'([0-9a-f]{2})|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)/gi
   const groups: Group[] = []
-  let group: Group = { isLeftOut: false, isHidden: false, fallback: 1 }
+  let group: Group = { isLeftOut: false, isHidden: false, isDeleted: false, fallback: 1 }
   let text = ''
   let skip = 0
   const add = (piece: string): void => {
-    if (!group.isLeftOut && !group.isHidden) text += piece
+    if (!group.isLeftOut && !group.isHidden && !group.isDeleted) text += piece
   }
   for (const [, word, number, hex, sign, brace, plain] of source.matchAll(token)) {
     if (brace === '{') {
@@ -59,8 +60,9 @@ export function textOfRtf(data: Uint8Array): string {
       add(String.fromCharCode((Number(number) + 65_536) % 65_536))
       skip = group.fallback
     } else if (word === 'uc') group.fallback = Number(number)
-    else if (word === 'v' || word === 'deleted') group.isHidden = number !== '0'
-    else if (word === 'plain') group.isHidden = false
+    else if (word === 'v') group.isHidden = number !== '0'
+    else if (word === 'deleted') group.isDeleted = number !== '0'
+    else if (word === 'plain') group.isHidden = group.isDeleted = false
     else if (word && LEFT_OUT.has(word)) group.isLeftOut = true
     else if (word) add(SAID[word] ?? '')
     // A group that starts with a star is for programs that know it, and never holds the document's own text.
