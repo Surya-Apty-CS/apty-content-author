@@ -33,23 +33,23 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
   return {
     id: 'anthropic',
     model,
-    async ask({ system, prompt, schema }, signal) {
+    async ask({ system, prompt, schema }, signal, onText) {
       // Only its schema: the SDK would read the answer itself, and repeat it in its error.
       const { type, schema: form } = zodOutputFormat(schema)
       try {
         // Received as it is written: a long plan takes minutes, and a silent connection does not last that long.
-        const reply = await client.messages
-          .stream(
-            {
-              model,
-              max_tokens: 32_000,
-              system,
-              messages: [{ role: 'user', content: prompt }],
-              output_config: { format: { type, schema: form } },
-            },
-            { signal },
-          )
-          .finalMessage()
+        const stream = client.messages.stream(
+          {
+            model,
+            max_tokens: 64_000,
+            system,
+            messages: [{ role: 'user', content: prompt }],
+            output_config: { format: { type, schema: form } },
+          },
+          { signal },
+        )
+        if (onText) stream.on('text', (_, soFar) => onText(soFar))
+        const reply = await stream.finalMessage()
         if (reply.stop_reason === 'refusal') {
           throw new AuthoringError(
             'The AI declined to answer.',

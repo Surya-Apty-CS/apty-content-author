@@ -23,7 +23,8 @@ export interface Answer<T> {
 export interface AiProvider {
   readonly id: string
   readonly model: string
-  ask<T>(question: Question<T>, signal: AbortSignal): Promise<Answer<T>>
+  /** `onText` gets the answer as far as it is written, from providers that send it while they write. */
+  ask<T>(question: Question<T>, signal: AbortSignal, onText?: (soFar: string) => void): Promise<Answer<T>>
   models(signal: AbortSignal): Promise<string[]>
 }
 

@@ -60,7 +60,11 @@ it.concurrent(
             }),
           ],
         }
-        const result = await bench.run(plan, { assistant, procedure: 'show the regions' })
+        const result = await bench.run(plan, {
+          assistant,
+          procedure: 'show the regions',
+          checksSteps: true,
+        })
         expect(result.problem).toBeNull()
         // The gate has the last word on what may be opened: only menus and tabs that are closed.
         expect(offered).toEqual([['Settings']])

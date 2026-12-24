@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
-import { createAssistant, type AiCallRecord } from './ai/assistant.js'
+import { createAssistant, type AiCallRecord, type Assistant } from './ai/assistant.js'
 import { createProvider } from './ai/index.js'
 import { AppDriver } from './app/driver.js'
 import { DEFAULT_TIMING } from './app/screen.js'
@@ -17,12 +17,14 @@ import { PlanSchema, type Plan } from './core/plan.js'
 import { withStyle } from './core/settings.js'
 import { SPEEDS } from './core/live.js'
 import { cleanWish, readProcedure } from './core/procedure.js'
-import { explainRules, withRules } from './core/rules.js'
+import { explainRules, NO_RULES, withRules, type HouseRules } from './core/rules.js'
 import { AuthoringError, StoppedError } from './core/types.js'
 import { DOCUMENTS } from './documents/index.js'
+import { connect } from './orchestrator/connect.js'
 import { Conversation } from './orchestrator/corrections.js'
 import { openRules } from './orchestrator/house-rules.js'
 import { nobody } from './orchestrator/human.js'
+import { Reading } from './orchestrator/reading.js'
 import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
 import { startPanel, type Panel } from './panel/server.js'
@@ -30,6 +32,7 @@ import type { Request } from './panel/state.js'
 import { renderHtml, writeReport } from './report/page.js'
 import { buildReport, headline, TOOL_VERSION } from './report/report.js'
 import { setUp } from './setup.js'
+import { StudioDriver } from './studio/driver.js'
 import { choose, withTerminal, type Terminal } from './terminal.js'
 
 const HELP = `Turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
@@ -38,10 +41,10 @@ const HELP = `Turns a procedure or a wish into a checked draft workflow in Apty 
   npm run author -- doctor                        Check the settings, the AI, the browser and Studio
   npm run author -- doctor --live                 Walk through Studio on your application, without saving
   npm run author -- models                        List the models your AI provider offers
-  npm run author -- run                           Upload a document in the panel, approve the plan, and watch
+  npm run author -- run                           Upload a document in the panel, and watch it being clicked and recorded
   npm run author -- run document.docx             The same with a document you name here
   npm run author -- run --wish "what to show"     The same from one sentence; steps are found on the way
-  npm run author -- run --plan plan.json document Build from a plan you have; you still approve it
+  npm run author -- run --plan plan.json document Build from a plan you have
   npm run author -- resume <run>                  Go on with a run that was stopped
   npm run author -- inspect                       List what can be read on each screen of the application
 
@@ -49,6 +52,7 @@ A document can be ${DOCUMENTS.join(', ')}.
 What should count for every step goes under "Your rules" in the panel.
 
   --config <file>   Settings file (default: author.config.json)
+  --check           Show the steps before the work begins, to look through and change them
   --speed <speed>   watch, normal or fast (default: "live.speed" in the settings)
   --no-open         Do not open the panel in your browser
   --version         Show the version
@@ -126,21 +130,63 @@ async function withPanel(
   } finally {
     await pressEnter('Press Enter to close the panel. ')
     process.off('SIGINT', onInterrupt)
+    // The AI can still be reading when Studio did not open.
+    panel.control.stop()
     await panel.close()
   }
 }
 
-async function build(config: Config, panel: Panel, ledger: Ledger, resume: boolean): Promise<void> {
-  // Said now, because nobody knows what may still go wrong.
-  print(`Run ${ledger.runId}. If it ends early, go on with: npm run author -- resume ${ledger.runId}`)
-  const provider = createProvider(config.ai)
+/** Keeps what the AI was asked until there is a run to note it in. */
+function openAiLog(): { record: (call: AiCallRecord) => void; keepIn: (ledger: Ledger) => void } {
+  const early: AiCallRecord[] = []
+  let ledger: Ledger | null = null
+  return {
+    record: call => (ledger ? ledger.recordAi(call) : void early.push(call)),
+    keepIn(given) {
+      ledger = given
+      for (const call of early.splice(0)) given.recordAi(call)
+    },
+  }
+}
+
+/** What a run starts from. With `reading`, more steps come while the first ones are made. */
+interface Task {
+  ledger: Ledger
+  reading?: Reading
+}
+
+interface BuildOptions {
+  assistant: Assistant
+  /** Goes on while Studio opens, so that nobody waits for one after the other. */
+  task: Promise<Task>
+  resume?: boolean
+  checksSteps?: boolean
+}
+
+async function build(
+  config: Config,
+  panel: Panel,
+  { assistant, task, resume = false, checksSteps = false }: BuildOptions,
+): Promise<void> {
+  // Whoever waits for it below hears of it. Until then it is nobody's fault that nobody does.
+  task.catch(() => undefined)
   const session = await startSession({
     ...config.browser,
     extensionPath: config.studio.extensionPath,
     survivesInterrupt: true,
   })
   try {
-    const assistant = createAssistant(provider, panel.signal, call => ledger.recordAi(call), config.steps)
+    const { signal, control } = panel
+    const connection = connect({ config, session, human: panel, signal, control }, StudioDriver)
+    // Without Studio there is no use in reading on.
+    const { ledger, reading } = await Promise.race([task, connection.then(() => task)])
+    const { listener } = panel
+    listener.plan?.(ledger.plan)
+    // The run shows its own plan as soon as it works on it.
+    reading?.watch(plan => listener.plan?.(plan))
+    void connection.then(() => reading?.watch(null)).catch(() => undefined)
+    // Said now, because nobody knows what may still go wrong.
+    print(`Run ${ledger.runId}. If it ends early, go on with: npm run author -- resume ${ledger.runId}`)
     const conversation = new Conversation(panel.control, () => assistant)
     panel.converse(text => conversation.say(text), true)
     const result = await runPlan({
@@ -148,8 +194,11 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
       ledger,
       procedure: ledger.procedure,
       session,
+      connection,
+      ...(reading ? { reading } : {}),
+      checksSteps,
       assistant,
-      control: panel.control,
+      control,
       conversation,
       speed: () => panel.speed(),
       onPage: async page => {
@@ -157,8 +206,8 @@ async function build(config: Config, panel: Panel, ledger: Ledger, resume: boole
         if (config.live.picture) await streamPicture(page, jpeg => panel.picture(jpeg)).catch(() => undefined)
       },
       human: panel,
-      listener: panel.listener,
-      signal: panel.signal,
+      listener,
+      signal,
       resume,
     })
     const report = buildReport(ledger.plan, ledger, result)
@@ -188,35 +237,72 @@ function readPlan(path: string, config: Config): Plan {
   throw new AuthoringError(`The plan file has problems:\n${problems.join('\n')}`)
 }
 
+/** How the AI turns a request into steps. */
+const drafter =
+  (assistant: Assistant, config: Config, { basis, text }: Omit<Request, 'check'>) =>
+  (rules: HouseRules, onPart?: (plan: Plan) => void): Promise<Plan> => {
+    const draft = (basis === 'wish' && assistant.outline) || assistant.plan
+    return draft(text, config.studio.application || 'not named yet', rules, onPart)
+  }
+
 async function run(
   config: Config,
   given: { procedurePath?: string; planPath?: string; wish?: string },
-  open: boolean,
+  { open, check }: { open: boolean; check: boolean },
 ): Promise<void> {
   const { procedurePath, planPath } = given
-  let request: Request | null = null
-  if (given.wish !== undefined) request = { basis: 'wish', text: cleanWish(given.wish) }
-  else if (procedurePath) request = { basis: 'procedure', text: await readProcedure(procedurePath) }
+  let asked: Request | null = null
+  if (given.wish !== undefined) asked = { basis: 'wish', text: cleanWish(given.wish), check }
+  else if (procedurePath) asked = { basis: 'procedure', text: await readProcedure(procedurePath), check }
   await withPanel(config, open, async panel => {
-    const calls: AiCallRecord[] = []
-    const provider = createProvider(config.ai)
-    const assistant = createAssistant(provider, panel.signal, call => calls.push(call), config.steps)
+    const log = openAiLog()
+    const assistant = createAssistant(createProvider(config.ai), panel.signal, log.record, config.steps)
     const desk = openRules(config, assistant)
     panel.offerRules(desk)
-    const { basis, text } = request ?? (await panel.request())
-    panel.planning({ basis, text })
-    const rules = await desk.read()
-    for (const { line, says } of explainRules(rules).filter(({ isUsed }) => !isUsed))
-      panel.tell(`This rule of yours does not count: "${line}". ${says}`)
-    const application = config.studio.application || 'not named yet'
-    let plan: Plan
-    if (planPath) plan = withRules(readPlan(planPath, config), rules, config.steps)
-    else if (basis === 'wish' && assistant.outline) plan = await assistant.outline(text, application, rules)
-    else plan = await assistant.plan(text, application, rules)
-    const approved = await panel.approve(plan, text)
-    const ledger = Ledger.create(config.runsDir, approved, text)
-    for (const call of calls) ledger.recordAi(call)
-    await build(config, panel, ledger, false)
+    const request = asked ?? (await panel.request(check))
+    panel.begin(request)
+    const { text } = request
+    const draft = planPath
+      ? async (rules: HouseRules) => withRules(readPlan(planPath, config), rules, config.steps)
+      : drafter(assistant, config, request)
+    const started = (plan: Plan): Ledger => {
+      const ledger = Ledger.create(config.runsDir, plan, text)
+      log.keepIn(ledger)
+      return ledger
+    }
+    const prepare = async (): Promise<Task> => {
+      const rules = await desk.read()
+      for (const { line, says } of explainRules(rules).filter(({ isUsed }) => !isUsed))
+        panel.tell(`This rule of yours does not count: "${line}". ${says}`)
+      if (request.check) return { ledger: started(await panel.approve(await draft(rules), text)) }
+      const reading = new Reading(onPart => draft(rules, onPart), text)
+      return { ledger: started(await reading.take()), reading }
+    }
+    const task = prepare()
+    // Whoever wants to look through the steps does so in peace, before anything opens.
+    if (request.check) await task
+    await build(config, panel, { assistant, task, checksSteps: request.check })
+  })
+}
+
+async function resume(config: Config, runId: string, open: boolean): Promise<void> {
+  const ledger = Ledger.open(config.runsDir, runId)
+  const { plan, procedure, isHalfRead } = ledger
+  await withPanel(config, open, async panel => {
+    panel.resume(plan, procedure)
+    const log = openAiLog()
+    log.keepIn(ledger)
+    const assistant = createAssistant(createProvider(config.ai), panel.signal, log.record, config.steps)
+    const draft = drafter(assistant, config, { basis: plan.basis ?? 'procedure', text: procedure })
+    const task: Task = { ledger }
+    if (isHalfRead)
+      task.reading = new Reading(
+        onPart => draft(plan.rules ?? NO_RULES, onPart),
+        procedure,
+        // What was added on the way is not in the text.
+        plan.steps.filter(({ origin }) => origin === 'procedure' || origin === 'wish'),
+      )
+    await build(config, panel, { assistant, task: Promise.resolve(task), resume: true })
   })
 }
 
@@ -365,6 +451,7 @@ async function main(): Promise<void> {
       wish: { type: 'string' },
       speed: { type: 'string' },
       live: { type: 'boolean', default: false },
+      check: { type: 'boolean', default: false },
       'no-open': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', default: false },
@@ -401,15 +488,11 @@ async function main(): Promise<void> {
           ...(values.plan ? { planPath: values.plan } : {}),
           ...(values.wish === undefined ? {} : { wish: values.wish }),
         },
-        open,
+        { open, check: values.check },
       )
     case 'resume': {
       if (!argument) throw new AuthoringError('Name the run to go on with.')
-      const ledger = Ledger.open(config.runsDir, argument)
-      return withPanel(config, open, async panel => {
-        panel.resume(ledger.plan, ledger.procedure)
-        await build(config, panel, ledger, true)
-      })
+      return resume(config, argument, open)
     }
     case 'inspect':
       return withTerminal(terminal => inspect(config, terminal))

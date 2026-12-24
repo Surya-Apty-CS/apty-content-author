@@ -50,7 +50,7 @@ export const PlanStepSchema = DraftStepSchema.extend({
   origin: z.enum(ORIGINS).default('procedure'),
   /** For a step found on the screen: what made it necessary. */
   reason: z.string().nullable().default(null),
-  /** A sample value the AI suggests. It is not used until a person makes it the sample value. */
+  /** A made-up sample value the AI suggests for a field the text gives no value for. */
   proposedData: z.string().nullable().default(null),
   settings: SettingsSchema.prefault({}),
   /** The settings that were made for this one step. The rules for all steps leave them alone. */
@@ -62,8 +62,10 @@ export type PlanStep = z.infer<typeof PlanStepSchema>
 export const PlanSchema = z.object({
   workflowName: z.string().min(1).max(255),
   steps: z.array(PlanStepSchema).min(1),
-  /** Things the procedure leaves open. The plan cannot be approved while any is unanswered. */
+  /** Things the procedure leaves open. The plan is not ready while any is unanswered. */
   questions: z.array(z.string()),
+  /** What was open and was settled without asking. It holds nothing up, and it is in the report. */
+  open: z.array(z.string()).optional(),
   /** What the plan was made from: a written procedure, or a wish in a sentence or two. */
   basis: z.enum(['procedure', 'wish']).optional(),
   /** The person's rules for every step, as they were understood when the plan was made. */
@@ -83,6 +85,10 @@ export interface PlanProblem {
 /** Whether a step is drawn in Studio and has no control in the application. */
 export const isDrawn = ({ action }: Pick<PlanStep, 'action'>): boolean =>
   action === 'message' || action === 'branch'
+
+/** Whether the sample value is one the AI made up. The application may well refuse it. */
+export const isMadeUp = ({ sampleData, proposedData }: PlanStep): boolean =>
+  sampleData !== null && sampleData === proposedData
 
 export const NEEDS_DATA: ReadonlySet<ActionKind> = new Set(['type', 'select', 'date', 'lookup'])
 const BRANCH = /^[-*•\d.)|\s]*(?:if|when|unless|otherwise|in case|depending on|else)\b/i
@@ -202,23 +208,23 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
   const branches = plan.steps
     .filter(({ action }) => action === 'branch')
     .map(({ source }) => normalise(source))
+  const optional = plan.steps.filter(step => step.optional).map(({ source }) => normalise(source))
   for (const line of procedureLines(procedure)) {
     const text = normalise(line)
+    const isIn = (sources: readonly string[]) =>
+      sources.some(source => source && (text.includes(source) || source.includes(text)))
     if (BRANCH.test(line) && !OPTIONAL_ONLY.test(line)) {
-      if (!branches.some(source => source && (text.includes(source) || source.includes(text))))
+      // Whoever does not need an optional step goes on without it, which is what such a line says.
+      if (!isIn(branches) && !isIn(optional))
         add(
           null,
-          `The procedure branches: "${line}". Add a branch with a rule from Studio, or choose one path and take the line out.`,
-          true,
+          `The procedure branches: "${line}". The workflow goes straight on, unless you add a branch with a rule from Studio.`,
+          false,
           { lacks: 'branch', line },
         )
       continue
     }
-    if (
-      !NOT_A_STEP.test(line) &&
-      !isHeader(line) &&
-      !covered.some(source => source && (text.includes(source) || source.includes(text)))
-    ) {
+    if (!NOT_A_STEP.test(line) && !isHeader(line) && !isIn(covered)) {
       add(null, `No step covers this line: "${line}"`, false, { lacks: 'step', line })
     }
   }

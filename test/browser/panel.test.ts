@@ -37,8 +37,10 @@ it('takes a person from the procedure to the report', async () => {
     const request = panel.request()
     await page.goto(panel.url)
     await page.getByLabel('The steps, as read').fill('1. Click New\n2. Enter the name')
-    await page.getByRole('button', { name: 'Make the plan' }).click()
-    const { text } = await request
+    await page.getByLabel('Show me the steps before the work begins').check()
+    await page.getByRole('button', { name: 'Build the workflow' }).click()
+    const { text, check } = await request
+    expect(check).toBe(true)
 
     const steps = [
       planStep(),
@@ -452,8 +454,10 @@ it('reads a document, and keeps the rules before it makes a plan', async () => {
     await shoot(page, 'start')
 
     await rules.fill('Every step blinks')
-    await page.getByRole('button', { name: 'Make the plan' }).click()
-    expect((await request).text).toContain('1 | Click New')
+    await page.getByRole('button', { name: 'Build the workflow' }).click()
+    const { text, check } = await request
+    expect(text).toContain('1 | Click New')
+    expect(check).toBe(false)
     expect(readFileSync(rulesFile, 'utf8')).toBe('Every step blinks\n')
 
     void panel

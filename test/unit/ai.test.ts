@@ -5,7 +5,9 @@ import { createAssistant, type AiCallRecord } from '../../src/ai/assistant.js'
 import { createProvider } from '../../src/ai/index.js'
 import { callJson } from '../../src/ai/provider.js'
 import type { AiConfig } from '../../src/core/config.js'
+import type { Plan } from '../../src/core/plan.js'
 import type { HouseRules } from '../../src/core/rules.js'
+import { eventsOf } from '../fixtures/anthropic.js'
 import { info, planStep } from './make.js'
 
 interface Seen {
@@ -44,33 +46,7 @@ async function serve(
   return { url: `http://localhost:${(server.address() as AddressInfo).port}`, seen }
 }
 
-/** An answer as Anthropic sends it, piece by piece. */
-const streamed = (text: string, stopReason = 'end_turn'): string => {
-  const message = {
-    id: 'm',
-    type: 'message',
-    role: 'assistant',
-    model: 'm',
-    stop_reason: null,
-    stop_sequence: null,
-    content: [],
-    usage: { input_tokens: 5, output_tokens: 0 },
-  }
-  return [
-    { type: 'message_start', message },
-    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-    { type: 'content_block_stop', index: 0 },
-    {
-      type: 'message_delta',
-      delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: { output_tokens: 6 },
-    },
-    { type: 'message_stop' },
-  ]
-    .map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-    .join('')
-}
+const streamed = (text: string, stopReason?: string): string => eventsOf([text], stopReason).join('')
 
 const TEXT = JSON.stringify({ choice: 2, reason: 'same meaning' })
 const REPLIES: Record<AiConfig['provider'], (text: string) => unknown> = {
@@ -221,13 +197,14 @@ describe('settings in a drafted plan', () => {
         section: null,
         menuPath: [],
         sampleData: null,
+        proposedData: null,
         name: 'Start an office',
         text: 'Click New.',
         optional: false,
         final: false,
+        extras,
       },
     ],
-    extras,
   })
   const assistantWith = async (answer: object) => {
     const { url, seen } = await serve([{ body: REPLIES.openai(JSON.stringify(answer)) }])
@@ -250,8 +227,8 @@ describe('settings in a drafted plan', () => {
 
   it('uses the house style, and what the procedure says on top of it', async () => {
     const plan = await planWith('Click New. It blinks. Offer the video How to approve as "Watch".', [
-      { stepId: 's1', setting: 'highlight', value: 'blink' },
-      { stepId: 's1', setting: 'button', value: 'Watch > video > How to approve' },
+      { setting: 'highlight', value: 'blink' },
+      { setting: 'button', value: 'Watch > video > How to approve' },
     ])
     expect(plan.questions).toEqual([])
     expect(plan.steps[0]!.settings).toMatchObject({
@@ -271,7 +248,7 @@ describe('settings in a drafted plan', () => {
       wording: ['Say please'],
       unused: [],
     }
-    const extras = [{ stepId: 's1', setting: 'highlight', value: 'blink' }]
+    const extras = [{ setting: 'highlight', value: 'blink' }]
     const plan = await planWith('Click New. It blinks.', extras, rules)
     expect(plan.steps[0]!.settings).toMatchObject({ highlight: 'blink', side: 'TOP', colour: 2 })
     expect(plan.rules).toEqual(rules)
@@ -282,14 +259,54 @@ describe('settings in a drafted plan', () => {
     expect(JSON.stringify(seen[0]!.body['messages'][1])).not.toContain('focus')
   })
 
-  it('asks about a rule that is not in the procedure instead of using it', async () => {
+  it('says that a rule is not in the procedure instead of using it', async () => {
     const plan = await planWith('Click New.', [
-      { stepId: 's1', setting: 'entry-rule', value: 'User is an admin' },
-      { stepId: 's1', setting: 'place', value: 'center' },
-      { stepId: 'gone', setting: 'highlight', value: 'blink' },
+      { setting: 'entry-rule', value: 'User is an admin' },
+      { setting: 'place', value: 'center' },
     ])
     expect(plan.steps[0]!.settings.entryRule).toBeNull()
     expect(plan.questions).toEqual([expect.stringContaining('"User is an admin" is not in your text.')])
+  })
+})
+
+describe('a plan that is still being written', () => {
+  const stepOf = (id: string, extras: object[] = []) => ({
+    ...planStep({ id, source: `Click ${id}`, name: `Press ${id}` }),
+    extras,
+  })
+  const answer = JSON.stringify({
+    workflowName: 'Offices',
+    steps: [stepOf('a', [{ setting: 'highlight', value: 'blink' }]), stepOf('b'), stepOf('c')],
+    questions: ['Which {office}?'],
+  })
+  const pieces = answer.match(/[^]{1,7}/g)!
+  const planFrom = async (events: string[], onPart: (plan: Plan) => void) => {
+    const { url, seen } = await serve([{ body: events.join('') }])
+    const provider = createProvider(
+      { provider: 'anthropic', model: 'm', apiKeyEnv: 'K', baseUrl: url, timeoutSeconds: 10 },
+      { K: 'secret' },
+    )
+    const assistant = createAssistant(provider, new AbortController().signal, () => undefined)
+    return { seen, plan: assistant.plan('Click a, click b, click c', 'Test', undefined, onPart) }
+  }
+
+  it('gives each step as soon as it is complete, with what the text says about it', async () => {
+    const parts: Plan[] = []
+    const { plan } = await planFrom(eventsOf(pieces), part => parts.push(part))
+    const whole = await plan
+    expect(parts.map(({ steps }) => steps.map(({ id }) => id).join(''))).toEqual(['a', 'ab', 'abc'])
+    expect(parts[0]!.steps[0]!.settings.highlight).toBe('blink')
+    expect(parts.at(-1)!.steps).toEqual(whole.steps)
+    expect(whole.questions).toEqual(['Which {office}?'])
+  })
+
+  it('does not ask for another plan once steps of this one are in use', async () => {
+    const half = pieces.slice(0, Math.ceil(pieces.length * 0.6))
+    const parts: Plan[] = []
+    const { seen, plan } = await planFrom(eventsOf(half, 'max_tokens'), part => parts.push(part))
+    await expect(plan).rejects.toThrow('stopped early')
+    expect(parts.length).toBeGreaterThan(0)
+    expect(seen).toHaveLength(1)
   })
 })
 

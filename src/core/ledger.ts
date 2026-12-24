@@ -33,6 +33,8 @@ export interface StepRecord {
 export type LedgerEvent =
   | { type: 'run'; event: 'started' | 'resumed' | 'stopped' | 'finished'; detail?: string }
   | { type: 'step'; record: StepRecord }
+  /** Whether the plan holds all of the text, or the AI was still reading it. */
+  | { type: 'reading'; isOver: boolean }
   /** Written before the first save: the answer can be lost when the run is stopped right then. */
   | { type: 'saving' }
   /** `order` are the steps as Studio has them from now on. */
@@ -231,6 +233,11 @@ export class Ledger {
           return []
         }
       })
+  }
+
+  /** Whether a run was stopped while its text was still being read, so that its plan lacks the rest. */
+  get isHalfRead(): boolean {
+    return this.entries().findLast(entry => entry.type === 'reading')?.isOver === false
   }
 
   /** The latest record of every step. */

@@ -30,8 +30,9 @@ export interface Panel extends Human {
   offerRules(desk: RulesDesk): void
   /** The application's window as it is now. */
   picture(jpeg: Buffer): void
-  request(): Promise<Request>
-  planning(request: Request): void
+  request(check?: boolean): Promise<Request>
+  /** Shows that the work on a request has begun: the run itself, or the plan that is looked through first. */
+  begin(request: Request): void
   approve(plan: Plan, procedure: string): Promise<Plan>
   /** Shows a run that goes on. Its plan was approved when it began. */
   resume(plan: Plan, procedure: string): void
@@ -91,6 +92,7 @@ function whatIsMissing(issue: { path: PropertyKey[]; message: string } | undefin
 const firstState = (speed: Speed, drawsPointer: boolean): PanelState => ({
   stage: 'procedure',
   basis: 'procedure',
+  check: false,
   phase: '',
   documents: DOCUMENTS,
   mostBytes: MOST_BYTES,
@@ -181,13 +183,15 @@ export async function startPanel({
   }
 
   const actions: Site['actions'] = {
-    '/api/procedure': ({ text }) => {
+    '/api/procedure': ({ text, check }) => {
       if (state.stage !== 'procedure') return
-      request.give({ basis: 'procedure', text: cleanProcedure(typeof text === 'string' ? text : '') })
+      const procedure = cleanProcedure(typeof text === 'string' ? text : '')
+      request.give({ basis: 'procedure', text: procedure, check: check === true })
     },
-    '/api/wish': ({ text }) => {
+    '/api/wish': ({ text, check }) => {
       if (state.stage !== 'procedure') return
-      request.give({ basis: 'wish', text: cleanWish(typeof text === 'string' ? text : '') })
+      const wish = cleanWish(typeof text === 'string' ? text : '')
+      request.give({ basis: 'wish', text: wish, check: check === true })
     },
     '/api/rules': async ({ text }) => {
       if (state.stage !== 'procedure' || typeof text !== 'string') return
@@ -304,11 +308,14 @@ export async function startPanel({
         change({ question: null })
       }
     },
-    async request() {
-      change({ stage: 'procedure' })
+    async request(check = false) {
+      change({ stage: 'procedure', check })
       return request.wait(control.signal)
     },
-    planning: ({ basis, text }) => change({ stage: 'planning', basis, procedure: text }),
+    begin({ basis, text, check }) {
+      const phase = basis === 'wish' ? 'Looking for the steps' : 'Reading the document'
+      change({ stage: check ? 'planning' : 'running', basis, check, procedure: text, phase })
+    },
     async approve(plan, procedure) {
       change({
         stage: 'plan',

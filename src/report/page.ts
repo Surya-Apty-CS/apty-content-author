@@ -70,6 +70,7 @@ ${problem ? `<p>${escape(problem)} ${escape(advice ?? '')}</p>` : ''}
 </section>
 <h2>Steps</h2>
 <ol class="steps">${report.steps.map(stepRow).join('')}</ol>
+${report.open.length > 0 ? `<h2>What the text left open</h2>\n<ul>${report.open.map(point => `<li>${escape(point)}</li>`).join('')}</ul>` : ''}
 <h2>Figures</h2>
 <dl>
 ${figure('In all', minutes(metrics.wallSeconds))}

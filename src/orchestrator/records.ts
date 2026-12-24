@@ -10,6 +10,7 @@ import { latestRecords, type Ledger, type StepRecord } from '../core/ledger.js'
 import { sampleValues, type Plan, type PlanStep } from '../core/plan.js'
 import { settle, withOwn } from '../core/rules.js'
 import { describeSettings, type Settings } from '../core/settings.js'
+import { apart } from '../core/settle.js'
 import {
   AuthoringError,
   type CheckResult,
@@ -23,6 +24,7 @@ import type { StepSettings } from '../studio/form.js'
 import type { StoredWorkflow } from '../studio/stored.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
+import type { Reading } from './reading.js'
 import type { StartScreen } from './start.js'
 
 /** What is answered when a person typed something else instead of choosing. */
@@ -73,6 +75,8 @@ export interface RunContext {
   listener: RunListener
   control?: RunControl
   conversation?: Conversation
+  /** Where more steps come from, while the text is still being read. */
+  reading?: Reading
 }
 
 export const freshRecord = (stepId: string): StepRecord => ({
@@ -102,6 +106,8 @@ export class RunRecords {
   stored: StoredWorkflow | null = null
   /** The workflow of this run, whatever name it has. Null until the server said so. */
   private sourceId: string | null
+  /** Whether the plan holds all of the text. */
+  private isRead = false
   /** Whether steps are being made, not played. */
   isAuthoring = false
   /**
@@ -212,11 +218,30 @@ export class RunRecords {
     return record
   }
 
-  /** The plan as it is from now on: a person corrected it, or the screen made a step necessary. */
-  changePlan(plan: Plan, { stepId, origin, text }: { stepId: string; origin: string; text: string }): void {
+  /**
+   * Takes over the steps that were read since the last time. With `nextIsUnknown` it waits for one, or for the
+   * end of the text. Returns whether the plan is another one now.
+   */
+  async readOn(nextIsUnknown: boolean): Promise<boolean> {
+    const { reading, ledger, human, listener } = this.context
+    if (!reading || this.isRead || (!reading.hasMore && !nextIsUnknown)) return false
+    if (!reading.hasMore) listener.phase('Reading the next step')
+    const { steps, open = [] } = await reading.take()
+    const { plan } = ledger
+    this.changePlan({ ...plan, steps: apart([...plan.steps, ...steps]), open })
+    this.isRead = reading.isOver
+    if (this.isRead) {
+      ledger.write({ type: 'reading', isOver: true })
+      for (const point of open) human.tell(point)
+    }
+    return true
+  }
+
+  /** The plan as it is from now on: more was read, a person corrected it, or the screen made a step necessary. */
+  changePlan(plan: Plan, about?: { stepId: string; origin: string; text: string }): void {
     this.context.ledger.changePlan(plan)
     for (const { id } of plan.steps) if (!this.records.has(id)) this.records.set(id, freshRecord(id))
-    this.say({ type: 'plan-changed', stepId, origin, text })
+    if (about) this.say({ type: 'plan-changed', ...about })
     this.context.listener.plan?.(plan)
     // No selector may hold a sample value, and that goes for a new one, too.
     this.context.app.setSamples(sampleValues(plan))

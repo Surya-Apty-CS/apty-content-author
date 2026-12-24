@@ -7,7 +7,7 @@ import { icon } from './icons.js'
 
 const STAGES: Array<[string, ReadonlyArray<PanelState['stage']>]> = [
   ['Describe', ['procedure']],
-  ['Plan', ['planning', 'plan']],
+  ['Look through', ['planning', 'plan']],
   ['Build', ['running']],
   ['Review', ['done']],
 ]
@@ -55,12 +55,13 @@ export function bar(): { update: (state: PanelState) => void; lost: () => void }
     mode.hidden = !words
   }
   return {
-    update({ stage, question, mode: now, speed: pace, result }) {
+    update({ stage, check, question, mode: now, speed: pace, result }) {
       const isLive = stage === 'running'
+      const shown = STAGES.filter(([, parts]) => check || !parts.includes('plan'))
+      const current = shown.findIndex(([, parts]) => parts.includes(stage))
       fill(
         stages,
-        STAGES.map(([name, parts], index) => {
-          const current = STAGES.findIndex(([, others]) => others.includes(stage))
+        shown.map(([name, parts], index) => {
           const isDone = index < current || stage === 'done'
           return el(
             'li',

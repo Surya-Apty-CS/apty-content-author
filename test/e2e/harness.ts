@@ -13,6 +13,7 @@ import type { LiveEvent, Speed } from '../../src/core/live.js'
 import { Conversation } from '../../src/orchestrator/corrections.js'
 import type { HumanAnswer, HumanQuestion } from '../../src/orchestrator/human.js'
 import { StoppedError } from '../../src/core/types.js'
+import { Reading } from '../../src/orchestrator/reading.js'
 import { runPlan, type RunResult } from '../../src/orchestrator/run.js'
 import type { Page } from 'playwright'
 import type { FixtureApps } from '../fixtures/apps/server.js'
@@ -50,6 +51,9 @@ interface RunExtras {
   onLive?: (event: LiveEvent, person: Person) => void
   speed?: Speed
   procedure?: string
+  /** Gives the steps bit by bit, as an AI does that is still reading. The plan is then only the text's source. */
+  read?: (onPart: (plan: Plan) => void) => Promise<Plan>
+  checksSteps?: boolean
 }
 
 export interface Person {
@@ -122,7 +126,8 @@ export async function openBench(
     questions,
     events,
     told,
-    async run(plan, { resume, assistant, onPhase, onLive, speed = 'fast', procedure, signal } = {}) {
+    async run(plan, extras = {}) {
+      const { resume, assistant, onPhase, onLive, speed = 'fast', procedure, signal, read } = extras
       const text = procedure ?? plan.steps.map(({ source }) => source).join('\n')
       let page: Page | null = null
       const control = new RunControl(new AbortController(), (mode, reason) => {
@@ -133,7 +138,9 @@ export async function openBench(
       signal?.addEventListener('abort', () => control.stop(), { once: true })
       const conversation = new Conversation(control, () => assistant ?? null)
       const person: Person = { control, say: said => conversation.say(said), page: () => page! }
-      const ledger = resume ? Ledger.open(config.runsDir, resume) : Ledger.create(config.runsDir, plan, text)
+      const earlier = resume ? Ledger.open(config.runsDir, resume) : null
+      const reading = read && new Reading(read, text, earlier?.isHalfRead ? earlier.plan.steps : [])
+      const ledger = earlier ?? Ledger.create(config.runsDir, reading ? await reading.take() : plan, text)
       const result = await runPlan({
         config,
         ledger,
@@ -176,6 +183,8 @@ export async function openBench(
         },
         signal: control.signal,
         resume: resume !== undefined,
+        checksSteps: extras.checksSteps ?? false,
+        ...(reading ? { reading } : {}),
       })
       return { ...result, ledger }
     },

@@ -103,6 +103,8 @@ export class Author {
       this.open = await applyCorrections(run, this.open)
       const steps = ledger.plan.steps.filter(step => !isDrawn(step))
       const index = steps.findIndex(({ id }) => !this.handled.has(id))
+      // What the last step does depends on being the last one, so the step after this one has to be known.
+      if (await run.readOn(index === -1 || index === steps.length - 1)) continue
       const step = steps[index]
       if (!step) {
         await this.save()

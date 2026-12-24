@@ -17,6 +17,8 @@ export interface Report {
   phases: Array<{ phase: string; times: number; median: number; longest: number }>
   versions: { node: string; tool: string; studio: string }
   steps: Array<{ name: string; label: string; record: StepRecord }>
+  /** What the text left open, and how it was settled without asking. */
+  open: string[]
 }
 
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
@@ -51,6 +53,7 @@ export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Repo
     phases: phasesOf(ledger),
     versions: { node: process.version, tool: TOOL_VERSION, studio: result.studioVersion },
     steps,
+    open: (plan.open ?? []).map(point => ledger.hideSamples(point)),
   })
 }
 

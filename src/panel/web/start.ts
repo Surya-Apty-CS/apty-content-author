@@ -1,7 +1,7 @@
 /** The first view: a document or a wish, and the rules that count for every step. */
 import type { PanelState } from '../state.js'
 import { post, type Answer } from './connection.js'
-import { button, busy, el, errorLine, field, fill, tabPanel, tabs, textArea, changes } from './dom.js'
+import { button, busy, changes, el, errorLine, field, fill, tabPanel, tabs, textArea, toggle } from './dom.js'
 import { icon } from './icons.js'
 import { rulesRead } from './rules.js'
 import type { View } from './view.js'
@@ -144,18 +144,19 @@ function rulesCard(state: PanelState): {
 export function startView(state: PanelState): View {
   const rules = rulesCard(state)
   const problem = errorLine()
+  let check = state.check
   const send = async (pressed: HTMLButtonElement, path: string, text: string): Promise<void> => {
     problem.textContent = ''
     await busy(pressed, 'One moment', async () => {
       if (!(await rules.keep())) return void (problem.textContent = 'Look at your rules first.')
-      const answer = await post(path, { text })
+      const answer = await post(path, { text, check })
       if (!answer.ok) problem.textContent = answer.problem
     })
   }
 
   const text = textArea('', () => undefined, { id: 'procedure', rows: 8, spellcheck: false })
-  const makePlan = button(
-    'Make the plan',
+  const fromText = button(
+    'Build the workflow',
     ({ currentTarget }) => send(currentTarget as HTMLButtonElement, '/api/procedure', text.value),
     { look: 'main' },
   )
@@ -165,20 +166,20 @@ export function startView(state: PanelState): View {
     field(
       'The steps, as read from the document or pasted here',
       text,
-      'One task, step by step, with a made-up sample value for every field. Take out what does not belong to it.',
+      'One task, step by step. Take out what does not belong to it. A field without a sample value gets a made-up one.',
     ),
   )
 
   const wish = textArea('', () => undefined, { id: 'wish', rows: 3, maxLength: 600 })
-  const makeOutline = button(
-    'Make an outline',
+  const fromSentence = button(
+    'Build the workflow',
     ({ currentTarget }) => send(currentTarget as HTMLButtonElement, '/api/wish', wish.value),
     { look: 'main' },
   )
   wish.onkeydown = event => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
     event.preventDefault()
-    makeOutline.click()
+    fromSentence.click()
   }
   const fromWish = tabPanel(
     'wish',
@@ -215,11 +216,12 @@ export function startView(state: PanelState): View {
       fromDocument,
       fromWish,
       problem,
+      toggle('Show me the steps before the work begins', check, value => (check = value)),
       el(
         'div',
         { className: 'card-actions' },
         el('p', { className: 'hint' }, SENT),
-        which === 'document' ? makePlan : makeOutline,
+        which === 'document' ? fromText : fromSentence,
       ),
     )
   }
@@ -236,7 +238,11 @@ export function startView(state: PanelState): View {
         'header',
         { className: 'page-head' },
         el('h1', {}, 'Turn written steps into a workflow'),
-        el('p', {}, 'You check the plan first. Then you watch it being built in Studio, as a draft.'),
+        el(
+          'p',
+          {},
+          'Studio opens, and every step is clicked in your application and recorded, one by one. The result is a draft.',
+        ),
       ),
       el('div', { className: 'start-columns' }, source, rules.node),
     ),

@@ -14,6 +14,9 @@ import { step } from './harness.js'
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
+/** A step as the AI answers it. */
+const drafted = (changes: Parameters<typeof step>[0]) => ({ ...step(changes), extras: [] })
+
 /** Runs the built program beside an AI that answers with `reply`, and works its panel as a person would. */
 async function runProgram(
   args: string[],
@@ -125,16 +128,16 @@ it.concurrent(
     const plan = {
       workflowName: 'Open the folder',
       questions: [],
-      extras: [],
       steps: [
-        step({ id: 's1', label: 'Common', source: 'Click Common' }),
-        step({ id: 's2', label: 'Master Data', source: 'Open Master Data', menuPath: ['Common'] }),
+        drafted({ id: 's1', label: 'Common', source: 'Click Common' }),
+        drafted({ id: 's2', label: 'Master Data', source: 'Open Master Data', menuPath: ['Common'] }),
       ],
     }
     const { output, prompts, report, html } = await runProgram(
       ['steps.md'],
       () => plan,
-      panel => panel.getByRole('button', { name: 'Approve and start' }).click(),
+      // Nobody has to press anything: the document is given, so the work begins.
+      async () => undefined,
     )
     expect(output).toContain('All 2 steps are ready for your review.')
     expect(prompts).toHaveLength(1)
@@ -155,8 +158,9 @@ it.concurrent(
     const outline = {
       workflowName: 'Open the master data',
       questions: [],
-      extras: [],
-      steps: [step({ id: 's1', label: 'Master Data', source: 'open Master Data', name: 'Open Master Data' })],
+      steps: [
+        drafted({ id: 's1', label: 'Master Data', source: 'open Master Data', name: 'Open Master Data' }),
+      ],
     }
     const correction = {
       kind: 'wording',
@@ -171,7 +175,7 @@ it.concurrent(
       question: null,
     }
     const { report, prompts, drafts } = await runProgram(
-      ['--wish', wish],
+      ['--wish', wish, '--check'],
       prompt => {
         if (prompt.includes('<wish>')) return outline
         if (prompt.includes('<correction>')) return correction
@@ -207,14 +211,12 @@ it.concurrent(
     const plan = {
       workflowName: 'Interrupted',
       questions: [],
-      extras: [],
-      steps: [step({ id: 's1', label: 'Common', source: 'Click Common' })],
+      steps: [drafted({ id: 's1', label: 'Common', source: 'Click Common' })],
     }
     const { output, report } = await runProgram(
       ['steps.md'],
       () => plan,
       async (panel, program) => {
-        await panel.getByRole('button', { name: 'Approve and start' }).click()
         await panel.getByText('Looking for "Common"').first().waitFor({ timeout: 60_000 })
         program.kill('SIGINT')
       },

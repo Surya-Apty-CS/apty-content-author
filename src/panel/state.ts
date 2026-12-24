@@ -18,6 +18,8 @@ export interface Line {
 export interface Request {
   basis: 'procedure' | 'wish'
   text: string
+  /** Whether the steps are looked through before the work begins. */
+  check: boolean
 }
 
 /** How the run ended, in the words a person reads first. */
@@ -33,6 +35,8 @@ export interface Result {
 export interface PanelState {
   stage: 'procedure' | 'planning' | 'plan' | 'running' | 'done'
   basis: Request['basis']
+  /** Whether the steps are looked through before the work begins. */
+  check: boolean
   phase: string
   /** The endings of files that can be opened, and how large a file may be. */
   documents: readonly string[]
