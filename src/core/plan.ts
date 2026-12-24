@@ -1,40 +1,8 @@
 import { z } from 'zod'
+import { HouseRulesSchema } from './rules.js'
 import { settingProblems, SettingsSchema } from './settings.js'
 import { normalise, squash } from './text.js'
-import type { ActionKind, ElementKind } from './types.js'
-
-const ACTIONS = [
-  'click',
-  'type',
-  'select',
-  'check',
-  'uncheck',
-  'date',
-  'lookup',
-  'press-enter',
-  'hover',
-  'right-click',
-  'message',
-] as const satisfies readonly ActionKind[]
-
-export const KINDS = [
-  'button',
-  'link',
-  'menu-item',
-  'tab',
-  'text',
-  'lookup',
-  'date',
-  'select',
-  'combobox',
-  'checkbox',
-  'radio',
-  'option',
-  'row',
-  'cell',
-  'filter',
-  'other',
-] as const satisfies readonly ElementKind[]
+import { ACTIONS, KINDS, type ActionKind } from './types.js'
 
 export const MAX_STEP_NAME = 80
 export const MAX_BALLOON_TEXT = 300
@@ -85,6 +53,8 @@ export const PlanStepSchema = DraftStepSchema.extend({
   /** A sample value the AI suggests. It is not used until a person makes it the sample value. */
   proposedData: z.string().nullable().default(null),
   settings: SettingsSchema.prefault({}),
+  /** The settings that were made for this one step. The rules for all steps leave them alone. */
+  own: z.array(z.string()).default([]),
   branch: BranchSchema.nullable().default(null),
 })
 export type PlanStep = z.infer<typeof PlanStepSchema>
@@ -96,6 +66,8 @@ export const PlanSchema = z.object({
   questions: z.array(z.string()),
   /** What the plan was made from: a written procedure, or a wish in a sentence or two. */
   basis: z.enum(['procedure', 'wish']).optional(),
+  /** The person's rules for every step, as they were understood when the plan was made. */
+  rules: HouseRulesSchema.optional(),
 })
 export type Plan = z.infer<typeof PlanSchema>
 

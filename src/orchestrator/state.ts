@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Assistant } from '../ai/assistant.js'
 import type { AppDriver, Target } from '../app/driver.js'
 import type { Proof } from '../checker/selection.js'
@@ -6,12 +7,14 @@ import { HandedBack, RunControl } from '../core/control.js'
 import type { LiveEvent } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import { sampleValues, type Plan, type PlanStep } from '../core/plan.js'
-import type { Settings } from '../core/settings.js'
+import { settle, withOwn } from '../core/rules.js'
+import { describeSettings, type Settings } from '../core/settings.js'
 import {
   AuthoringError,
   StoppedError,
   type CheckResult,
   type ElementInfo,
+  type ElementKind,
   type Outcome,
   type StepState,
   type Trigger,
@@ -29,10 +32,10 @@ import { askAboutHost, askAboutHosts, type HostDeps } from './hosts.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 import type { StartScreen } from './start.js'
 
-/** A captured step while it is being worked on. */
 /** What is answered when a person typed something else instead of choosing. */
 export const CORRECTED = 'corrected'
 
+/** A captured step while it is being worked on. */
 export interface Work {
   step: PlanStep
   target: Target
@@ -45,6 +48,11 @@ export interface Work {
 }
 
 /** What goes into the step's form in Studio. */
+const withStep = (plan: Plan, stepId: string, changes: Partial<PlanStep>): Plan => ({
+  ...plan,
+  steps: plan.steps.map(step => (step.id === stepId ? { ...step, ...changes } : step)),
+})
+
 export const settingsOf = (step: PlanStep, trigger: Trigger): StepSettings => ({
   name: step.name,
   text: step.text,
@@ -198,12 +206,28 @@ export class RunState {
   /** Changes a step in the plan and in what goes to Studio at once, so that nothing undoes it later. */
   adjust(stepId: string, changes: Partial<PlanStep>, text: string): void {
     const { plan } = this.context.ledger
-    const steps = plan.steps.map(step => (step.id === stepId ? { ...step, ...changes } : step))
-    this.changePlan({ ...plan, steps }, { stepId, origin: 'screen', text })
+    this.put(stepId, withOwn(plan, withStep(plan, stepId, changes)), text)
+  }
+
+  private put(stepId: string, plan: Plan, text: string): void {
+    this.changePlan(plan, { stepId, origin: 'screen', text })
     const work = this.work.get(stepId)
     if (!work) return
     work.step = this.planned(stepId)
     work.settings = settingsOf(work.step, work.settings.trigger)
+  }
+
+  /** Brings a step in line with the person's rules, now that it is known what kind of control it has. */
+  followRules(step: PlanStep, kind: ElementKind | null = null): PlanStep {
+    const { ledger, config } = this.context
+    const { rules, steps } = ledger.plan
+    if (!rules) return step
+    const { optional, settings } = settle(step, steps, rules, config.steps, kind ?? undefined)
+    if (optional === step.optional && isDeepStrictEqual(settings, step.settings)) return step
+    const look = [optional && 'optional', describeSettings(settings)].filter(Boolean).join(', ')
+    const next = withStep(ledger.plan, step.id, { optional, settings })
+    this.put(step.id, next, `By your rules: ${look || 'as Studio makes it'}.`)
+    return this.planned(step.id)
   }
 
   update(stepId: string, changes: Partial<StepRecord>): StepRecord {

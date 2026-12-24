@@ -380,3 +380,26 @@ label.inline select {
     transition: none;
   }
 }
+
+.drop {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  padding: 24px;
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+}
+.drop:hover,
+.drop:focus-within,
+.drop.over {
+  border-color: var(--accent);
+}
+.drop input {
+  width: auto;
+  margin-top: 8px;
+}
+#rules {
+  min-height: 116px;
+}

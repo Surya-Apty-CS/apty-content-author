@@ -146,6 +146,7 @@ export class Author {
     run.currentId = id
     this.handled.add(id)
     if (run.control.takeSkip()) return this.leaveOut(id)
+    run.followRules(next)
     if (branch?.to === 'step' && !run.captured.includes(branch.stepId ?? '')) {
       human.tell(`"${name}" is left out, because the step it leads to is not in the workflow.`)
       run.update(id, { state: 'blocked', note: 'The step it leads to is not in the workflow.' })
@@ -238,14 +239,19 @@ export class Author {
 
   private addBefore(
     step: PlanStep,
-    added: Omit<PlanStep, 'id' | 'settings' | 'branch'>,
+    added: Omit<PlanStep, 'id' | 'settings' | 'own' | 'branch'>,
     target: Target,
   ): void {
     const { run } = this
     const { ledger, config } = run.context
     const at = ledger.plan.steps.findIndex(({ id }) => id === step.id)
     const settings = { ...STUDIO_DEFAULTS, ...config.steps }
-    const { plan, id } = insertStep(ledger.plan, { ...added, id: '', settings, branch: null }, at, 'x')
+    const { plan, id } = insertStep(
+      ledger.plan,
+      { ...added, id: '', settings, own: [], branch: null },
+      at,
+      'x',
+    )
     this.seen.set(id, target)
     run.changePlan(plan, {
       stepId: id,
@@ -389,7 +395,7 @@ export class Author {
       place: `${place({ ...target, info: { ...info, label: planned.label } })}, ${app.label(target.frame)}`,
       ...(marked?.box ? { box: marked.box } : {}),
     })
-    const step = this.withRealName(planned, info)
+    const step = run.followRules(this.withRealName(planned, info), info.kind)
     run.update(step.id, {
       state: 'target-found',
       target: { label: info.label, kind: info.kind, section: info.section, place: app.label(target.frame) },

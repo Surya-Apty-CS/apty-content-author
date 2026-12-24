@@ -5,6 +5,7 @@ import { createAssistant, type AiCallRecord } from '../../src/ai/assistant.js'
 import { createProvider } from '../../src/ai/index.js'
 import { callJson } from '../../src/ai/provider.js'
 import type { AiConfig } from '../../src/core/config.js'
+import type { HouseRules } from '../../src/core/rules.js'
 import { info, planStep } from './make.js'
 
 interface Seen {
@@ -201,8 +202,8 @@ describe('settings in a drafted plan', () => {
     ],
     extras,
   })
-  const planWith = async (procedure: string, extras: object[]) => {
-    const { url } = await serve([{ body: REPLIES.openai(JSON.stringify(draft(extras))) }])
+  const assistantWith = async (answer: object) => {
+    const { url, seen } = await serve([{ body: REPLIES.openai(JSON.stringify(answer)) }])
     const config = {
       provider: 'openai',
       model: 'm',
@@ -213,7 +214,11 @@ describe('settings in a drafted plan', () => {
     const provider = createProvider(config, { K: 'secret' })
     const { signal } = new AbortController()
     const style = { highlight: 'highlight', colour: 2 } as const
-    return createAssistant(provider, signal, () => undefined, style).plan(procedure, 'Test application')
+    return { seen, assistant: createAssistant(provider, signal, () => undefined, style) }
+  }
+  const planWith = async (procedure: string, extras: object[], rules?: HouseRules) => {
+    const { assistant } = await assistantWith(draft(extras))
+    return assistant.plan(procedure, 'Test application', rules)
   }
 
   it('uses the house style, and what the procedure says on top of it', async () => {
@@ -229,6 +234,27 @@ describe('settings in a drafted plan', () => {
     })
   })
 
+  it('follows the rules for every step, but not against what the procedure says about one', async () => {
+    const every = { line: 'x', kinds: [], actions: [], label: null, position: 'any' as const }
+    const rules: HouseRules = {
+      settings: [
+        { ...every, setting: 'highlight', value: 'focus' },
+        { ...every, setting: 'side', value: 'top' },
+      ],
+      wording: ['Say please'],
+      unused: [],
+    }
+    const extras = [{ stepId: 's1', setting: 'highlight', value: 'blink' }]
+    const plan = await planWith('Click New. It blinks.', extras, rules)
+    expect(plan.steps[0]!.settings).toMatchObject({ highlight: 'blink', side: 'TOP', colour: 2 })
+    expect(plan.rules).toEqual(rules)
+    const { assistant, seen } = await assistantWith(draft([]))
+    await assistant.plan('Click New.', 'Test application', rules)
+    expect(JSON.stringify(seen)).toContain('- Say please')
+    // Settings are carried out by code, so the AI does not need to hear of them.
+    expect(JSON.stringify(seen[0]!.body['messages'][1])).not.toContain('focus')
+  })
+
   it('asks about a rule that is not in the procedure instead of using it', async () => {
     const plan = await planWith('Click New.', [
       { stepId: 's1', setting: 'entry-rule', value: 'User is an admin' },
@@ -237,6 +263,64 @@ describe('settings in a drafted plan', () => {
     ])
     expect(plan.steps[0]!.settings.entryRule).toBeNull()
     expect(plan.questions).toEqual([expect.stringContaining('"User is an admin" is not in your text.')])
+  })
+})
+
+describe('rules for every step', () => {
+  const entry = (line: number, kind: string, changes: object = {}) => ({
+    line,
+    kind,
+    kinds: [],
+    actions: [],
+    label: null,
+    position: 'any',
+    setting: null,
+    value: null,
+    reason: null,
+    ...changes,
+  })
+  const read = async (lines: string[], rules: object[]) => {
+    const { url } = await serve([{ body: REPLIES.openai(JSON.stringify({ rules })) }])
+    const config = {
+      provider: 'openai',
+      model: 'm',
+      apiKeyEnv: 'K',
+      baseUrl: url,
+      timeoutSeconds: 10,
+    } as const
+    const provider = createProvider(config, { K: 'secret' })
+    return createAssistant(provider, new AbortController().signal, () => undefined).readRules!(lines)
+  }
+
+  it('account for every line, and keep only what can really be set', async () => {
+    const lines = [
+      'Each step is highlighted and buttons go on with the click',
+      'Say please',
+      'Highlight in pink',
+      'The help button opens our video',
+      'Start with a welcome message',
+      'Something else',
+    ]
+    const { settings, wording, unused } = await read(lines, [
+      entry(1, 'setting', { setting: 'highlight', value: 'highlight' }),
+      entry(1, 'setting', { setting: 'advance', value: 'click', kinds: ['button'] }),
+      entry(2, 'wording'),
+      entry(3, 'setting', { setting: 'colour', value: 'pink' }),
+      entry(4, 'setting', { setting: 'button', value: 'Help > video > How to start' }),
+      entry(5, 'not-possible', { reason: 'A rule cannot add steps.' }),
+      entry(99, 'wording'),
+    ])
+    expect(settings.map(({ line, setting, kinds }) => [line, setting, kinds])).toEqual([
+      [lines[0], 'highlight', []],
+      [lines[0], 'advance', ['button']],
+    ])
+    expect(wording).toEqual(['Say please'])
+    expect(unused.map(({ line, why }) => [line, why])).toEqual([
+      [lines[2], expect.stringContaining('1 to 5')],
+      [lines[3], expect.stringContaining('"How to start" is not in this line.')],
+      [lines[4], 'A rule cannot add steps.'],
+      [lines[5], expect.stringContaining('not understood')],
+    ])
   })
 })
 

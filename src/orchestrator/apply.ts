@@ -103,11 +103,12 @@ async function onScreen(run: RunState, step: PlanStep): Promise<Target | null> {
 export async function retarget(run: RunState, stepId: string, target: Target): Promise<void> {
   const { app, studio, config } = run.context
   const work = run.work.get(stepId)!
-  const { step } = work
   const { info } = target
+  const step = run.followRules(work.step, info.kind)
   const permitted = await run.permit(step, target)
   const settings = settingsOf(step, chooseTrigger(step, info, null))
   Object.assign(work, {
+    step,
     target,
     proof: await prove(app, target, config.profiles),
     captureOnly: !permitted,

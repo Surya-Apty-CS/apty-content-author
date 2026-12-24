@@ -1,36 +1,40 @@
-export type ActionKind =
-  | 'click'
-  | 'type'
-  | 'select'
-  | 'check'
-  | 'uncheck'
-  | 'date'
-  | 'lookup'
-  | 'press-enter'
-  | 'hover'
-  | 'right-click'
+/** What a step has the user do. */
+export const ACTIONS = [
+  'click',
+  'type',
+  'select',
+  'check',
+  'uncheck',
+  'date',
+  'lookup',
+  'press-enter',
+  'hover',
+  'right-click',
   /** A balloon that belongs to no control. */
-  | 'message'
-  /** A fork, decided by a rule. */
-  | 'branch'
+  'message',
+] as const
+/** `branch` is a fork, decided by a rule. */
+export type ActionKind = (typeof ACTIONS)[number] | 'branch'
 
-export type ElementKind =
-  | 'button'
-  | 'link'
-  | 'menu-item'
-  | 'tab'
-  | 'text'
-  | 'lookup'
-  | 'date'
-  | 'select'
-  | 'combobox'
-  | 'checkbox'
-  | 'radio'
-  | 'option'
-  | 'row'
-  | 'cell'
-  | 'filter'
-  | 'other'
+export const KINDS = [
+  'button',
+  'link',
+  'menu-item',
+  'tab',
+  'text',
+  'lookup',
+  'date',
+  'select',
+  'combobox',
+  'checkbox',
+  'radio',
+  'option',
+  'row',
+  'cell',
+  'filter',
+  'other',
+] as const
+export type ElementKind = (typeof KINDS)[number]
 
 /** What Apty waits for before it shows the next step. */
 export const TRIGGERS = [

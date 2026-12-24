@@ -2,6 +2,7 @@
 const { search } = new URL(import.meta.url)
 const { el, field, folding } = await import(`./elements.js${search}`)
 const { branchFields, newBranch, newMessage, settingsView } = await import(`./settings.js${search}`)
+const { rulesRead, startView } = await import(`./start.js${search}`)
 
 const { key } = document.body.dataset
 const at = id => document.getElementById(id)
@@ -36,6 +37,8 @@ const MODES = {
   'person-in-control': 'You are in control',
   stopping: 'Stopping',
 }
+/** What a person has unfolded. */
+const opened = new Set()
 let latest = null
 let draft = null
 let shownStage = null
@@ -50,81 +53,11 @@ async function post(path, body = {}, place = 'error') {
   error = answer?.ok ? '' : answer ? await answer.text() : 'The tool does not answer. It may have ended.'
   const line = at(place)
   if (line) line.textContent = error
-  return answer?.status === 200 ? answer.json() : null
+  if (!answer?.ok) return null
+  return answer.status === 200 ? answer.json() : {}
 }
 
 const errorLine = () => el('p', { id: 'error', className: 'bad', role: 'alert' }, error)
-
-async function readFile(file, into) {
-  if (!file) return
-  const data = await new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
-  const read = await post('/api/file', { name: file.name, data })
-  if (read) into.value = read.text
-}
-
-function procedureView() {
-  const text = el('textarea', { className: 'long', id: 'procedure' })
-  const wish = el('input', { id: 'wish', maxLength: 600, autocomplete: 'off' })
-  const sent = 'The text is sent to the AI you chose in the settings.'
-  return [
-    el('h2', {}, 'Say what you want'),
-    el(
-      'form',
-      {
-        className: 'card',
-        onsubmit: event => {
-          event.preventDefault()
-          post('/api/wish', { text: wish.value }, 'wish-error')
-        },
-      },
-      el('label', { htmlFor: 'wish' }, 'What should the workflow show?'),
-      wish,
-      el('p', { className: 'muted' }, `Such as: show how to create a business partner. ${sent}`),
-      el('p', { id: 'wish-error', className: 'bad', role: 'alert' }),
-      el('button', { className: 'main' }, 'Make an outline'),
-    ),
-    el('h2', {}, 'Or paste a procedure'),
-    el(
-      'div',
-      {
-        className: 'card',
-        ondragover: event => event.preventDefault(),
-        ondrop: event => {
-          event.preventDefault()
-          readFile(event.dataTransfer.files[0], text)
-        },
-      },
-      el('label', { htmlFor: 'procedure' }, 'Procedure'),
-      text,
-      el(
-        'label',
-        {},
-        'Or open a file (.txt, .md, .docx or .pdf). You can also drop it here.',
-        el('input', {
-          type: 'file',
-          accept: '.txt,.md,.docx,.pdf',
-          onchange: event => readFile(event.target.files[0], text),
-        }),
-      ),
-      el(
-        'p',
-        { className: 'muted' },
-        `One task, step by step, with a made-up sample value for every field. ${sent}`,
-      ),
-      errorLine(),
-      el(
-        'button',
-        { className: 'main', onclick: () => post('/api/procedure', { text: text.value }) },
-        'Make the plan',
-      ),
-    ),
-  ]
-}
 
 const input = (step, name) =>
   el('input', {
@@ -203,7 +136,7 @@ function stepFields(step, redraw) {
 function planView(state) {
   const problemsOf = id =>
     state.problems
-      .filter(problem => problem.stepId === id)
+      .filter(({ stepId, lacks }) => stepId === id && lacks !== 'step')
       .map(({ problem, blocking }) => el('p', { className: blocking ? 'bad' : 'warn' }, problem))
   const redraw = () => {
     error = ''
@@ -222,7 +155,8 @@ function planView(state) {
     })
     return Math.min(before + 1, draft.steps.length - 1)
   }
-  const branching = state.problems.filter(({ line }) => line)
+  const branching = state.problems.filter(({ lacks }) => lacks === 'branch')
+  const uncovered = state.problems.filter(({ lacks }) => lacks === 'step')
   const move = (index, by) => {
     const [step] = draft.steps.splice(index, 1)
     draft.steps.splice(index + by, 0, step)
@@ -282,6 +216,27 @@ function planView(state) {
             `Add a branch for "${line}"`,
           ),
         ),
+      uncovered.length > 0 &&
+        folding(
+          opened,
+          'uncovered',
+          { className: 'warn' },
+          uncovered.length === 1
+            ? 'One line of the text has no step'
+            : `${uncovered.length} lines of the text have no step`,
+          el(
+            'ul',
+            { className: 'checks' },
+            uncovered.map(({ line }) => el('li', {}, line)),
+          ),
+          el(
+            'p',
+            { className: 'muted' },
+            'That is fine for titles and explanations. A step must not be here.',
+          ),
+        ),
+      state.rules.read?.length > 0 &&
+        folding(opened, 'rules', { className: 'muted' }, 'Your rules', rulesRead(state.rules.read)),
     ),
     draft.steps.map((step, index) =>
       el(
@@ -373,7 +328,6 @@ function questionView(question) {
   )
 }
 
-const opened = new Set()
 const MARKS = { pass: '✓', caution: '!', fail: '✗', 'not-tested': '–' }
 
 function checksOf({ stepId, checks }) {
@@ -427,7 +381,7 @@ function stepList({ plan, records, currentId }) {
 }
 
 const views = {
-  procedure: procedureView,
+  procedure: state => startView(state, post),
   planning: ({ basis }) => [
     el('h2', {}, basis === 'wish' ? 'Making an outline' : 'Reading the procedure'),
     el('p', { className: 'muted' }, 'This can take a minute.'),
@@ -588,6 +542,7 @@ function draw(state, force = false) {
   if (isLive) drawLive(state)
   // Typing in the first form must survive messages that arrive meanwhile.
   else if (stage !== 'procedure' || isNew) main.replaceChildren(...views[stage](state).flat().filter(Boolean))
+  else at('rules-read').replaceChildren(rulesRead(state.rules.read))
   // A new part starts at its heading, not where the part before was scrolled to.
   if (isNew) scrollTo(0, 0)
   shownStage = stage

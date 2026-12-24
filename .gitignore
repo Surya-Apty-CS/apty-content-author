@@ -6,3 +6,4 @@ author.config.json
 .env
 *.log
 studio-5/
+author.rules.txt

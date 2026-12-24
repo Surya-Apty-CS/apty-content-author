@@ -16,8 +16,10 @@ import { PlanSchema, type Plan } from './core/plan.js'
 import { withStyle } from './core/settings.js'
 import { SPEEDS } from './core/live.js'
 import { cleanWish, readProcedure } from './core/procedure.js'
+import { explainRules, withRules } from './core/rules.js'
 import { AuthoringError, StoppedError } from './core/types.js'
 import { Conversation } from './orchestrator/corrections.js'
+import { openRules } from './orchestrator/house-rules.js'
 import { nobody } from './orchestrator/human.js'
 import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
@@ -186,24 +188,21 @@ async function run(
   if (given.wish !== undefined) request = { basis: 'wish', text: cleanWish(given.wish) }
   else if (procedurePath) request = { basis: 'procedure', text: await readProcedure(procedurePath) }
   await withPanel(config, open, async panel => {
+    const calls: AiCallRecord[] = []
+    const provider = createProvider(config.ai)
+    const assistant = createAssistant(provider, panel.signal, call => calls.push(call), config.steps)
+    const desk = openRules(config, assistant)
+    panel.offerRules(desk)
     const { basis, text } = request ?? (await panel.request())
     panel.planning({ basis, text })
-    const calls: AiCallRecord[] = []
+    const rules = await desk.read()
+    for (const { line, says } of explainRules(rules).filter(({ isUsed }) => !isUsed))
+      panel.tell(`This rule of yours does not count: "${line}". ${says}`)
+    const { application } = config.studio
     let plan: Plan
-    if (planPath) plan = readPlan(planPath, config)
-    else {
-      const assistant = createAssistant(
-        createProvider(config.ai),
-        panel.signal,
-        call => calls.push(call),
-        config.steps,
-      )
-      const { application } = config.studio
-      plan =
-        basis === 'wish' && assistant.outline
-          ? await assistant.outline(text, application)
-          : await assistant.plan(text, application)
-    }
+    if (planPath) plan = withRules(readPlan(planPath, config), rules, config.steps)
+    else if (basis === 'wish' && assistant.outline) plan = await assistant.outline(text, application, rules)
+    else plan = await assistant.plan(text, application, rules)
     const approved = await panel.approve(plan, text)
     const ledger = Ledger.create(config.runsDir, approved, text)
     for (const call of calls) ledger.recordAi(call)

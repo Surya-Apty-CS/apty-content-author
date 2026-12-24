@@ -2,10 +2,9 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
 import { SPEEDS } from './live.js'
-import { KINDS } from './plan.js'
 import { isKnownProfile, type ProfileOverrides } from '../profiles/index.js'
 import { StyleSchema } from './settings.js'
-import { AuthoringError } from './types.js'
+import { AuthoringError, KINDS } from './types.js'
 
 /** Without encryption, anybody on the way could read the procedure and the key. */
 const isSafeUrl = (url: string): boolean => {
@@ -127,6 +126,8 @@ const ConfigSchema = z.strictObject({
     .prefault({}),
   profiles: z.record(z.string(), ProfileSchema).default({}),
   runsDir: z.string().default('runs'),
+  /** The rules a person writes for every step, one per line. */
+  rulesFile: z.string().default('author.rules.txt'),
 })
 
 export type Config = Omit<z.infer<typeof ConfigSchema>, 'profiles'> & {
@@ -157,6 +158,7 @@ export function parseConfig(value: unknown, folder: string): Config {
     },
     profiles: config.profiles as ProfileOverrides,
     runsDir: at(config.runsDir),
+    rulesFile: at(config.rulesFile),
     browser: { ...config.browser, profileDir: at(config.browser.profileDir) },
     studio: {
       ...config.studio,

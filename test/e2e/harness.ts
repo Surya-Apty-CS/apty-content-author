@@ -36,6 +36,7 @@ export const step = ({ settings, ...changes }: Changes & Pick<PlanStep, 'id' | '
   reason: null,
   proposedData: null,
   branch: null,
+  own: [],
   ...changes,
   settings: { ...STUDIO_DEFAULTS, ...settings },
 })

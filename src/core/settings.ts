@@ -101,15 +101,15 @@ export type Settings = z.infer<typeof SettingsSchema>
 export const STUDIO_DEFAULTS: Settings = SettingsSchema.parse({})
 
 /** Fills in the house style where a plan says nothing about a step. */
-export function withStyle<P extends { steps: ReadonlyArray<{ settings?: Partial<Settings> | undefined }> }>(
-  plan: P,
-  style: Partial<Settings>,
-): P {
+export function withStyle<
+  P extends { steps: ReadonlyArray<{ settings?: Partial<Settings> | undefined; own?: string[] }> },
+>(plan: P, style: Partial<Settings>): P {
   return {
     ...plan,
     steps: plan.steps.map(step => ({
       ...step,
       settings: { ...STUDIO_DEFAULTS, ...style, ...step.settings },
+      own: step.own ?? Object.keys(step.settings ?? {}),
     })),
   }
 }
@@ -139,7 +139,9 @@ export interface Adjustable {
   settings: Settings
 }
 
-export type Applied = ({ ok: true; names: string[] } & Adjustable) | { ok: false; reason: string }
+/** `touched` names what was set, also when it was like that before. */
+export type Applied =
+  ({ ok: true; names: string[]; touched: string[] } & Adjustable) | { ok: false; reason: string }
 
 /** A message has no control, so nothing about one can be set. A branch has no balloon at all. */
 export const settingFits = (action: string, name: SettingName): boolean =>
@@ -164,7 +166,13 @@ export function applySetting(step: Adjustable, name: SettingName, given: string)
   const done = (changes: Partial<Settings>, names: string[] = [], optional = step.optional): Applied => {
     const parsed = SettingsSchema.safeParse({ ...settings, ...changes })
     return parsed.success
-      ? { ok: true, optional, settings: parsed.data, names }
+      ? {
+          ok: true,
+          optional,
+          settings: parsed.data,
+          names,
+          touched: [...Object.keys(changes), ...(['optional', 'wait'].includes(name) ? ['optional'] : [])],
+        }
       : { ok: false, reason: `"${value}" does not fit: ${parsed.error.issues[0]?.message ?? ''}` }
   }
   const no = (reason: string): Applied => ({ ok: false, reason })

@@ -50,6 +50,7 @@ export const planStep = ({ settings, ...changes }: Changes = {}): PlanStep => ({
   reason: null,
   proposedData: null,
   branch: null,
+  own: [],
   ...changes,
   settings: { ...STUDIO_DEFAULTS, ...settings },
 })

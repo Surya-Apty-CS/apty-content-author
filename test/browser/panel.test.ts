@@ -1,5 +1,9 @@
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { openRules } from '../../src/orchestrator/house-rules.js'
 import { startPanel } from '../../src/panel/server.js'
 import { freshRecord } from '../../src/orchestrator/state.js'
 import { planStep } from '../unit/make.js'
@@ -19,7 +23,7 @@ it('takes a person from the procedure to the report', async () => {
   try {
     const request = panel.request()
     await page.goto(panel.url)
-    await page.getByLabel('Procedure').fill('1. Click New\n2. Enter the name')
+    await page.getByLabel('The steps, as read').fill('1. Click New\n2. Enter the name')
     await page.getByRole('button', { name: 'Make the plan' }).click()
     const { text } = await request
 
@@ -330,6 +334,68 @@ it('keeps changes to the plan that were not sent yet when the page is loaded aga
       .approve({ workflowName: 'Other', questions: [], steps: [planStep()] }, 'Click New')
       .catch(() => 0)
     await expect.poll(() => name.inputValue()).toBe('Other')
+  } finally {
+    await page.close()
+    await panel.close()
+  }
+})
+
+it('reads a document, and keeps the rules before it makes a plan', async () => {
+  const panel = await startPanel()
+  const page = await browser.newPage({ viewport: { width: 1100, height: 1400 } })
+  const folder = mkdtempSync(join(tmpdir(), 'rules-'))
+  const rulesFile = join(folder, 'author.rules.txt')
+  const everyStep = { kinds: [], actions: [], label: null, position: 'any' as const }
+  try {
+    const readRules = async (lines: readonly string[]) => ({
+      settings: [{ line: lines[0]!, ...everyStep, setting: 'highlight' as const, value: 'blink' }],
+      wording: lines.slice(1),
+      unused: [],
+    })
+    panel.offerRules(openRules({ rulesFile, runsDir: folder }, { readRules }))
+    const request = panel.request()
+    await page.goto(panel.url)
+    await page.locator('#file').setInputFiles({
+      name: 'steps.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('Step;Action\n1;Click New\n2;Enter the name'),
+    })
+    await expect
+      .poll(() => page.locator('#procedure').inputValue())
+      .toBe('Step | Action\n1 | Click New\n2 | Enter the name')
+    expect(await page.locator('#file-name').textContent()).toContain('This is the text of steps.csv.')
+
+    const rules = page.getByLabel('What counts for every step')
+    await rules.fill('Every step blinks\nSay please\nPublish it at the end')
+    await page.getByRole('button', { name: 'Save the rules' }).click()
+    const read = page.locator('#rules-read')
+    await expect
+      .poll(() => read.locator('.pass').allInnerTexts())
+      .toEqual([
+        '✓ Every step blinks\nEvery step: blinking in colour 1',
+        '✓ Say please\nFor the names and texts, when a plan is made',
+      ])
+    expect(await read.locator('.fail').innerText()).toContain('This tool never publishes.')
+    // What was typed since then and what was read from the document both stay.
+    expect(await page.locator('#procedure').inputValue()).toContain('Click New')
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/start.png`, fullPage: true })
+
+    await rules.fill('Every step blinks')
+    await page.getByRole('button', { name: 'Make the plan' }).click()
+    expect((await request).text).toContain('1 | Click New')
+    expect(readFileSync(rulesFile, 'utf8')).toBe('Every step blinks\n')
+
+    void panel
+      .approve(
+        { workflowName: 'Rules', questions: [], steps: [planStep()] },
+        'Click New\nOverview of all\nMy notes',
+      )
+      .catch(() => undefined)
+    await page.getByText('One line of the text has no step').click()
+    await page.getByText('My notes', { exact: true }).waitFor()
+    await page.getByText('Your rules', { exact: true }).click()
+    await page.getByText('✓ Every step blinks').waitFor()
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/rules-plan.png` })
   } finally {
     await page.close()
     await panel.close()

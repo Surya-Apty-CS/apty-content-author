@@ -7,8 +7,11 @@ import type { StepRecord } from '../core/ledger.js'
 import { SPEEDS, type Box, type LiveEvent, type RunMode, type Speed } from '../core/live.js'
 import { PlanSchema, reviewPlan, type Plan, type PlanProblem } from '../core/plan.js'
 import { cleanProcedure, cleanWish, procedureIn } from '../core/procedure.js'
+import { DOCUMENTS } from '../documents/index.js'
+import { explainRules, withOwn, type ReadLine } from '../core/rules.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import type { Reply } from '../orchestrator/corrections.js'
+import type { RulesDesk } from '../orchestrator/house-rules.js'
 import type { Human, HumanAnswer, HumanQuestion } from '../orchestrator/human.js'
 import type { RunListener } from '../orchestrator/state.js'
 
@@ -31,7 +34,11 @@ export interface PanelState {
   stage: 'procedure' | 'planning' | 'plan' | 'running' | 'done'
   basis: Request['basis']
   phase: string
+  /** The endings of files that can be opened. */
+  documents: readonly string[]
   procedure: string
+  /** The person's rules for every step, and how each line was understood. Null while nobody has read them. */
+  rules: { text: string; read: ReadLine[] | null }
   plan: Plan | null
   problems: PlanProblem[]
   records: StepRecord[]
@@ -63,6 +70,8 @@ export interface Panel extends Human {
   speed(): Speed
   /** Who answers what a person types while the run goes on. */
   converse(say: (text: string) => Promise<Reply>, understands: boolean): void
+  /** Who keeps and reads the person's rules. */
+  offerRules(desk: RulesDesk): void
   /** The application's window as it is now. Only the last one is kept, and only in memory. */
   picture(jpeg: Buffer): void
   request(): Promise<Request>
@@ -84,6 +93,7 @@ const ASSETS: Record<string, [string, string]> = {
   '/panel.js': ['panel.js', 'text/javascript'],
   '/elements.js': ['elements.js', 'text/javascript'],
   '/settings.js': ['settings.js', 'text/javascript'],
+  '/start.js': ['start.js', 'text/javascript'],
   '/panel.css': ['panel.css', 'text/css'],
 }
 const same = (given: string | null, wanted: string | null): boolean => {
@@ -160,7 +170,9 @@ export async function startPanel({
     stage: 'procedure',
     basis: 'procedure',
     phase: '',
+    documents: DOCUMENTS,
     procedure: '',
+    rules: { text: '', read: [] },
     plan: null,
     problems: [],
     records: [],
@@ -216,6 +228,12 @@ export async function startPanel({
     addLine(lineFor({ type: 'mode', mode, reason })!, { mode, reason }),
   )
 
+  let desk: RulesDesk | null = null
+  const showRules = (): void => {
+    const rules = desk?.known()
+    change({ rules: { text: desk?.text() ?? '', read: rules ? explainRules(rules) : null } })
+  }
+
   let say: ((text: string) => Promise<Reply>) | null = null
   let shot: { number: number; jpeg: Buffer } | null = null
   const waitingForPicture = new Set<() => void>()
@@ -247,6 +265,14 @@ export async function startPanel({
       if (state.stage !== 'procedure') return
       giveRequest?.({ basis: 'wish', text: cleanWish(typeof text === 'string' ? text : '') })
     },
+    '/api/rules': async ({ text }) => {
+      if (state.stage !== 'procedure' || typeof text !== 'string') return
+      try {
+        await desk?.save(text)
+      } finally {
+        showRules()
+      }
+    },
     /** Only reads the file. A person sees its text before anything is made of it. */
     '/api/file': async ({ name, data }) => {
       if (typeof name !== 'string' || typeof data !== 'string') return
@@ -274,9 +300,10 @@ export async function startPanel({
         const [issue] = parsed.error.issues
         throw new AuthoringError(`The plan is not complete. ${whatIsMissing(issue)}`)
       }
-      const problems = reviewPlan(parsed.data, state.procedure)
-      change({ plan: parsed.data, problems })
-      if (approve === true && !problems.some(({ blocking }) => blocking)) givePlan?.(parsed.data)
+      const checked = state.plan ? withOwn(state.plan, parsed.data) : parsed.data
+      const problems = reviewPlan(checked, state.procedure)
+      change({ plan: checked, problems })
+      if (approve === true && !problems.some(({ blocking }) => blocking)) givePlan?.(checked)
     },
     '/api/answer': ({ number, option, text }) => {
       const { question } = state
@@ -385,6 +412,10 @@ export async function startPanel({
     converse(answer, understands) {
       say = answer
       change({ understands })
+    },
+    offerRules(given) {
+      desk = given
+      showRules()
     },
     picture(jpeg) {
       // The browser stays open for a while after the end, and goes on sending.

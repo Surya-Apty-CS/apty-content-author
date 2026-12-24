@@ -133,6 +133,51 @@ it.concurrent(
 )
 
 it.concurrent(
+  "follows a person's rules in every step, by what each control really is",
+  () =>
+    withBench(openBench(apps, '/portal'), async bench => {
+      const rule = { line: 'As said', kinds: [], actions: [], label: null, position: 'any' as const }
+      const result = await bench.run({
+        workflowName: 'By the rules',
+        questions: [],
+        rules: {
+          settings: [
+            { ...rule, setting: 'highlight', value: 'highlight' },
+            { ...rule, kinds: ['menu-item'], setting: 'highlight', value: 'blink' },
+            { ...rule, kinds: ['button'], setting: 'advance', value: 'next' },
+            { ...rule, position: 'last', setting: 'side', value: 'bottom' },
+          ],
+          wording: [],
+          unused: [],
+        },
+        steps: [
+          step({ id: 's1', label: 'Common' }),
+          step({ id: 's2', label: 'Master Data', menuPath: ['Common'] }),
+          step({ id: 's3', label: 'Business Partners', menuPath: ['Common', 'Master Data'] }),
+          step({ id: 's4', label: 'New', settings: { highlight: 'none' }, own: ['highlight'] }),
+          step({ id: 's5', label: 'Name', action: 'type', sampleData: 'Example Bikes' }),
+        ],
+      })
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      const { steps } = draftOf('By the rules')
+      expect(steps.map(({ name, look, triggers }) => [name, look.highlight, look.side, triggers[0]])).toEqual(
+        [
+          ['Do s1 Common', 'blink', null, 'CLICK_ELEMENT'],
+          ['Do s2 Master Data', 'blink', null, 'CLICK_ELEMENT'],
+          ['Do s3 Business Partners', 'blink', null, 'CLICK_ELEMENT'],
+          ['Do s4 New', 'none', null, 'CLICK_NEXT'],
+          ['Do s5 Name', 'highlight', 'BOTTOM', 'CLICK_NEXT'],
+        ],
+      )
+      expect(result.records.map(({ outcome }) => outcome)).not.toContain('NEEDS YOU')
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
   'puts messages and a branch in their places, and plays the way on which the rule does not hold',
   () =>
     withBench(openBench(apps, '/office'), async bench => {

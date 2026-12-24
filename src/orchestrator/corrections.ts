@@ -140,6 +140,7 @@ export function branchStep(plan: Plan, branch: Branch): PlanStep {
     optional: false,
     final: false,
     settings: STUDIO_DEFAULTS,
+    own: [],
     branch,
   }
 }
@@ -194,6 +195,7 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
           ? correction.step.sampleData
           : null,
       settings: { ...STUDIO_DEFAULTS, ...progress.style },
+      own: [],
       branch: null,
     }
     const { plan: next, id } = insertStep(plan, step, at, 'p')
@@ -240,9 +242,9 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
       if (!result.ok) return no(result.reason)
       const unsaid = result.names.find(name => !isSaid(name, said))
       if (unsaid) return no(inOwnWords(unsaid))
-      const { settings, optional } = result
+      const { settings, optional, touched } = result
       return checked(
-        withStep(stepId, { settings, optional }),
+        withStep(stepId, { settings, optional, own: [...new Set([...step.own, ...touched])] }),
         stepId,
         `Step ${number} is now ${[optional && 'optional', describeSettings(settings)].filter(Boolean).join(', ') || 'as Studio makes it'}.`,
         isCaptured(stepId) ? { kind: 'settings', stepId } : { kind: 'plan-only' },
