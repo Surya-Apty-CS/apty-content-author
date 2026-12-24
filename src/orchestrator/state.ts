@@ -3,13 +3,21 @@ import { frameUrl, isGone } from '../app/frames.js'
 import type { Target } from '../app/screen.js'
 import { HandedBack } from '../core/control.js'
 import type { StepRecord } from '../core/ledger.js'
-import type { PlanStep } from '../core/plan.js'
-import { AuthoringError, StoppedError, type ElementInfo, type Outcome } from '../core/types.js'
+import { isMadeUp, type PlanStep } from '../core/plan.js'
+import {
+  AuthoringError,
+  StoppedError,
+  ValueRefused,
+  type ElementInfo,
+  type Outcome,
+  type WatchedEvents,
+} from '../core/types.js'
+import { poll } from '../core/wait.js'
 import { isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
 import { askAboutHost, askAboutHosts, type HostDeps } from './hosts.js'
-import { RunRecords, type RunContext } from './records.js'
+import { RunRecords, type RunContext, type Work } from './records.js'
 
 export interface AttemptOptions {
   byHand?: boolean
@@ -126,11 +134,69 @@ export class RunState extends RunRecords {
       throw new AuthoringError(`"${step.label}" may commit or remove something, so it was not pressed.`)
     }
     // A person can take a while to answer, and the page can redraw in the meantime.
-    await app.perform(live, step.action, step.sampleData, async now => {
-      if ((await this.judged(step, now)).kind !== 'allow') {
-        throw new AuthoringError(`"${step.label}" changed before it could be pressed.`, 'Try again.')
+    try {
+      await app.perform(live, step.action, step.sampleData, async now => {
+        if ((await this.judged(step, now)).kind !== 'allow') {
+          throw new AuthoringError(`"${step.label}" changed before it could be pressed.`, 'Try again.')
+        }
+      })
+    } catch (error) {
+      // Nobody asked for this value, and the step tells the user to enter their own.
+      if (!(error instanceof ValueRefused && isMadeUp(step))) throw error
+      this.note(step.id, 'The application did not take the made-up value, so the field may be empty.')
+    }
+  }
+
+  /**
+   * Leaves a final control to the person, and comes back once they pressed it. The tool never presses it. Returns
+   * what the control received, which is null when its screen went with the press, or 'left' when they do not press it.
+   */
+  async leaveToPerson(step: PlanStep, target: Target, why: string): Promise<Work['events'] | 'left'> {
+    const { app } = this.context
+    let live = target
+    const wasUsed = (events: WatchedEvents) => events.mousedown + events.enterOrSpace > 0
+    const isPressed = async (): Promise<boolean> => {
+      let now = await app.renew(live)
+      const events = await app.events(live)
+      if (!events || wasUsed(events)) return true
+      if (!now) {
+        // It can be away for a moment only, while the page draws it again.
+        await app.settle()
+        now = await app.renew(live)
+        if (!now) return true
       }
-    })
+      // Drawn again, for example because the person filled something in first.
+      if (now.info.id !== live.info.id || now.frame !== live.frame) await app.watch((live = now))
+      return false
+    }
+    live = await app.show(target)
+    await app.watch(live)
+    await app.mark([live])
+    const { option } = await this.askFor(
+      {
+        stepId: step.id,
+        title: `Your turn: press "${step.label}"`,
+        detail: `${why} Press it in the application, and the work goes on by itself.`,
+        options: [
+          { id: 'done', label: 'I pressed it' },
+          { id: 'leave', label: 'Go on without it' },
+          { id: 'stop', label: 'Stop the run' },
+        ],
+      },
+      {
+        until: async signal => {
+          await poll(isPressed, { timeout: Number.POSITIVE_INFINITY, interval: 150, signal })
+          // What the person still does until the screen is ready is no taking over.
+          await app.settle()
+          return 'done'
+        },
+      },
+    )
+    if (option === 'stop') throw new StoppedError()
+    await app.clearPointer()
+    if (option !== 'done') return 'left'
+    const events = await app.events(live)
+    return events && wasUsed(events) ? events : null
   }
 
   /** Whether this is a plain "Save" that the settings let a person allow, and none was pressed yet. */

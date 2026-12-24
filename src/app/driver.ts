@@ -2,7 +2,7 @@ import type { Frame } from 'playwright'
 import { KEYS, ONE_PRESS, type Sends } from '../core/control.js'
 import type { Box, Speed } from '../core/live.js'
 import { normalise } from '../core/text.js'
-import { AuthoringError, type ActionKind, type WatchedEvents } from '../core/types.js'
+import { AuthoringError, ValueRefused, type ActionKind, type WatchedEvents } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
 import type { PressResult } from '../page/guard.js'
 import { consequenceOf, isWorse } from '../policy/consequence.js'
@@ -21,6 +21,9 @@ const TRAVEL: Record<Speed, { travel: number; rest: number; key: number }> = {
   normal: { travel: 220, rest: 80, key: 25 },
   fast: { travel: 0, rest: 0, key: 5 },
 }
+
+/** How long a list may take to show its choices. */
+const CHOICES = 5_000
 
 /** Works the application as a person would. Every press waits for the control, and is guarded in the page. */
 export class AppDriver extends AppScreen {
@@ -242,10 +245,7 @@ export class AppDriver extends AppScreen {
   private async enter(target: Target, value: string, x: number, y: number): Promise<void> {
     const { info, frame } = target
     if (info.readOnly) {
-      throw new AuthoringError(
-        `"${info.label}" cannot be typed in.`,
-        'It may need its lookup button instead.',
-      )
+      throw new ValueRefused(`"${info.label}" cannot be typed in.`, 'It may need its lookup button instead.')
     }
     const handle = (await this.frames.handle(frame, info.id))!
     const native = info.type === 'date' || info.type === 'time' || info.type === 'month'
@@ -288,10 +288,10 @@ export class AppDriver extends AppScreen {
     const handle = (await this.frames.handle(target.frame, target.info.id))!
     if (target.info.tag === 'select') {
       const chosen = await this.live.control
-        .acting(() => handle.selectOption({ label: value }, { timeout: this.timing.action }))
+        .acting(() => handle.selectOption({ label: value }, { timeout: CHOICES }))
         .catch(() => [])
       if (chosen.length === 0)
-        throw new AuthoringError(`"${target.info.label}" has no choice named "${value}".`)
+        throw new ValueRefused(`"${target.info.label}" has no choice named "${value}".`)
       return
     }
     await this.press(target, () => this.page.mouse.click(x, y))
@@ -303,11 +303,11 @@ export class AppDriver extends AppScreen {
         const exact = options.filter(({ info }) => normalise(info.label) === normalise(value))
         return exact.length === 1 ? exact[0] : null
       },
-      { timeout: 5_000, interval: 200, signal: this.signal },
+      { timeout: CHOICES, interval: 200, signal: this.signal },
     )
     if (!option) {
       await this.live.control.acting(() => this.page.keyboard.press('Escape'), KEYS)
-      throw new AuthoringError(`The list of "${target.info.label}" shows no single choice named "${value}".`)
+      throw new ValueRefused(`The list of "${target.info.label}" shows no single choice named "${value}".`)
     }
     const chosen = await this.exactly(option)
     // The gate judged the words of the choice. Its code can say more than they do.
@@ -350,7 +350,7 @@ export class AppDriver extends AppScreen {
         },
       )
       if (!matches) {
-        throw new AuthoringError(
+        throw new ValueRefused(
           `"${target.info.label}" did not keep the sample value.`,
           'The application may have rejected or reformatted it.',
         )

@@ -239,13 +239,18 @@ class Preview {
         this.skipFrom(index + 1)
         return null
       }
-      if (this.isCaptureOnly(step.id)) {
-        const why = this.run.record(step.id).performed
-          ? 'The step before was pressed once and is not pressed again, so the preview stops there.'
-          : 'The step before is never pressed, so the preview stops there.'
+      const isFinal = this.isCaptureOnly(step.id)
+      const wasPressed = this.run.record(step.id).performed
+      if (isFinal && !wasPressed) {
+        this.skipFrom(index + 1, 'The step before is never pressed, so the preview stops there.')
+        return null
+      }
+      const stopHere = (): null => {
+        const why = 'The step before was pressed once and is not pressed again, so the preview stops there.'
         this.skipFrom(index + 1, why)
         return null
       }
+      if (isFinal && (index === steps.length - 1 || this.repairs.left.has(step.id))) return stopHere()
 
       ways = waysAfter(steps, index)
       before.clear()
@@ -254,7 +259,7 @@ class Preview {
       await this.run.control.hold()
       await this.assertPlaying(index)
       try {
-        await this.act(step, target, sign, index === steps.length - 1)
+        if (!(await this.act(step, target, sign, index === steps.length - 1))) return stopHere()
       } catch (error) {
         // The balloon was right, and still nobody gets past it.
         if (isRetriable(error) && !signal.aborted) {
@@ -457,18 +462,27 @@ class Preview {
     ])
   }
 
-  private async act(step: PlanStep, target: Target | null, sign: Balloon, isLast: boolean): Promise<void> {
+  /** Returns false when the step is the person's to do, and they did not do it. */
+  private async act(step: PlanStep, target: Target | null, sign: Balloon, isLast: boolean): Promise<boolean> {
     const { app, studio } = this.run.context
     const { trigger } = this.run.record(step.id)
-    if (target) await this.perform(step, target)
+    if (target && this.isCaptureOnly(step.id)) {
+      const why =
+        'The preview plays the workflow from the start. What comes after this step can only be tested once it is pressed again, which stores another record.'
+      if ((await this.run.leaveToPerson(step, target, why)) === 'left') {
+        this.repairs.left.add(step.id)
+        return false
+      }
+    } else if (target) await this.perform(step, target)
     if (trigger && NEXT.has(trigger)) {
       const now = (await studio.previewSign()) ?? sign
-      if (now.kind !== 'balloon') return
+      if (now.kind !== 'balloon') return true
       await studio.pressPreviewButton(now.frame, isLast && now.hasDone ? 'done' : 'next')
     }
-    if (!target) return
+    if (!target) return true
     app.takeSurprises()
     await this.run.assertInside(step)
+    return true
   }
 
   private async perform(step: PlanStep, target: Target): Promise<void> {
@@ -500,6 +514,8 @@ class Repairs {
   private readonly sides = new Map<string, number>()
   private readonly starts = new Map<string, number>()
   private readonly renamed = new Set<string>()
+  /** Final controls a person does not want to press again for the preview. */
+  readonly left = new Set<string>()
 
   constructor(private readonly run: RunState) {}
 

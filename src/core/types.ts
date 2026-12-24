@@ -196,6 +196,9 @@ export class AuthoringError extends Error {
   }
 }
 
+/** The application is fine, but a field does not take the value it was given. */
+export class ValueRefused extends AuthoringError {}
+
 export class StoppedError extends Error {
   constructor() {
     super('The run was stopped.')

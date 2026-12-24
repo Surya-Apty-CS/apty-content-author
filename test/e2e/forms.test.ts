@@ -78,3 +78,30 @@ it.concurrent(
   },
   120_000,
 )
+
+it.concurrent(
+  'does not stop at a made-up value that the application refuses, but says so',
+  async () => {
+    const bench = await openBench(apps, '/athena')
+    try {
+      const madeUp = { sampleData: 'Sample', proposedData: 'Sample' }
+      const result = await bench.run({
+        workflowName: 'Made-up values',
+        questions: [],
+        steps: [
+          step({ id: 's1', label: 'Department', action: 'select', ...madeUp }),
+          step({ id: 's2', label: 'Last name', action: 'type', ...madeUp }),
+        ],
+      })
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      expect(result.records.map(({ note }) => note?.includes('did not take') ?? false)).toEqual([true, false])
+      expect(result.records.map(({ outcome }) => outcome)).not.toContain('NEEDS YOU')
+    } finally {
+      await bench.close()
+    }
+  },
+  120_000,
+)

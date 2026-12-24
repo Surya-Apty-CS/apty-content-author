@@ -80,6 +80,8 @@ export class Author {
   private openedInARow = 0
   /** Controls that were seen when their step was made, so they need no looking for. */
   private readonly seen = new Map<string, Target>()
+  /** Final controls a person does not want to press. */
+  private readonly left = new Set<string>()
   /** Mandatory fields a person does not want a step for. */
   private readonly declined = new Set<string>()
 
@@ -373,13 +375,9 @@ export class Author {
     const { run } = this
     const { app, assistant, config } = run.context
     if (run.control.takeSkip()) return this.leaveOut(planned.id)
+    await this.waitForPress()
     await this.ensureCapturing(planned.id)
 
-    if (before && run.work.get(before.id)?.captureOnly && !run.record(before.id).performed) {
-      run.context.human.tell(
-        `"${before.label}" is never pressed by this tool. If the next step needs it and it is safe, press it yourself.`,
-      )
-    }
     run.doing(planned.id, `Looking for "${planned.label}"`)
     const found = await run.timed(planned.id, 'find', () => this.locate(planned))
     if (!found || run.control.takeSkip()) return this.leaveOut(planned.id)
@@ -620,15 +618,51 @@ export class Author {
     }
   }
 
-  /** Presses a plain "Save" once, if a person allows it now, because the steps after it need what follows. */
-  private async saveOnce(work: Work): Promise<void> {
+  /** A final control before this step is the person's to press. What comes after it needs that. */
+  private async waitForPress(): Promise<void> {
     const { run } = this
-    const { app, studio } = run.context
+    const { app } = run.context
+    const id = run.captured.at(-1)
+    const work = id === undefined ? undefined : run.work.get(id)
+    if (!work?.captureOnly || run.record(work.step.id).performed || this.left.has(work.step.id)) return
     const { step } = work
-    // Everything has to be safe in Studio before the screen goes.
+    const live = await app.renew(work.target)
+    // Whoever said that a doubtful control is only captured has answered this already.
+    if (!live || (await run.verdictOn(step, live)).kind !== 'capture-only') return
+    await this.clearTheWay()
+    const events = await run.leaveToPerson(
+      step,
+      live,
+      'It stores or sends something, so this tool never presses it.',
+    )
+    if (events === 'left') this.left.add(step.id)
+    else await this.wasPressed(work, events)
+  }
+
+  /** Everything has to be safe in Studio before the screen goes, and Studio must not take the press for itself. */
+  private async clearTheWay(): Promise<void> {
+    const { studio } = this.run.context
     await this.save()
     await studio.pause()
     await studio.hideBalloon()
+  }
+
+  private async wasPressed(work: Work, events: Work['events']): Promise<void> {
+    const { run } = this
+    const { step } = work
+    work.events = events
+    run.update(step.id, { performed: true })
+    run.check(step.id, [checkTrigger(work.settings.trigger, true, events)])
+    this.takeSurprises(step)
+    await run.assertInside(step)
+  }
+
+  /** Presses a plain "Save" once, if a person allows it now, because the steps after it need what follows. */
+  private async saveOnce(work: Work): Promise<void> {
+    const { run } = this
+    const { app } = run.context
+    const { step } = work
+    await this.clearTheWay()
     // It is judged as it is now, so what a person did before does not matter.
     run.control.takeHandedOver()
     const live = await app.renew(work.target)
@@ -651,11 +685,7 @@ export class Author {
       })
       if (answer !== 'go') throw new StoppedError()
     }
-    work.events = await app.events(live)
-    run.update(step.id, { performed: true })
-    run.check(step.id, [checkTrigger(work.settings.trigger, true, work.events)])
-    this.takeSurprises(step)
-    await run.assertInside(step)
+    await this.wasPressed(work, await app.events(live))
   }
 
   private async actAndSettle(work: Work, next: PlanStep | null): Promise<void> {
