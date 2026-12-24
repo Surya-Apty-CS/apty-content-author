@@ -38,7 +38,10 @@ export type ProfileOverrides = Record<string, Partial<Omit<AppProfile, 'id'>>>
 export function getProfile(id: string, overrides: ProfileOverrides = {}): AppProfile {
   const found = PROFILES.find(candidate => candidate.id === id) ?? generic
   const changes = overrides[found.id]
-  return changes ? { ...found, ...changes, id: found.id } : found
+  if (!changes) return found
+  // Settings can add to what must not be pressed, and never take anything away.
+  const finalCodes = [...new Set([...found.finalCodes, ...(changes.finalCodes ?? [])])]
+  return { ...found, ...changes, finalCodes, id: found.id }
 }
 
 export const isKnownProfile = (id: string): boolean => PROFILES.some(candidate => candidate.id === id)

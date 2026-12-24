@@ -86,7 +86,11 @@ export class Author {
     private readonly run: RunState,
     /** Steps that are done with: captured, or left out. */
     private readonly handled: Set<string>,
-  ) {}
+    /** Steps whose last change did not get to Studio before an earlier run was stopped. */
+    unsaved: readonly string[] = [],
+  ) {
+    this.open = [...unsaved]
+  }
 
   /** Works through the plan as it is at each moment: steps can be added, changed and taken out on the way. */
   async all(): Promise<void> {
@@ -208,7 +212,10 @@ export class Author {
         // After a person had the application, the question can be out of date.
         await run.control.checkpoint()
         if (run.control.takeSkip()) return 'skip'
-        const answer = await run.ask(question, true)
+        const foreign = await run.foreignHosts()
+        const why = `Part of this page comes from ${foreign.join(' and ')}, so nothing is done there. If it belongs to the application, stop the run and add it to "application.allowedHosts" in the settings.`
+        const detail = foreign.length > 0 ? `${question.detail} ${why}` : question.detail
+        const answer = await run.ask({ ...question, detail }, true)
         if (answer !== CORRECTED) return answer
         if (run.control.takeSkip()) return 'skip'
         throw new HandedBack('You corrected something.')
@@ -616,13 +623,17 @@ export class Author {
     await this.save()
     await studio.pause()
     await studio.hideBalloon()
+    // It is judged as it is now, so what a person did before does not matter.
+    run.control.takeHandedOver()
     const live = await app.renew(work.target)
     if (!live) return
     await app.watch(live)
     try {
       if (!(await run.saveOnce(step, live))) return
     } catch (error) {
-      if (!(error instanceof AuthoringError) || !run.saveSpent) throw error
+      if (error instanceof HandedBack && !run.saveSpent) return this.saveOnce(work)
+      // Whether it was pressed is not certain after this, so nothing here tries again.
+      if (!(error instanceof AuthoringError || error instanceof HandedBack) || !run.saveSpent) throw error
       const answer = await run.ask({
         stepId: step.id,
         title: `"${step.label}" did not go smoothly`,

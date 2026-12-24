@@ -1,5 +1,5 @@
 import type { Target } from '../app/driver.js'
-import { prove } from '../checker/selection.js'
+import { prove, type Proof } from '../checker/selection.js'
 import { HandedBack } from '../core/control.js'
 import { isDrawn, type PlanStep } from '../core/plan.js'
 import { MAIN_SIDES, type Settings } from '../core/settings.js'
@@ -10,7 +10,7 @@ import type { PreviewSign } from '../studio/driver.js'
 import { applyCorrections, retarget } from './apply.js'
 import { commit } from './commit.js'
 import type { HumanQuestion } from './human.js'
-import { CORRECTED, type RunState } from './state.js'
+import { CORRECTED, firstLine, isRetriable, type RunState } from './state.js'
 import { decide, rank, sameControl } from './target.js'
 import { waysAfter, waysIn, type Way } from './ways.js'
 
@@ -22,12 +22,12 @@ const REPLAYS = 2
 /** How much longer than for any other step Apty may take, because it waits for the rule of a branch. */
 const FOR_A_RULE = 10_000
 
-/** What stopped the play, and what can be done about it before the next one. */
+/** What was wrong in a play, and what can be done about it before the next one. */
 type Trouble =
   /** Apty did not get to the element, or to another one. `target` is the one meant, when it is on the screen. */
   | { kind: 'element'; stepId: string; target: Target | null }
-  /** The step's selector also finds something on the screen before it. */
-  | { kind: 'look-alike'; stepId: string; target: Target }
+  /** The step's selector also finds something on the screen before it. `better` is another one, if there is. */
+  | { kind: 'look-alike'; stepId: string; better: Proof | null }
   | { kind: 'hidden-balloon'; stepId: string }
   /** A person said that the step is about another control, and here is its screen. */
   | { kind: 'other-control'; stepId: string }
@@ -48,6 +48,7 @@ interface Before {
 class Interrupted extends Error {
   constructor(readonly why: string) {
     super(why)
+    this.name = 'Interrupted'
   }
 }
 
@@ -61,10 +62,11 @@ const isSame = (a: Target, b: Target): boolean => a.frame === b.frame && a.info.
 
 /** Plays the saved draft from a fresh start, as a user would, and judges every balloon. */
 class Preview {
+  private readonly found: Trouble[] = []
+
   constructor(
     private readonly run: RunState,
-    /** Problems that could not be repaired. They stay in the report, and the rest is still played. */
-    private readonly accepted: ReadonlySet<string>,
+    private readonly repairs: Repairs,
   ) {}
 
   /** Waits for the first sign of any of these ways, or null when none came. */
@@ -146,21 +148,29 @@ class Preview {
     return this.run.captured.map(id => this.run.planned(id))
   }
 
-  async play(): Promise<Trouble | null> {
+  /** What was wrong, in the order it came up, and what else ended the play before its time. */
+  async play(): Promise<{ troubles: Trouble[]; problem: string | null }> {
     const { studio, app, config, signal } = this.run.context
+    // What an earlier play saw says nothing about the draft as it is now.
+    for (const id of this.run.captured) this.run.forget(id, 'preview')
     await this.run.control.hold()
     // It starts from the first screen, so whatever a person did before does not matter.
     this.run.control.takeHandedOver()
     await app.goto(config.application.startUrl)
     await studio.startPreview()
     try {
-      return await this.playSteps()
+      const last = await this.playSteps()
+      return { troubles: last ? [...this.found, last] : this.found, problem: null }
+    } catch (error) {
+      if (!isRetriable(error) || signal.aborted || app.page.isClosed()) throw error
+      return { troubles: this.found, problem: firstLine(error) }
     } finally {
       this.run.currentId = null
       if (!signal.aborted && !app.page.isClosed()) await studio.stopPreview()
     }
   }
 
+  /** Returns what the preview cannot get past, if anything. The rest is collected on the way. */
   private async playSteps(): Promise<Trouble | null> {
     const { studio, signal } = this.run.context
     const steps = this.steps()
@@ -210,9 +220,13 @@ class Preview {
         if ('kind' in found) return found
         target = found
       }
-      const trouble = await this.judgeBalloon(index, sign, target)
-      if (trouble) return trouble
+      const isSeen = await this.judgeBalloon(index, sign, target)
       this.run.move(step.id, 'previewed')
+      // Nobody can press a "Next" that is covered, so what can be done about it comes first.
+      if (!isSeen && NEXT.has(this.run.record(step.id).trigger ?? '') && this.repairs.canShow(step.id)) {
+        this.skipFrom(index + 1)
+        return null
+      }
       if (this.isCaptureOnly(step.id)) {
         const why = this.run.record(step.id).performed
           ? 'The step before was pressed once and is not pressed again, so the preview stops there.'
@@ -227,13 +241,25 @@ class Preview {
       // Afterwards it could not be told apart any more: the last step ends the preview as well.
       await this.run.control.hold()
       await this.assertPlaying(index)
-      await this.act(step, target, sign, index === steps.length - 1)
+      try {
+        await this.act(step, target, sign, index === steps.length - 1)
+      } catch (error) {
+        // The balloon was right, and still nobody gets past it.
+        if (isRetriable(error) && !signal.aborted) {
+          this.run.check(step.id, [result('fail', firstLine(error))])
+          this.skipFrom(index + 1)
+        }
+        throw error
+      }
       if (this.isTriggerOpen(step.id)) openTrigger = step.id
       at = index
     }
     const ended = await poll(async () => (await studio.previewSign()) === null, { timeout: 5_000, signal })
     if (ended) triggerWorked()
-    else this.run.note(null, 'The preview still showed a balloon after the last step.')
+    else {
+      const detail = 'The preview still showed a balloon after it, so nothing ends the workflow.'
+      this.run.check(steps[at]!.id, [{ name: 'trigger', status: 'fail', detail }])
+    }
     return null
   }
 
@@ -327,13 +353,9 @@ class Preview {
       this.skipFrom(index + 1)
       return { kind: 'element', stepId, target: null }
     }
-    if (await this.isLookAlike(stepId, target, before)) {
-      const trouble = { kind: 'look-alike' as const, stepId, target }
-      if (!this.accepted.has(`${trouble.kind} ${stepId}`)) {
-        this.skipFrom(index)
-        return trouble
-      }
-    }
+    // Another selector can only be tried out now, while the element is on the screen.
+    if (await this.isLookAlike(stepId, target, before))
+      this.found.push({ kind: 'look-alike', stepId, better: await this.repairs.better(stepId, target) })
     return target
   }
 
@@ -356,7 +378,7 @@ class Preview {
   }
 
   /** Whether a user can read the balloon, and whether it looks as it was meant to. */
-  private async judgeBalloon(index: number, sign: Balloon, target: Target | null): Promise<Trouble | null> {
+  private async judgeBalloon(index: number, sign: Balloon, target: Target | null): Promise<boolean> {
     const { studio, signal } = this.run.context
     const stepId = this.run.captured[index]!
     let inSight = 0
@@ -378,10 +400,7 @@ class Preview {
           : 'The balloon is covered or off the screen, so a user cannot read it.',
       },
     ])
-    if (!isSeen && !this.accepted.has(`hidden-balloon ${stepId}`)) {
-      this.skipFrom(index)
-      return { kind: 'hidden-balloon', stepId }
-    }
+    if (!isSeen) this.found.push({ kind: 'hidden-balloon', stepId })
     await this.judgeLook(stepId, sign)
     const where = !target
       ? 'Its message appeared.'
@@ -389,7 +408,7 @@ class Preview {
         ? 'Its balloon appeared on the right element.'
         : 'Its balloon appeared, drawn by another frame than the element.'
     this.run.check(stepId, [result('pass', where)])
-    return null
+    return isSeen
   }
 
   /** The highlight and the extra buttons. Those are looked at only, because a press would leave the workflow. */
@@ -463,8 +482,6 @@ class Preview {
 
 /** What was tried for each problem, so that no repair is tried twice. */
 class Repairs {
-  /** Problems nothing helped against. */
-  readonly accepted = new Set<string>()
   private readonly selectors = new Map<string, Set<string>>()
   private readonly sides = new Map<string, number>()
 
@@ -475,7 +492,7 @@ class Repairs {
     const { run } = this
     const { stepId } = trouble
     const order = run.captured.indexOf(stepId) + 1
-    const { studio, ledger, app, config } = run.context
+    const { studio, ledger, app } = run.context
     if (trouble.kind === 'other-control') {
       const step = ledger.plan.steps.find(({ id }) => id === stepId)!
       const decision = decide(rank(step, await app.inventory(), ({ info }) => info))
@@ -483,27 +500,38 @@ class Repairs {
       await retarget(run, stepId, decision.item)
       return true
     }
-    if (trouble.kind === 'hidden-balloon') {
-      return (await this.show(stepId)) || this.accept(trouble)
-    }
-    const { target } = trouble
-    if (!target) return false
-    const used = this.selectors.get(stepId) ?? new Set([run.record(stepId).selection?.selector ?? ''])
-    this.selectors.set(stepId, used)
-    const better = used.size < 3 ? await prove(app, target, config.profiles, used) : null
-    if (!better) return trouble.kind === 'look-alike' && this.accept(trouble)
-    used.add(better.selection.selector)
+    if (trouble.kind === 'hidden-balloon') return this.show(stepId)
+    const better =
+      trouble.kind === 'look-alike'
+        ? trouble.better
+        : trouble.target && (await this.better(stepId, trouble.target))
+    if (!better) return false
+    this.selectors.get(stepId)?.add(better.selection.selector)
     await studio.editSelector(order, better.selection.selector)
-    const stored = await studio.save(ledger.plan.workflowName)
+    const stored = await run.save()
     run.record(stepId).selection = stored.steps[order - 1]?.selection ?? null
     run.repaired(stepId, 'Its selector was replaced after the preview.')
     return true
   }
 
+  /** A selector that was not used for this step yet and works right now. */
+  async better(stepId: string, target: Target): Promise<Proof | null> {
+    const { app, config } = this.run.context
+    const used = this.selectors.get(stepId) ?? new Set([this.run.record(stepId).selection?.selector ?? ''])
+    this.selectors.set(stepId, used)
+    return used.size < 3 ? prove(app, target, config.profiles, used) : null
+  }
+
+  /** Whether anything is left to try for a balloon nobody can see. */
+  canShow(stepId: string): boolean {
+    if (!this.run.work.has(stepId)) return false
+    return !this.run.planned(stepId).settings.scroll || (this.sides.get(stepId) ?? 0) < MAIN_SIDES.length
+  }
+
   /** Tries the next thing that can bring a hidden balloon into sight, or returns false when none is left. */
   private async show(stepId: string): Promise<boolean> {
     const { run } = this
-    if (!run.work.has(stepId)) return false
+    if (!this.canShow(stepId)) return false
     const { settings } = run.planned(stepId)
     const at = this.sides.get(stepId) ?? 0
     const side = MAIN_SIDES[at]
@@ -523,11 +551,6 @@ class Repairs {
     run.repaired(stepId, text)
     return true
   }
-
-  private accept({ kind, stepId }: Trouble): true {
-    this.accepted.add(`${kind} ${stepId}`)
-    return true
-  }
 }
 
 /**
@@ -535,7 +558,7 @@ class Repairs {
  * asked for a change meanwhile, which has to be carried out first.
  */
 export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
-  const { studio, ledger, listener, signal, conversation, human } = run.context
+  const { ledger, listener, signal, conversation, human } = run.context
   const repairs = new Repairs(run)
   /** Whether what a person typed made a difference. A refused correction is no reason to play again. */
   const isCorrected = async (): Promise<boolean> => {
@@ -544,20 +567,21 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
     await applyCorrections(run)
     return ledger.plan !== plan
   }
+  const first = run.captured[0]!
   let interruptions = 0
   for (let round = 1; ; round++) {
     listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})`)
-    const stored = await studio.reopen(ledger.plan.workflowName)
-    run.stored = stored
-    if (stored.steps.length !== run.captured.length) {
-      throw new AuthoringError(
-        `The saved draft has ${stored.steps.length} steps, not ${run.captured.length}.`,
-      )
-    }
-    let trouble: Trouble | null = null
-    let problem: string | null = null
+    let count = 0
+    await run.attempt(first, 'The draft could not be opened again', async () => {
+      count = (await run.reopen()).steps.length
+    })
+    if (count !== run.captured.length)
+      throw new AuthoringError(`The saved draft has ${count} steps, not ${run.captured.length}.`)
+    let troubles: Trouble[] = []
+    let problem: string | null
     try {
-      trouble = await run.timed('preview', `round ${round}`, () => new Preview(run, repairs.accepted).play())
+      const preview = new Preview(run, repairs)
+      ;({ troubles, problem } = await run.timed('preview', `round ${round}`, () => preview.play()))
     } catch (error) {
       if (signal.aborted) throw new StoppedError()
       if (error instanceof HandedBack || error instanceof Interrupted) {
@@ -568,14 +592,24 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
           human.tell(`${problem} It is played again from the start.`)
           continue
         }
-      } else if (error instanceof AuthoringError) problem = error.message
-      else throw error
+      } else throw error
     }
     if (await isCorrected()) return 'corrected'
-    if (!trouble && !problem) return 'done'
-    if (trouble && (await repairs.attempt(trouble))) continue
+    let isRepaired = false
+    for (const trouble of troubles) {
+      try {
+        isRepaired = (await repairs.attempt(trouble)) || isRepaired
+      } catch (error) {
+        if (signal.aborted || !isRetriable(error)) throw error
+        problem = firstLine(error)
+      }
+    }
+    if (isRepaired) continue
+    // What nothing helped against stays in the report. Only what the preview cannot get past is a question.
+    const barrier = troubles.find(({ kind }) => kind === 'element' || kind === 'other-control')
+    if (!barrier && !problem) return 'done'
 
-    const stepId = trouble?.stepId ?? null
+    const stepId = barrier?.stepId ?? null
     const detail = stepId ? run.record(stepId).checks.find(({ name }) => name === 'preview')?.detail : problem
     const question: HumanQuestion = {
       stepId,

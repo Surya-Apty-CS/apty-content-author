@@ -110,7 +110,9 @@ const screens = {
       const input = el('input', {
         oninput: event => {
           query = event.target.value
-          rows()
+          // The old rows stay until the answer is there.
+          clearTimeout(searching)
+          searching = setTimeout(() => screen === 'list' && rows(), 400)
         },
       })
       input.value = query
@@ -301,21 +303,21 @@ const draw = () => {
   root.replaceChildren(...[...screens[screen](), ...panels()].filter(Boolean))
   if (screen === 'list') rows()
 }
-const rows = () =>
-  document
-    .getElementById('rows')
-    .replaceChildren(
-      ...listing
-        .filter(item => item.name.includes(query))
-        .map(item =>
-          el(
-            'div',
-            { 'data-qa': `${L}row`, onclick: () => openFlow(item.id) },
-            el('div', {}, item.name),
-            el('div', {}, 'Draft'),
-          ),
-        ),
+let searching = 0
+const rows = () => {
+  const found = listing
+    .filter(item => item.name.includes(query))
+    .map(item =>
+      el(
+        'div',
+        { 'data-qa': `${L}row`, onclick: () => openFlow(item.id) },
+        el('div', {}, item.name),
+        el('div', {}, 'Draft'),
+      ),
     )
+  const none = el('div', { 'data-qa': `${L}empty-state` }, 'No matching results found.')
+  document.getElementById('rows').replaceChildren(...(found.length > 0 ? found : [none]))
+}
 
 async function chooseApp(name) {
   application = name

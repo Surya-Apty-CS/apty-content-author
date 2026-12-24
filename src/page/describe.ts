@@ -9,10 +9,52 @@ import {
   isClosedHost,
   isRendered,
   parentOf,
+  rootsOf,
   safeQuery,
   visibleText,
   type Root,
 } from './tree.js'
+
+/** What several controls of one page have in common. Finding it again for each of them would take a large page seconds. */
+interface Shared {
+  labels: Map<Element, HTMLLabelElement[]>
+  hasHeader: Map<Element, boolean>
+  columns: Map<Element, Element[]>
+  names: Map<Element, string>
+}
+
+let shared: Shared | null = null
+
+/** Reads the page in one go, without a pause in which it could change. */
+export const inOneGo =
+  <T>(read: () => T) =>
+  (): T => {
+    const labels: Shared['labels'] = new Map()
+    // The browser searches the whole page each time it is asked for the labels of a field.
+    for (const root of rootsOf(document)) {
+      for (const label of root.querySelectorAll('label')) {
+        const field = label.control
+        if (field) labels.set(field, [...(labels.get(field) ?? []), label])
+      }
+    }
+    shared = { labels, hasHeader: new Map(), columns: new Map(), names: new Map() }
+    try {
+      return read()
+    } finally {
+      shared = null
+    }
+  }
+
+const labelsOf = (element: Element): HTMLLabelElement[] =>
+  shared ? (shared.labels.get(element) ?? []) : [...((element as HTMLInputElement).labels ?? [])]
+
+function remembered<T>(known: Map<Element, T> | undefined, element: Element, find: () => T): T {
+  const before = known?.get(element)
+  if (before !== undefined) return before
+  const found = find()
+  known?.set(element, found)
+  return found
+}
 
 const ROLE_KINDS: Record<string, ElementKind> = {
   button: 'button',
@@ -84,7 +126,7 @@ export function kindOf(element: Element, profile: AppProfile): ElementKind {
 export function isCandidate(element: Element, profile: AppProfile): boolean {
   if (element.matches(INTERACTIVE)) return true
   if (profile.kindRules.some(rule => element.matches(rule.match))) return true
-  if (rowOf(element, profile) === element) return true
+  if (isRowLike(element, profile) && rowOf(element, profile) === element) return true
   if (!(element instanceof HTMLElement) || element.childElementCount > 3) return false
   const ownText = [...element.childNodes].some(node => node instanceof Text && node.data.trim().length > 0)
   if (!ownText && !element.matches('img, svg, i, [class*="icon" i]')) return false
@@ -97,6 +139,16 @@ export function isCandidate(element: Element, profile: AppProfile): boolean {
   return !parent || getComputedStyle(parent).cursor !== 'pointer' || rowOf(element, profile) !== null
 }
 
+const isRowLike = (element: Element, profile: AppProfile): boolean =>
+  element.matches(ROW) || profile.recordRows.some(selector => element.matches(selector))
+
+const hasHeader = (table: Element): boolean =>
+  remembered(
+    shared?.hasHeader,
+    table,
+    () => table.querySelector('thead th, tr > th, [role="columnheader"]') !== null,
+  )
+
 /** The list row an element sits in, when that row is a record rather than a heading. */
 export function rowOf(element: Element, profile: AppProfile): Element | null {
   for (const selector of profile.recordRows) {
@@ -108,8 +160,7 @@ export function rowOf(element: Element, profile: AppProfile): Element | null {
   if (closest(row, 'thead')) return null
   const table = closest(row, 'table, [role="grid"], [role="treegrid"], [role="table"]')
   if (!table) return null
-  const hasHeader = table.querySelector('thead th, tr > th, [role="columnheader"]') !== null
-  return hasHeader && !closest(row, '[role="presentation"]') ? row : null
+  return hasHeader(table) && !closest(row, '[role="presentation"]') ? row : null
 }
 
 function columnOf(element: Element): string {
@@ -120,11 +171,18 @@ function columnOf(element: Element): string {
   if (label) return squash(label)
   const index =
     Number(cell.getAttribute('aria-colindex')) || [...(cell.parentElement?.children ?? [])].indexOf(cell) + 1
-  const headers = safeQuery(table, 'thead tr:last-child > *, [role="columnheader"]')
+  const headers = remembered(shared?.columns, table, () =>
+    safeQuery(table, 'thead tr:last-child > *, [role="columnheader"]'),
+  )
   const header =
     headers.find(item => Number(item.getAttribute('aria-colindex')) === index) ?? headers[index - 1]
   return header ? visibleText(header, { limit: 80 }) : ''
 }
+
+/** Shows what was chosen or typed as its own text. That is a value, and never a name. */
+const showsValue = (element: Element): boolean =>
+  isField(element) ||
+  element.matches('[role="combobox"], [role="listbox"], [role="spinbutton"], [role="searchbox"]')
 
 const byIds = (element: Element, attribute: string): string => {
   const root = element.getRootNode() as Root
@@ -132,7 +190,10 @@ const byIds = (element: Element, attribute: string): string => {
     .split(/\s+/)
     .filter(Boolean)
     .map(id => root.getElementById(id) ?? document.getElementById(id))
-    .map(found => (found ? found.getAttribute('aria-label') || visibleText(found, { limit: 120 }) : ''))
+    .map(found => {
+      if (!found) return ''
+      return found.getAttribute('aria-label') || (showsValue(found) ? '' : visibleText(found, { limit: 120 }))
+    })
     .filter(Boolean)
     .join(' ')
 }
@@ -164,10 +225,10 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     ['aria-label', () => element.getAttribute('aria-label') ?? ''],
     [
       'label',
-      () => {
-        const labels = (element as HTMLInputElement).labels
-        return labels ? [...labels].map(label => visibleText(label, { limit: 120 })).join(' ') : ''
-      },
+      () =>
+        labelsOf(element)
+          .map(label => visibleText(label, { limit: 120 }))
+          .join(' '),
     ],
     [
       'button value',
@@ -176,7 +237,7 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     [
       'text',
       () =>
-        isField(element)
+        showsValue(element)
           ? ''
           : visibleText(element, {
               limit: 120,
@@ -205,7 +266,7 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     ],
     ['placeholder', () => element.getAttribute('placeholder') ?? ''],
     ['column', () => columnOf(element)],
-    ['nearby text', () => (isField(element) ? nearbyText(element) : '')],
+    ['nearby text', () => (showsValue(element) ? nearbyText(element) : '')],
   ]
   for (const [source, read] of answers) {
     const label = squash(read()).replace(/[\s*:]+$/, '')
@@ -222,24 +283,24 @@ export function sectionOf(element: Element): string {
   const parts: string[] = []
   for (const outer of ancestors(element)) {
     if (!outer.matches(SECTION)) continue
-    const legend = outer.querySelector(':scope > legend, :scope > caption')
-    const heading =
-      outer.querySelector(
-        ':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > header',
-      ) ??
-      outer.querySelector(
-        ':scope > * > h1, :scope > * > h2, :scope > * > h3, :scope > * > h4, :scope > .title',
-      )
-    const name =
-      byIds(outer, 'aria-labelledby') ||
-      outer.getAttribute('aria-label') ||
-      (legend ? visibleText(legend, { limit: 80 }) : '') ||
-      (heading ? visibleText(heading, { limit: 80 }) : '')
-    const text = squash(name)
+    const text = remembered(shared?.names, outer, () => nameOfSection(outer))
     if (text && !parts.includes(text)) parts.push(text)
     if (parts.length === 2) break
   }
   return parts.join(' in ')
+}
+
+function nameOfSection(outer: Element): string {
+  const legend = outer.querySelector(':scope > legend, :scope > caption')
+  const heading =
+    outer.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > header') ??
+    outer.querySelector(':scope > * > h1, :scope > * > h2, :scope > * > h3, :scope > * > h4, :scope > .title')
+  const name =
+    byIds(outer, 'aria-labelledby') ||
+    outer.getAttribute('aria-label') ||
+    (legend ? visibleText(legend, { limit: 80 }) : '') ||
+    (heading ? visibleText(heading, { limit: 80 }) : '')
+  return squash(name)
 }
 
 /** Labels of the folders above a menu item, outermost first. */
@@ -328,12 +389,21 @@ const isEnabled = (element: Element): boolean =>
   !element.matches(':disabled') &&
   closest(element, '[aria-disabled="true"], [inert], fieldset:disabled') === null
 
+/** Stops at the second one: a large form is asked this for each of its fields. */
+function holdsSeveralFields(holder: Element): boolean {
+  const walker = document.createTreeWalker(holder, NodeFilter.SHOW_ELEMENT)
+  let fields = 0
+  for (let node = walker.nextNode(); node && fields < 2; node = walker.nextNode())
+    if ((node as Element).matches('input, select, textarea')) fields++
+  return fields > 1
+}
+
 function isRequired(element: Element, profile: AppProfile): boolean {
   if (element.matches(':required, [aria-required="true"]')) return true
   if (!isField(element)) return false
   let holder: Element | null = element.parentElement
   for (let level = 0; holder && level < 3; level++, holder = holder.parentElement) {
-    if (holder.querySelectorAll('input, select, textarea').length > 1) return false
+    if (holdsSeveralFields(holder)) return false
     const field = holder
     if (profile.requiredMarkers.some(selector => field.matches(selector) || field.querySelector(selector)))
       return true
@@ -396,23 +466,34 @@ const isControl = (node: Element, row: Element, profile: AppProfile): boolean =>
   !isField(node) &&
   isCandidate(node, profile)
 
+/** All a row says, with what is typed in it. */
+function textsOf(row: Element): string {
+  const texts = ROW_KEYS.map(name => row.getAttribute(name) ?? '')
+  const add = (node: Node): void => {
+    const text = textOf(node)
+    if (text) texts.push(text)
+    if (node instanceof Element) shadowOf(node)?.childNodes.forEach(add)
+    node.childNodes.forEach(add)
+  }
+  add(row)
+  return texts.join('\n')
+}
+
+function textOf(node: Node): string {
+  if (node instanceof Text) return node.data.trim()
+  if (node instanceof HTMLInputElement) return ['checkbox', 'radio'].includes(node.type) ? '' : node.value
+  return node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement ? node.value : ''
+}
+
 /** What tells one record from another. `ofRecord` leaves out its controls, which every record has. */
-function contentOf(
-  row: Element,
-  element: Element | null,
-  profile: AppProfile,
-): { all: string; ofRecord: string } {
+function contentOf(row: Element, element: Element, profile: AppProfile): { all: string; ofRecord: string } {
   const keys = ROW_KEYS.map(name => row.getAttribute(name) ?? '')
   const all = [...keys]
   const ofRecord = [...keys]
   const add = (node: Node, inControl: boolean): void => {
     const within =
       inControl || (node instanceof Element && (node === element || isControl(node, row, profile)))
-    let text = ''
-    if (node instanceof Text) text = node.data.trim()
-    else if (node instanceof HTMLInputElement)
-      text = ['checkbox', 'radio'].includes(node.type) ? '' : node.value
-    else if (node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) text = node.value
+    const text = textOf(node)
     if (text) {
       all.push(text)
       if (!within) ofRecord.push(text)
@@ -428,8 +509,8 @@ function contentOf(
 function rowIdentity(row: Element, element: Element, id: number, profile: AppProfile): string {
   const { all, ofRecord } = contentOf(row, element, profile)
   const twin = [...(row.parentElement?.children ?? [])].some(
-    other =>
-      other !== row && other.localName === row.localName && contentOf(other, null, profile).all === all,
+    // Asked while a press is under way, so a long list must not hold up the application.
+    other => other !== row && other.localName === row.localName && textsOf(other) === all,
   )
   return ofRecord === '' || twin ? `${all}\n${id}` : all
 }

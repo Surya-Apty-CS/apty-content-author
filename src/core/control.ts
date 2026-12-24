@@ -52,6 +52,11 @@ export class RunControl {
     return this.current
   }
 
+  /** Whether a person is at work in the application now: they have it, or they were asked to do something. */
+  get isWithPerson(): boolean {
+    return this.invited > 0 || this.current === 'paused' || this.current === 'person-in-control'
+  }
+
   /** How often work was held up. A wait that ran out meanwhile has not really run out. */
   get interruptions(): number {
     return this.breaks

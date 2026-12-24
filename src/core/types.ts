@@ -129,8 +129,8 @@ export interface FrameSummary {
   elementsSeen: number
   truncated: boolean
   canvasOnly: boolean
-  /** What is on the screen, without record data, for telling screens apart. */
-  signature: string[]
+  /** How many different controls there are, up to a limit. The part of the page with most is the main one. */
+  distinctControls: number
 }
 
 export interface SelectorProposal {

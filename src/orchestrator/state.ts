@@ -5,7 +5,7 @@ import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { LiveEvent } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import type { Plan, PlanStep } from '../core/plan.js'
+import { sampleValues, type Plan, type PlanStep } from '../core/plan.js'
 import type { Settings } from '../core/settings.js'
 import {
   AuthoringError,
@@ -17,9 +17,9 @@ import {
   type Trigger,
   type WatchedEvents,
 } from '../core/types.js'
-import { isGone } from '../app/frames.js'
+import { frameUrl, isGone } from '../app/frames.js'
 import { isPlainSave } from '../policy/consequence.js'
-import { hostAllowed, judge, type Verdict } from '../policy/gate.js'
+import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
 import type { StudioDriver } from '../studio/driver.js'
 import type { StepSettings } from '../studio/form.js'
@@ -93,10 +93,12 @@ export interface AttemptOptions {
   onReturn?: () => Promise<'done' | 'again'>
 }
 
-const isRetriable = (error: unknown): error is Error =>
+export const isRetriable = (error: unknown): error is Error =>
   error instanceof AuthoringError ||
   isGone(error) ||
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
+
+export const firstLine = (error: Error): string => error.message.split('\n')[0]!
 
 const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, info.fingerprint].join(' ')
 
@@ -109,6 +111,8 @@ export class RunState {
   /** The settings each step has in Studio, as they were entered last. */
   readonly entered = new Map<string, Settings>()
   stored: StoredWorkflow | null = null
+  /** The workflow of this run, whatever name it has. Null until the server said so. */
+  private sourceId: string | null
   /** Whether steps are being made, not played. */
   isAuthoring = false
   /** The step being worked on. */
@@ -127,9 +131,40 @@ export class RunState {
   readonly control: RunControl
 
   constructor(readonly context: RunContext) {
-    this.saveSpent = context.ledger.entries?.().some(({ type }) => type === 'save-spent') ?? false
+    const entries = context.ledger.entries?.() ?? []
+    this.saveSpent = entries.some(({ type }) => type === 'save-spent')
+    this.sourceId = entries.findLast(entry => entry.type === 'saved')?.sourceId ?? null
     this.control = context.control ?? RunControl.from(context.signal)
     for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
+  }
+
+  /** Saves the draft, and notes what is in it. */
+  async save(): Promise<StoredWorkflow> {
+    const { ledger, studio } = this.context
+    if (!this.stored) ledger.write({ type: 'saving' })
+    const stored = this.keep(await studio.save(ledger.plan.workflowName))
+    const { id: workflowId, sourceId, steps } = stored
+    ledger.write({ type: 'saved', workflowId, sourceId, steps: steps.length, order: [...this.captured] })
+    return stored
+  }
+
+  /** Opens the draft again from Studio's list, which proves that it is really there. */
+  async reopen(): Promise<StoredWorkflow> {
+    const { ledger, studio } = this.context
+    return this.keep(await studio.reopen(ledger.plan.workflowName))
+  }
+
+  /** Studio is asked for a name, and somebody can have given that name to another workflow since. */
+  private keep(stored: StoredWorkflow): StoredWorkflow {
+    if (this.sourceId && stored.sourceId && stored.sourceId !== this.sourceId) {
+      throw new AuthoringError(
+        `"${this.context.ledger.plan.workflowName}" is another workflow now than the one this run made.`,
+        'This tool never changes a workflow it did not make. Look in Studio which one is yours.',
+      )
+    }
+    this.sourceId ??= stored.sourceId
+    this.stored = stored
+    return stored
   }
 
   record(stepId: string): StepRecord {
@@ -177,6 +212,8 @@ export class RunState {
     for (const { id } of plan.steps) if (!this.records.has(id)) this.records.set(id, freshRecord(id))
     this.say({ type: 'plan-changed', stepId, origin, text })
     this.context.listener.plan?.(plan)
+    // No selector may hold a sample value, and that goes for a new one, too.
+    this.context.app.setSamples(sampleValues(plan))
   }
 
   /** Gives the captured steps their numbers in Studio again after one was taken out. */
@@ -217,6 +254,12 @@ export class RunState {
     const kept = this.record(stepId).checks.filter(({ name }) => !names.has(name))
     this.update(stepId, { checks: [...kept, ...results] })
     for (const { name, status, detail } of results) this.say({ type: 'check', stepId, name, status, detail })
+  }
+
+  forget(stepId: string, name: CheckResult['name']): void {
+    const { checks } = this.record(stepId)
+    const kept = checks.filter(check => check.name !== name)
+    if (kept.length < checks.length) this.update(stepId, { checks: kept })
   }
 
   repaired(stepId: string, what: string): void {
@@ -273,6 +316,14 @@ export class RunState {
     return { option: answer, text }
   }
 
+  /** Hosts of parts of the page that nobody allowed. Nothing is done there, and a person should know. */
+  async foreignHosts(): Promise<string[]> {
+    const { app, config } = this.context
+    const urls = (await app.screen()).frames.map(({ frame }) => frameUrl(frame))
+    const foreign = urls.filter(url => !hostAllowed(url, config.application.allowedHosts))
+    return [...new Set(foreign.map(hostOf))].filter(Boolean)
+  }
+
   /** Whether the gate would let a step through as it is now. Asks nobody. */
   verdictOn(step: PlanStep, target: Target): Promise<Verdict> {
     return this.judged(step, target)
@@ -280,12 +331,13 @@ export class RunState {
 
   private async judged(step: PlanStep, target: Target, saveAllowed = false): Promise<Verdict> {
     const { app, config } = this.context
-    const { profileId } = await app.frames.call(target.frame, 'summary')
+    const { profileId } = await app.frames.call(target.frame, 'identity')
     const verdict = judge({
       step,
       info: target.info,
       profile: getProfile(profileId, config.profiles),
       pageUrl: app.page.url(),
+      frameUrl: frameUrl(target.frame),
       allowedHosts: config.application.allowedHosts,
       saveAllowed,
     })
@@ -347,7 +399,7 @@ export class RunState {
   async canSaveOnce(target: Target): Promise<boolean> {
     const { app, config } = this.context
     if (config.application.allowSave !== 'once' || this.saveSpent) return false
-    const { profileId } = await app.frames.call(target.frame, 'summary')
+    const { profileId } = await app.frames.call(target.frame, 'identity')
     return isPlainSave(target.info, getProfile(profileId, config.profiles))
   }
 
@@ -434,7 +486,7 @@ export class RunState {
         const answer = await this.ask({
           stepId,
           title: what,
-          detail: [error.message.split('\n')[0], advice].filter(Boolean).join(' '),
+          detail: [firstLine(error), advice].filter(Boolean).join(' '),
           options: [
             { id: 'retry', label: 'Try again' },
             ...(byHand ? [{ id: 'done', label: 'I did it by hand' }] : []),
@@ -455,7 +507,10 @@ export function outcomeOf(record: StepRecord, captureOnly: boolean): Outcome {
   if (record.checks.some(({ status }) => status === 'fail')) return 'NEEDS YOU'
   const preview = record.checks.find(({ name }) => name === 'preview')
   if (preview?.status !== 'pass') return 'NEEDS YOU'
-  const trigger = record.checks.find(({ name }) => name === 'trigger')
-  if (trigger?.status === 'not-tested' && !captureOnly) return 'NEEDS YOU'
+  if (record.target) {
+    const trigger = record.checks.find(({ name }) => name === 'trigger')
+    // Without this check, the run was stopped before the step was carried out.
+    if (!trigger || (trigger.status === 'not-tested' && !captureOnly)) return 'NEEDS YOU'
+  }
   return record.repairs.length > 0 ? 'REPAIRED' : 'PASSED'
 }

@@ -12,7 +12,7 @@ import {
   type Settings,
 } from '../../src/core/settings.js'
 import { waysAfter, waysIn } from '../../src/orchestrator/ways.js'
-import { notYetNoted } from '../../src/orchestrator/run.js'
+import { leftOver } from '../../src/orchestrator/resume.js'
 import { readStoredWorkflow, type StoredStep } from '../../src/studio/stored.js'
 import { planStep } from './make.js'
 
@@ -174,7 +174,7 @@ describe('settings in a plan', () => {
   })
 })
 
-describe('notYetNoted', () => {
+describe('leftOver', () => {
   const stored = (kinds: Array<[StoredStep['kind'], string]>) =>
     readStoredWorkflow({
       id: 'w',
@@ -188,7 +188,7 @@ describe('notYetNoted', () => {
   const saved = [planStep({ name: 'A' }), planStep({ name: 'B' })]
 
   it('finds what was stored and not noted, and nothing else', () => {
-    const extra = notYetNoted(
+    const extra = leftOver(
       stored([
         ['control', 'A'],
         ['branch', 'Step 2'],
@@ -197,12 +197,12 @@ describe('notYetNoted', () => {
       ]),
       saved,
     )
-    expect(extra?.map(({ order }) => order)).toEqual([2, 4])
+    expect(extra?.unnoted.map(({ order }) => order)).toEqual([2, 4])
     const exact = stored([
       ['control', 'A'],
       ['control', 'B'],
     ])
-    expect(notYetNoted(exact, saved)).toEqual([])
+    expect(leftOver(exact, saved)).toEqual({ unnoted: [], dropped: [] })
   })
 
   it('does not take another draft for its own', () => {
@@ -211,8 +211,19 @@ describe('notYetNoted', () => {
       ['control', 'Not mine'],
       ['control', 'B'],
     ])
-    expect(notYetNoted(other, saved)).toBeNull()
-    expect(notYetNoted(stored([['control', 'A']]), saved)).toBeNull()
+    expect(leftOver(other, saved)).toBeNull()
+    expect(leftOver(stored([['control', 'A']]), saved)).toBeNull()
+  })
+  it('knows a step that was being renamed, and one that was being taken out', () => {
+    const draft = stored([
+      ['control', 'A'],
+      ['control', 'Old name'],
+      ['control', 'C'],
+    ])
+    const renamed = [saved[0]!, { action: 'click' as const, name: null }, planStep({ name: 'C' })]
+    expect(leftOver(draft, renamed)).toEqual({ unnoted: [], dropped: [] })
+    const extra = leftOver(draft, [saved[0]!, null, planStep({ name: 'C' })])
+    expect(extra?.dropped.map(({ name }) => name)).toEqual(['Old name'])
   })
 })
 

@@ -62,10 +62,8 @@ const stateOf = async (app: AppDriver): Promise<string> =>
     (await app.inventory()).map(({ info }) => [info.kind, info.label, info.section, info.enabled]),
   ])
 
-const nameOf = async (app: AppDriver): Promise<string> => {
-  const { summary } = (await app.screen()).main
-  return summary.heading || summary.title
-}
+/** Headings and titles often are the name of a record, so the AI is told the code of the screen or nothing. */
+const nameOf = async (app: AppDriver): Promise<string> => (await app.screen()).main.summary.screenToken ?? ''
 
 /** Asks the AI about a coming step while something else is going on. Its answer is kept by the assistant. */
 export async function lookAhead(step: PlanStep, app: AppDriver, assistant: Assistant): Promise<void> {
@@ -221,12 +219,11 @@ async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): P
       info.kind === step.kind ||
       (step.kind === 'cell' && info.isRecordData && (data || info.kind !== 'button')),
   )
-  const matching: Target[] = []
-  for (const row of rows) {
-    if (!data || (await app.frames.call(row.frame, 'valueMatches', row.info.id, data))) matching.push(row)
-  }
-  const first = matching[0]
-  if (!first) return []
-  // Any row serves when none is named. The label is the plan's own, because the real one is withheld.
-  return [{ frame: first.frame, info: { ...first.info, label: step.label, isRecordData: true } }]
+  // Any row serves when none is named. Where several fit a name equally well, a person chooses.
+  const matching = data ? await app.recordsWith(rows, data) : rows.slice(0, 1)
+  // The label is the plan's own, because the real one is withheld.
+  return matching.map(({ frame, info }) => ({
+    frame,
+    info: { ...info, label: step.label, isRecordData: true },
+  }))
 }

@@ -135,7 +135,7 @@ async function remove(
   unsaved: string[],
   branch: number | null,
 ): Promise<string[]> {
-  const { studio, ledger } = run.context
+  const { studio } = run.context
   await run.attempt(stepId, 'The step could not be taken out', async () => {
     await studio.endCapture()
     const at = run.captured.indexOf(stepId)
@@ -148,8 +148,7 @@ async function remove(
     run.entered.delete(stepId)
     run.toRetarget.delete(stepId)
     run.renumber()
-    const stored = await studio.save(ledger.plan.workflowName)
-    run.stored = stored
+    const stored = await run.save()
     if (stored.steps.length !== run.captured.length) {
       throw new AuthoringError(
         `The saved draft has ${stored.steps.length} steps, not ${run.captured.length}.`,

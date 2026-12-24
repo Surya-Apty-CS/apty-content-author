@@ -116,6 +116,8 @@ export interface StoredStep {
 
 export interface StoredWorkflow {
   id: string
+  /** Stays the same when Studio starts a new version. Null where the server does not say. */
+  sourceId: string | null
   name: string
   steps: StoredStep[]
 }
@@ -208,9 +210,10 @@ const kindOf = (step: RawStep): StoredStep['kind'] =>
 export function readStoredWorkflow(body: unknown): StoredWorkflow | null {
   const parsed = WorkflowSchema.safeParse(body)
   if (!parsed.success) return null
-  const { id, locales, steps } = parsed.data
+  const { id, sourceId, locales, steps } = parsed.data
   return {
     id,
+    sourceId: sourceId ?? null,
     name: locales[0]?.name ?? '',
     steps: steps
       .toSorted((a, b) => a.order - b.order)

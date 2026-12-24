@@ -373,36 +373,48 @@ export class StudioDriver extends Drawing {
         'Use a name of its own.',
       )
     }
-    const answer = this.popup.waitForResponse(
-      response =>
-        response.request().method() === 'GET' && /\/workflow\/[0-9a-f-]{36}(?:\?|$)/i.test(response.url()),
-      { timeout: this.timing.screen },
-    )
+    const answer = this.popup
+      .waitForResponse(
+        response =>
+          response.request().method() === 'GET' && /\/workflow\/[0-9a-f-]{36}(?:\?|$)/i.test(response.url()),
+        { timeout: this.timing.screen },
+      )
+      .catch(() => null)
     await row.first().click({ timeout: this.timing.action })
-    const stored = await this.parse(await answer)
+    const response = await answer
+    if (!response) throw new AuthoringError('Studio did not load the draft.')
+    const stored = await this.parse(response)
     await this.until('the workflow is open', () => this.isShown(MARKERS.workflow.canvas))
     return stored
   }
 
-  /** Whether the list already has a workflow with this name. */
-  async nameIsTaken(workflowName: string): Promise<boolean> {
+  /** Whether the list already has a workflow with this name, or null when it does not say. */
+  async nameIsTaken(workflowName: string): Promise<boolean | null> {
     await this.openList()
     const search = this.shown(MARKERS.list.search)
-    if (!(await poll(() => search.isVisible(), { timeout: 5_000, signal: this.signal }))) return false
+    const isLoaded = await poll(async () => (await search.isVisible()) || this.isShown(MARKERS.list.empty), {
+      timeout: this.timing.action,
+      signal: this.signal,
+    })
+    if (!isLoaded) return null
+    // Without any workflow there is nothing to search either.
+    if (!(await search.isVisible())) return false
     const input = search.locator('input').or(search).last()
     await input.fill(workflowName)
-    // The list follows the search after a pause. An empty list settles it at once.
+    const wanted = squash(workflowName).toLowerCase()
+    // The list follows the search after a pause. It has, once it is empty or shows nothing but similar names.
     const settled = await poll(
-      async () =>
-        (await this.rowNamed(workflowName).count()) > 0
-          ? 'taken'
-          : (await this.isShown(MARKERS.list.empty))
-            ? 'free'
-            : null,
-      { timeout: 1_500, interval: 100, signal: this.signal },
+      async () => {
+        if ((await this.rowNamed(workflowName).count()) > 0) return 'taken'
+        if (await this.isShown(MARKERS.list.empty)) return 'free'
+        const rows = await this.at(MARKERS.list.row).allInnerTexts()
+        const isFiltered = rows.length > 0 && rows.every(row => squash(row).toLowerCase().includes(wanted))
+        return isFiltered ? 'free' : null
+      },
+      { timeout: this.timing.action, interval: 100, signal: this.signal },
     )
     await input.fill('')
-    return settled === 'taken'
+    return settled && settled === 'taken'
   }
 
   /** A preview left over from before would answer in place of this one. */

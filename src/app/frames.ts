@@ -28,7 +28,18 @@ export function agentSource(): string {
 const GONE =
   /execution context was destroyed|frame (?:was|got) detached|frame has been detached|cannot find context|target closed|context or browser has been closed|navigat/i
 
-export const isGone = (error: unknown): boolean => error instanceof Error && GONE.test(error.message)
+export const isGone = (error: unknown): boolean =>
+  error instanceof Error && !(error instanceof AuthoringError) && GONE.test(error.message)
+
+/** The frame is there and says nothing: it is busy, or about to be replaced. Nothing may be concluded from it. */
+class SilentFrame extends AuthoringError {
+  constructor() {
+    super('A part of the page did not answer.', 'The application may be busy. Try again in a moment.')
+  }
+}
+
+/** For whoever only wants to know what can be read right now. A check must not take silence for "nothing there". */
+export const isAway = (error: unknown): boolean => isGone(error) || error instanceof SilentFrame
 
 const PATIENCE = 8_000
 
@@ -36,10 +47,7 @@ const PATIENCE = 8_000
 async function inTime<T>(work: Promise<T>, patience = PATIENCE): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('Execution context was destroyed: no answer from the frame.')),
-      patience,
-    )
+    timer = setTimeout(() => reject(new SilentFrame()), patience)
   })
   try {
     return await Promise.race([work, late])
@@ -47,6 +55,13 @@ async function inTime<T>(work: Promise<T>, patience = PATIENCE): Promise<T> {
     clearTimeout(timer)
     work.catch(() => undefined)
   }
+}
+
+/** The address a frame's content comes from. Frames that were filled by script belong to the page around them. */
+export function frameUrl(frame: Frame): string {
+  let current: Frame | null = frame
+  while (current?.parentFrame() && !/^https?:/.test(current.url())) current = current.parentFrame()
+  return (current ?? frame).url()
 }
 
 /** A frame as a person would name it, for reports. Addresses are left out because they hold session IDs. */
@@ -57,6 +72,20 @@ export function frameDepth(frame: Frame): number {
   let depth = 0
   for (let parent = frame.parentFrame(); parent; parent = parent.parentFrame()) depth++
   return depth
+}
+
+/** Asks the element that holds a frame, in the page around it. */
+async function inFrameElement<T>(
+  frame: Frame,
+  ask: (element: Element, given: string) => T,
+  given = '',
+): Promise<T> {
+  const element = (await inTime(frame.frameElement())) as ElementHandle<Element>
+  try {
+    return await inTime(element.evaluate(ask, given))
+  } finally {
+    element.dispose().catch(() => undefined)
+  }
 }
 
 type Call = {
@@ -83,7 +112,9 @@ export class FrameSet {
     await this.page.exposeBinding(this.channel, ({ frame }, message: unknown) => {
       if (message === 'changed' || message === 'pressed') this.onMessage(frame, message)
     })
-    await this.page.addInitScript({ content: agentSource() })
+    // With the settings from the start, a press in a new document is heard before anybody asks it anything.
+    const start = `Reflect.get(globalThis, Symbol.for('apty-content-author')).configure(${JSON.stringify(this.settings)})`
+    await this.page.addInitScript({ content: `${agentSource()};${start}` })
     await Promise.all(this.all().map(frame => inTime(this.ensure(frame)).catch(() => undefined)))
   }
 
@@ -126,7 +157,8 @@ export class FrameSet {
             (PageAgent & { ready?: boolean }) | undefined
           if (!agent?.ready) return { missing: true as const }
           const fn = agent[method] as (...given: unknown[]) => unknown
-          return { missing: false as const, value: fn(...values) }
+          // As text, because Playwright walks through a large object many times slower than the browser does.
+          return { missing: false as const, value: JSON.stringify(fn(...values)) as string | undefined }
         },
         [name, args] as [K, unknown[]],
       )
@@ -136,7 +168,7 @@ export class FrameSet {
       answer = await inTime(run())
     }
     if (answer.missing) throw new AuthoringError(`The page reader could not start in ${frameLabel(frame)}.`)
-    return answer.value as ReturnType<PageAgent[K]>
+    return (answer.value === undefined ? undefined : JSON.parse(answer.value)) as ReturnType<PageAgent[K]>
   }
 
   async handle(frame: Frame, id: number): Promise<ElementHandle<HTMLElement> | null> {
@@ -155,9 +187,14 @@ export class FrameSet {
   /** Whether the frame itself is on screen, with every frame around it. */
   async isShown(frame: Frame): Promise<boolean> {
     for (let current: Frame | null = frame; current?.parentFrame(); current = current.parentFrame()) {
-      const element = await current.frameElement().catch(() => null)
-      const box = await element?.boundingBox().catch(() => null)
-      if (!element || !box || box.width < 2 || box.height < 2 || !(await element.isVisible())) return false
+      const isShown = await inFrameElement(current, element => {
+        const { width, height } = element.getBoundingClientRect()
+        return width >= 2 && height >= 2 && getComputedStyle(element).visibility !== 'hidden'
+      }).catch((error: unknown) => {
+        if (isGone(error)) return false
+        throw error
+      })
+      if (!isShown) return false
     }
     return true
   }
@@ -168,12 +205,9 @@ export class FrameSet {
     for (let current: Frame | null = frame; current?.parentFrame(); current = current.parentFrame()) {
       const parent = current.parentFrame()!
       await this.call(parent, 'quietFor')
-      const element = await current.frameElement()
       path.unshift(
-        await element.evaluate(node =>
-          (Reflect.get(globalThis, Symbol.for('apty-content-author')) as PageAgent).frameSelector(
-            node as Element,
-          ),
+        await inFrameElement(current, element =>
+          (Reflect.get(globalThis, Symbol.for('apty-content-author')) as PageAgent).frameSelector(element),
         ),
       )
     }
@@ -183,8 +217,7 @@ export class FrameSet {
   /** The frame sits inside a shadow root, which a plain selector cannot name from outside. */
   async isInShadow(frame: Frame): Promise<boolean> {
     for (let current: Frame | null = frame; current?.parentFrame(); current = current.parentFrame()) {
-      const element = await current.frameElement()
-      if (await element.evaluate(node => node.getRootNode() instanceof ShadowRoot)) return true
+      if (await inFrameElement(current, element => element.getRootNode() instanceof ShadowRoot)) return true
     }
     return false
   }
@@ -201,18 +234,20 @@ export class FrameSet {
         current?.parentFrame() && matches;
         current = current.parentFrame()
       ) {
-        const element = await current.frameElement().catch(() => null)
-        matches = Boolean(
-          await element
-            ?.evaluate((node, selector) => {
-              try {
-                return (node as Element).matches(selector)
-              } catch {
-                return false
-              }
-            }, path[level--] ?? '')
-            .catch(() => false),
-        )
+        matches = await inFrameElement(
+          current,
+          (element, selector) => {
+            try {
+              return element.matches(selector)
+            } catch {
+              return false
+            }
+          },
+          path[level--] ?? '',
+        ).catch((error: unknown) => {
+          if (isGone(error)) return false
+          throw error
+        })
       }
       if (matches) found.push(frame)
     }

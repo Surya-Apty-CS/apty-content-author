@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AiCallRecord } from '../ai/assistant.js'
 import type { RecordedEvent } from './live.js'
@@ -33,7 +33,12 @@ export interface StepRecord {
 export type LedgerEvent =
   | { type: 'run'; event: 'started' | 'resumed' | 'stopped' | 'finished'; detail?: string }
   | { type: 'step'; record: StepRecord }
-  | { type: 'saved'; workflowId: string; steps: number }
+  /** Written before the first save: the answer can be lost when the run is stopped right then. */
+  | { type: 'saving' }
+  /** `order` are the steps as Studio has them from now on. */
+  | { type: 'saved'; workflowId: string; sourceId: string | null; steps: number; order: string[] }
+  /** Something nobody expected, with where it happened. */
+  | { type: 'error'; detail: string }
   | { type: 'question'; stepId: string | null; title: string; answer: string; milliseconds: number }
   | { type: 'note'; stepId: string | null; text: string }
   | { type: 'live'; event: RecordedEvent }
@@ -79,15 +84,19 @@ const FREE_TEXT = new Set([
   'repairs',
   'why',
   'reason',
+  'problem',
+  'advice',
 ])
 
 /** Sample values go from free text only: a sample value of "step" must not change the record's own words. */
-function clean(value: unknown, samples: readonly string[], free: boolean): unknown {
-  if (typeof value === 'string') return redact(value, free ? samples : [])
-  if (Array.isArray(value)) return value.map(item => clean(item, samples, free))
+const isFreeText = (key: string): boolean => FREE_TEXT.has(key)
+
+function clean(value: unknown, samples: readonly string[], isFree = isFreeText, key = ''): unknown {
+  if (typeof value === 'string') return redact(value, isFree(key) ? samples : [])
+  if (Array.isArray(value)) return value.map(item => clean(item, samples, isFree, key))
   if (value === null || typeof value !== 'object') return value
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, clean(item, samples, FREE_TEXT.has(key))]),
+    Object.entries(value).map(([name, item]) => [name, clean(item, samples, isFree, name)]),
   )
 }
 
@@ -114,7 +123,10 @@ export class Ledger {
   changePlan(plan: Plan): void {
     this.current = PlanSchema.parse(plan)
     for (const value of sampleValues(this.current)) this.samples.add(value)
-    writeFileSync(join(this.folder, 'plan.json'), JSON.stringify(this.current, null, 2), { mode: 0o600 })
+    // In one go: half a plan would make the run impossible to resume.
+    const path = join(this.folder, 'plan.json')
+    writeFileSync(`${path}.new`, JSON.stringify(this.current, null, 2), { mode: 0o600 })
+    renameSync(`${path}.new`, path)
   }
 
   static create(runsDir: string, plan: Plan, procedure: string): Ledger {
@@ -133,15 +145,22 @@ export class Ledger {
 
   static open(runsDir: string, runId: string): Ledger {
     const folder = join(runsDir, runId)
+    const notes = join(folder, 'ledger.jsonl')
     if (!/^[\w-]+$/.test(runId) || !existsSync(join(folder, 'plan.json'))) {
       throw new AuthoringError(`There is no run named ${runId}.`)
     }
-    return new Ledger(
-      folder,
-      runId,
-      PlanSchema.parse(JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'))),
-      readFileSync(join(folder, 'procedure.txt'), 'utf8'),
-    )
+    // What follows half a line would be lost along with it.
+    if (existsSync(notes) && !readFileSync(notes, 'utf8').endsWith('\n')) appendFileSync(notes, '\n')
+    try {
+      return new Ledger(
+        folder,
+        runId,
+        PlanSchema.parse(JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'))),
+        readFileSync(join(folder, 'procedure.txt'), 'utf8'),
+      )
+    } catch {
+      throw new AuthoringError(`The files of run ${runId} are damaged.`, 'Start a new run.')
+    }
   }
 
   write(event: LedgerEvent): void {
@@ -151,17 +170,25 @@ export class Ledger {
       workflowName: this.plan.workflowName,
       ...event,
     }
-    appendFileSync(
-      join(this.folder, 'ledger.jsonl'),
-      `${JSON.stringify(clean(entry, [...this.samples], false))}\n`,
-      { mode: 0o600 },
-    )
+    appendFileSync(join(this.folder, 'ledger.jsonl'), `${JSON.stringify(this.withoutSamples(entry))}\n`, {
+      mode: 0o600,
+    })
+  }
+
+  /** For whatever may be passed on: free text without sample values, keys and tokens. */
+  withoutSamples<T>(value: T): T {
+    return clean(value, [...this.samples]) as T
   }
 
   recordAi(call: AiCallRecord): void {
+    const { prompt, answer } = clean(
+      { prompt: call.prompt, answer: call.answer },
+      [...this.samples],
+      () => true,
+    ) as Pick<AiCallRecord, 'prompt' | 'answer'>
     appendFileSync(
       join(this.folder, 'ai-log.jsonl'),
-      `${JSON.stringify({ at: new Date().toISOString(), ...call })}\n`,
+      `${JSON.stringify({ at: new Date().toISOString(), ...call, prompt, answer })}\n`,
       { mode: 0o600 },
     )
     this.write({

@@ -6,19 +6,17 @@ import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import { isDrawn, reviewPlan, sampleValues, type PlanStep } from '../core/plan.js'
+import { reviewPlan, sampleValues } from '../core/plan.js'
 import { describeSettings } from '../core/settings.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
-import { chooseTrigger } from '../checker/trigger.js'
 import { StudioDriver } from '../studio/driver.js'
-import type { StoredStep } from '../studio/stored.js'
 import { Author } from './author.js'
 import { connect } from './connect.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanQuestion } from './human.js'
 import { previewAll } from './preview.js'
-import { sameControl } from './target.js'
-import { outcomeOf, RunState, settingsOf, type RunListener } from './state.js'
+import { catchUp } from './resume.js'
+import { firstLine, outcomeOf, RunState, type RunListener } from './state.js'
 
 export interface RunOptions {
   config: Config
@@ -55,117 +53,31 @@ export interface RunResult {
   studioVersion: string
 }
 
-/**
- * What Studio stored and this run did not get to note before it was stopped: steps at the end, and messages or
- * branches anywhere. Null when the draft is not the one this run left.
- */
-export function notYetNoted(
-  stored: readonly StoredStep[],
-  saved: ReadonlyArray<Pick<PlanStep, 'action' | 'name'>>,
-): StoredStep[] | null {
-  const extra: StoredStep[] = []
-  let next = 0
-  for (const found of stored) {
-    const wanted = saved[next]
-    // Studio gives a branch a name of its own.
-    const isWanted =
-      wanted?.action === 'branch'
-        ? found.kind === 'branch'
-        : found.kind !== 'branch' && found.name === wanted?.name
-    if (isWanted) next++
-    else if (!wanted || found.kind !== 'control') extra.push(found)
-    else return null
-  }
-  return next === saved.length ? extra : null
-}
-
-/**
- * Takes the application back to where a saved draft ends, by doing its steps once more. Returns the steps that
- * are done with.
- */
-async function catchUp(run: RunState): Promise<Set<string>> {
-  const { ledger, studio, app } = run.context
-  const before = ledger.steps()
-  const { steps } = ledger.plan
-  const saved = steps.filter(({ id }) => {
-    const record = before.get(id)
-    return record?.order != null && ['saved', 'previewed'].includes(record.state)
-  })
-  if (saved.length === 0) return new Set()
-  const stored = await studio.reopen(ledger.plan.workflowName)
-  const extra = notYetNoted(stored.steps, saved)
-  if (!extra) {
+/** Studio finds a workflow by its name, so this run needs one that nobody else has. */
+async function assertNameIsFree(run: RunState): Promise<void> {
+  const { ledger, studio } = run.context
+  const { workflowName } = ledger.plan
+  const isTaken = await studio.nameIsTaken(workflowName)
+  if (isTaken) {
+    const wasSaving = ledger.entries().some(({ type }) => type === 'saving')
     throw new AuthoringError(
-      'The draft in Studio no longer matches this run.',
-      'Start a new run under another name.',
+      `Studio already has a workflow named "${workflowName}".`,
+      wasSaving
+        ? 'It can be from this run, which was stopped during its first save. If so, delete that draft in Studio, then resume.'
+        : 'Give the plan another name. This tool never changes a workflow it did not make.',
     )
   }
-  const branches = stored.steps.filter(({ kind }) => kind === 'branch')
-  // From the last one up, so that the numbers of the others stay right.
-  for (const step of extra.toReversed())
-    await (step.kind === 'branch'
-      ? studio.deleteBranch(branches.indexOf(step) + 1)
-      : studio.deleteStep(step.order))
-  run.stored = extra.length > 0 ? await studio.save(ledger.plan.workflowName) : stored
-
-  const settled = steps.slice(0, steps.indexOf(saved.at(-1)!) + 1)
-  for (const step of settled) {
-    const record = before.get(step.id)
-    if (record) run.records.set(step.id, record)
-    if (!record || record.order === null || !saved.includes(step)) continue
-    run.captured.push(step.id)
-    if (isDrawn(step)) continue
-    const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
-    const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
-    const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
-    if (!hit || !info || !sameControl(info, record.target)) {
-      const answer = await run.ask({
-        stepId: step.id,
-        title: `"${step.label}" is not on the screen`,
-        detail: 'Bring the application to where this step ends, then go on.',
-        options: [
-          { id: 'done', label: 'It is there now, go on' },
-          { id: 'stop', label: 'Stop the run' },
-        ],
-      })
-      if (answer === 'stop') throw new StoppedError()
-      continue
-    }
-    if (!record.performed) continue
-    if (info.expanded === true && step.action === 'click') continue
-    const target = { frame: hit.frame, info }
-    const permitted = await run.permit(step, target)
-    // With this, the step can still be corrected.
-    run.work.set(step.id, {
-      step,
-      target,
-      proof: null,
-      settings: settingsOf(step, record.trigger ?? chooseTrigger(step.action, info, null)),
-      captureOnly: !permitted,
-      events: null,
-    })
-    if (!permitted) {
-      const answer = await run.ask({
-        stepId: step.id,
-        title: `"${step.label}" was pressed once and is not pressed again`,
-        detail: 'Bring the application to the screen that follows it, then go on.',
-        options: [
-          { id: 'done', label: 'It is there now, go on' },
-          { id: 'stop', label: 'Stop the run' },
-        ],
-      })
-      if (answer === 'stop') throw new StoppedError()
-      continue
-    }
-    await run.attempt(step.id, `"${step.name}" could not be carried out`, () => run.perform(step, target), {
-      byHand: true,
-      retries: 0,
-    })
-    run.assertInside(step)
-  }
-  // A message or branch is put in last, so one that is not saved yet can stand among steps that are.
-  const isDone = (id: string) => run.captured.includes(id) || run.record(id).state === 'blocked'
-  return new Set(settled.filter(step => !isDrawn(step) || isDone(step.id)).map(({ id }) => id))
+  if (isTaken !== null) return
+  const answer = await run.ask({
+    stepId: null,
+    title: `Is there a workflow named "${workflowName}" in Studio already?`,
+    detail: "Studio's list did not answer the search. Look there, and go on only if the name is free.",
+    options: [
+      { id: 'free', label: 'The name is free, go on' },
+      { id: 'stop', label: 'Stop the run' },
+    ],
+  })
+  if (answer !== 'free') throw new StoppedError()
 }
 
 /** For a wish, nobody has seen the finished steps yet: the outline was a guess at what the screens showed. */
@@ -254,14 +166,11 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       canSkip: () => state.isAuthoring,
     })
 
-    const handled = options.resume ? await catchUp(run) : new Set<string>()
-    if (handled.size === 0 && (await studio.nameIsTaken(ledger.plan.workflowName))) {
-      throw new AuthoringError(
-        `Studio already has a workflow named "${ledger.plan.workflowName}".`,
-        'Give the plan another name. This tool never changes a workflow it did not make.',
-      )
-    }
-    const author = new Author(run, handled)
+    const { handled, unsaved } = options.resume
+      ? await catchUp(run)
+      : { handled: new Set<string>(), unsaved: [] }
+    if (handled.size === 0) await assertNameIsFree(run)
+    const author = new Author(run, handled, unsaved)
     do {
       await author.all()
       if (run.captured.length === 0) break
@@ -280,7 +189,8 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       advice = error.advice ?? null
     } else {
       status = 'failed'
-      problem = error instanceof Error ? error.message.split('\n')[0]! : String(error)
+      problem = error instanceof Error ? firstLine(error) : String(error)
+      ledger.write({ type: 'error', detail: (error instanceof Error && error.stack) || String(error) })
     }
   }
 

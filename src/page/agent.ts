@@ -24,6 +24,7 @@ import {
   kindOf,
   labelOf,
   rowOf,
+  inOneGo,
 } from './describe.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
@@ -37,6 +38,7 @@ import {
   onShadowRoot,
   queryDeep,
   rememberClosedRoots,
+  rootsOf,
   shadowOf,
   visibleText,
   walk,
@@ -82,6 +84,8 @@ export interface Pulse {
 
 export interface PageAgent {
   configure(settings: Settings): void
+  /** Which application and screen this is. Reads none of the controls, unlike `summary`. */
+  identity(): Pick<FrameSummary, 'profileId' | 'screenToken'>
   summary(): FrameSummary
   inventory(): ElementInfo[]
   describe(id: number): ElementInfo | null
@@ -96,6 +100,8 @@ export interface PageAgent {
   watch(id: number): void
   events(id: number): WatchedEvents
   valueMatches(id: number, expected: string): boolean
+  /** Which of these say this: all of it, or among other words. One inside another counts once. */
+  recordsWith(ids: readonly number[], expected: string): Array<{ id: number; whole: boolean }>
   quietFor(): number
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
@@ -136,6 +142,8 @@ const GUARD_LIFETIME = 5_000
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'NumLock', 'Fn'])
 const KEPT_PRESSES = 30
 const MESSAGE_PAUSE = 50
+const DETECT_AGAIN = 1_000
+const ROOM = 20_000
 
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
@@ -192,6 +200,7 @@ function createAgent(): PageAgent {
   let nextId = Math.floor(Math.random() * 2 ** 31) * 1_000 + 1
   const ids = new WeakMap<Element, number>()
   const elements = new Map<number, WeakRef<Element>>()
+  let roomFor = ROOM
   const watched = new Map<number, WatchedEvents>()
   let lastChange = performance.now()
   let lastWalk: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
@@ -246,14 +255,24 @@ function createAgent(): PageAgent {
     const id = nextId++
     ids.set(element, id)
     elements.set(id, new WeakRef(element))
+    if (elements.size > roomFor) {
+      // Pages that redraw themselves all day leave numbers behind that lead nowhere.
+      for (const [old, kept] of elements) if (!kept.deref()) elements.delete(old)
+      roomFor = Math.max(ROOM, elements.size * 2)
+    }
     return id
   }
   const elementOf = (id: number): Element | null => elements.get(id)?.deref() ?? null
 
   let detected: AppProfile | null = null
+  let detectedAt = -Infinity
   const profile = (): AppProfile => {
-    if (detected && detected.id !== 'generic') return detected
-    const marked = PROFILES.find(candidate => queryDeep(candidate.markers) !== null)
+    // A mark can still turn up later, on a page that has changed since or in an attribute nobody watches.
+    const isFresh = detectedAt > lastChange && performance.now() - detectedAt < DETECT_AGAIN
+    if (detected && (detected.id !== 'generic' || isFresh)) return detected
+    detectedAt = performance.now()
+    const roots = [...rootsOf(document)]
+    const marked = PROFILES.find(candidate => queryDeep(candidate.markers, false, roots) !== null)
     const wanted = settings.profileId ? getProfile(settings.profileId) : null
     // The chosen application describes the frame that holds it; the shell around it keeps its own rules.
     const found = marked ?? (wanted && !wanted.id.startsWith('infor-') ? wanted : getProfile('generic'))
@@ -280,8 +299,12 @@ function createAgent(): PageAgent {
     if (presses.length > KEPT_PRESSES) presses.shift()
     send('pressed')
   }
-  for (const type of ['pointerdown', 'keydown'])
-    window.addEventListener(type, onPerson, { capture: true, passive: true })
+  /** `document.open()` takes every listener off the window and leaves the reader. Listening twice does nothing. */
+  const listen = (): void => {
+    for (const type of ['pointerdown', 'keydown'])
+      window.addEventListener(type, onPerson, { capture: true, passive: true })
+    for (const type of PRESS_EVENTS) window.addEventListener(type, onPress, { capture: true, passive: false })
+  }
 
   let guard: {
     element: Element | null
@@ -352,7 +375,7 @@ function createAgent(): PageAgent {
     event.preventDefault()
     event.stopImmediatePropagation()
   }
-  for (const type of PRESS_EVENTS) window.addEventListener(type, onPress, { capture: true, passive: false })
+  listen()
 
   let shielded: Element | null = null
   const holdBack = (event: Event): void => {
@@ -381,6 +404,7 @@ function createAgent(): PageAgent {
   return {
     arm(id, expected) {
       const element = id === null ? null : elementOf(id)
+      listen()
       guard = { element, expected, until: performance.now() + GUARD_LIFETIME, isOver: false, result: null }
     },
 
@@ -397,13 +421,19 @@ function createAgent(): PageAgent {
     },
 
     configure(next) {
+      listen()
       settings = next
       detected = null
     },
 
-    summary() {
+    identity() {
       const current = profile()
-      const signature = new Set<string>()
+      return { profileId: current.id, screenToken: screenTokenOf(current) }
+    },
+
+    summary: inOneGo(() => {
+      const current = profile()
+      const controls = new Set<string>()
       let interactive = 0
       let canvases = 0
       lastWalk = walk(document, element => {
@@ -411,9 +441,9 @@ function createAgent(): PageAgent {
           canvases++
         if (!isCandidate(element, current) || !isRendered(element)) return
         interactive++
-        if (signature.size >= 150 || rowOf(element, current)) return
+        if (controls.size >= 150 || rowOf(element, current)) return
         const { label, kind } = describe(element, 0, current)
-        if (label) signature.add(`${kind}:${normalise(label).replace(/\d+/g, '#')}`)
+        if (label) controls.add(`${kind}:${normalise(label).replace(/\d+/g, '#')}`)
       })
       return {
         profileId: current.id,
@@ -428,11 +458,11 @@ function createAgent(): PageAgent {
         elementsSeen: lastWalk.visited,
         truncated: lastWalk.truncated,
         canvasOnly: canvases > 0 && interactive < 3,
-        signature: [...signature],
+        distinctControls: controls.size,
       }
-    },
+    }),
 
-    inventory() {
+    inventory: inOneGo(() => {
       const current = profile()
       const found: ElementInfo[] = []
       walk(document, element => {
@@ -441,7 +471,7 @@ function createAgent(): PageAgent {
         if (info.rendered && info.rect.width > 0 && info.rect.height > 0) found.push(info)
       })
       return found
-    },
+    }),
 
     describe(id) {
       const element = elementOf(id)
@@ -586,9 +616,26 @@ function createAgent(): PageAgent {
       return a === b || a.includes(b) || (/^[\d\s]+$/.test(b) && digits(a) === digits(b))
     },
 
+    recordsWith(ids, expected) {
+      const wanted = normalise(expected)
+      const found: Array<{ element: Element; id: number; whole: boolean }> = []
+      for (const id of wanted ? ids : []) {
+        const element = elementOf(id)
+        if (!element || found.some(outer => contains(outer.element, element))) continue
+        const says = (part: Element) =>
+          normalise(isField(part) ? (part as HTMLInputElement).value : visibleText(part, { limit: 4_000 }))
+        const parts = [element, ...element.querySelectorAll('td, [role="gridcell"], [role="cell"], input')]
+        const whole = parts.some(part => says(part) === wanted)
+        // In whole words, because "BP10" is not "BP100".
+        if (whole || ` ${says(element)} `.includes(` ${wanted} `)) found.push({ element, id, whole })
+      }
+      return found.map(({ id, whole }) => ({ id, whole }))
+    },
+
     quietFor: () => performance.now() - lastChange,
 
     pulse() {
+      listen()
       const taken = presses
       presses = []
       return {

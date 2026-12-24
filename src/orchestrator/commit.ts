@@ -124,7 +124,7 @@ async function askAboutPreset(run: RunState, work: Work, stored: StoredStep | un
   if (run.presetSettled || !stored?.selection || work.target.info.kind === 'menu-item') return
   const live = await app.renew(work.target)
   if (!live) return
-  const { profileId, screenToken } = await app.frames.call(live.frame, 'summary')
+  const { profileId, screenToken } = await app.frames.call(live.frame, 'identity')
   const { name, screenToken: hasScreens } = getProfile(profileId, config.profiles)
   if (!hasScreens || !screenToken) return
   run.presetSettled = true
@@ -229,7 +229,7 @@ export async function insertDrawn(run: RunState, stepId: string): Promise<boolea
     )
     if (!isAdded) {
       // To Studio, a branch that came and went is a change, and it does not leave a workflow with changes.
-      run.stored = await studio.save(ledger.plan.workflowName)
+      await run.save()
       return false
     }
   }
@@ -243,7 +243,7 @@ export async function insertDrawn(run: RunState, stepId: string): Promise<boolea
 /** Saves everything captured so far, then checks and repairs it until it is right or a person takes over. */
 export async function commit(run: RunState, stepIds: readonly string[]): Promise<void> {
   if (stepIds.length === 0) return
-  const { studio, app, ledger, listener } = run.context
+  const { studio, app, listener } = run.context
   listener.phase('Saving and checking the draft')
   await studio.endCapture()
   await app.restPointer()
@@ -256,9 +256,7 @@ export async function commit(run: RunState, stepIds: readonly string[]): Promise
   }
 
   for (let round = 1; ; round++) {
-    const stored = await studio.save(ledger.plan.workflowName)
-    run.stored = stored
-    ledger.write({ type: 'saved', workflowId: stored.id, steps: stored.steps.length })
+    const stored = await run.save()
     const open: Array<{ id: string; verdict: Verdict }> = []
     for (const id of stepIds) {
       const order = orderOf(id)
