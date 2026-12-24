@@ -5,6 +5,8 @@ import { RunState, type RunContext } from '../../src/orchestrator/state.js'
 import { sameControl } from '../../src/orchestrator/target.js'
 import { info, planStep } from './make.js'
 
+const frame = { url: () => 'https://app.test/', parentFrame: () => null } as unknown as Target['frame']
+
 /** A run whose page describes the element as `now`, whatever it was when it was found. */
 function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 'go') {
   const pressed = vi.fn()
@@ -12,7 +14,7 @@ function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 
   const page = { beforePress: (): void => undefined }
   const perform = async (_t: unknown, _a: unknown, _d: unknown, check: (target: Target) => Promise<void>) => {
     page.beforePress()
-    await check({ frame: null as never, info: info(now) })
+    await check({ frame, info: info(now) })
     pressed()
   }
   const step = planStep()
@@ -37,7 +39,7 @@ function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 
     page,
     perform: pressed,
     step,
-    target: { frame: null as never, info: info({ label: 'Edit' }) },
+    target: { frame, info: info({ label: 'Edit' }) },
   }
 }
 

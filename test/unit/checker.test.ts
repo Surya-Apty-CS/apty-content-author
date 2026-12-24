@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { checkSaved } from '../../src/checker/saved.js'
+import { checkBranch, checkMessage, checkSaved } from '../../src/checker/saved.js'
 import { reviewSelection, type SelectionFacts } from '../../src/checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../../src/checker/trigger.js'
+import { SettingsSchema, STUDIO_DEFAULTS } from '../../src/core/settings.js'
 import type { LookupResult, WatchedEvents } from '../../src/core/types.js'
+import type { StoredLook, StoredStep } from '../../src/studio/stored.js'
 
 const hit = (changes: Partial<LookupResult> = {}): LookupResult => ({
   problem: null,
@@ -103,6 +105,7 @@ describe('checkSaved', () => {
     text: 'Click & open.',
     trigger: 'CLICK_ELEMENT' as const,
     optional: false,
+    look: STUDIO_DEFAULTS,
   }
   const selection = {
     method: 'ELEMENT_PICKER',
@@ -111,8 +114,24 @@ describe('checkSaved', () => {
     shadowHosts: [],
     screenToken: null,
   }
-  const stored = {
+  const look: StoredLook = {
+    highlight: 'none',
+    colour: 1,
+    side: null,
+    distance: 0,
+    scroll: true,
+    offScreen: false,
+    wait: null,
+    hasEntryRule: false,
+    hasStartRule: false,
+    buttons: [],
+    at: { x: 50, y: 50 },
+  }
+  const stored: StoredStep = {
     id: 'x',
+    kind: 'control',
+    look,
+    branch: null,
     order: 2,
     name: 'Open it',
     text: 'Click & open.',
@@ -129,5 +148,77 @@ describe('checkSaved', () => {
       'In the saved draft it advances on CLICK_ELEMENT and CLICK_NEXT, not CLICK_ELEMENT, it is optional.',
     )
     expect(checkSaved(undefined, 2, wanted).status).toBe('fail')
+  })
+
+  it('names every setting the server has not as meant', () => {
+    const settings = SettingsSchema.parse({
+      highlight: 'blink',
+      colour: 3,
+      side: 'TOP',
+      distance: 12,
+      scroll: false,
+      offScreen: true,
+      wait: 9,
+      entryRule: 'Is new',
+      startRule: 'Is new',
+      buttons: [{ label: 'Watch', opens: 'video', target: 'How to' }],
+    })
+    const all = { ...wanted, optional: true, look: settings }
+    const nothing = checkSaved({ ...stored, optional: true }, 2, all).detail
+    for (const words of [
+      'highlight is another one',
+      'placed elsewhere',
+      'another distance',
+      'it scrolls',
+      'hidden off the screen',
+      'waiting time',
+      'no entry point',
+      'does not start by itself',
+      'button "Watch" is missing',
+    ])
+      expect(nothing).toContain(words)
+    const kept: StoredLook = {
+      highlight: 'blink',
+      colour: 3,
+      side: 'TOP',
+      distance: 12,
+      scroll: false,
+      offScreen: true,
+      wait: 9,
+      hasEntryRule: true,
+      hasStartRule: true,
+      buttons: [{ label: 'Watch', as: 'button', opens: 'video', hasTarget: true }],
+      at: { x: 50, y: 50 },
+    }
+    expect(checkSaved({ ...stored, optional: true, look: kept }, 2, all).status).toBe('pass')
+    const otherColour = { ...stored, optional: true, look: { ...kept, colour: 1 } }
+    expect(checkSaved(otherColour, 2, all).detail).toContain('another colour')
+    const noTarget = { ...kept, buttons: [{ ...kept.buttons[0]!, hasTarget: false }] }
+    expect(checkSaved({ ...stored, optional: true, look: noTarget }, 2, all).detail).toContain('than meant')
+  })
+
+  it('checks a message by its words and its place', () => {
+    const message: StoredStep = { ...stored, kind: 'message', selection: null }
+    const corner = { ...wanted, look: { ...STUDIO_DEFAULTS, place: 'top-right' as const } }
+    expect(checkMessage(message, 2, wanted).status).toBe('pass')
+    expect(checkMessage(message, 2, corner).detail).toContain('another place')
+    expect(checkMessage({ ...message, look: { ...look, at: { x: 100, y: 0 } } }, 2, corner).status).toBe(
+      'pass',
+    )
+    expect(checkMessage(stored, 2, wanted).detail).toContain('no message')
+  })
+
+  it('checks a branch by its rule and where it leads', () => {
+    const wants = { rule: 'Is new', to: 'step' as const, stepId: 's5', workflow: null, step: null }
+    const branch: StoredStep = {
+      ...stored,
+      kind: 'branch',
+      branch: { hasRule: true, to: 'step', order: 5 },
+    }
+    expect(checkBranch(branch, 2, wants, 5).status).toBe('pass')
+    expect(checkBranch(branch, 2, wants, 4).detail).toContain('leads elsewhere')
+    const ruleless = { ...branch, branch: { ...branch.branch!, hasRule: false } }
+    expect(checkBranch(ruleless, 2, wants, 5).detail).toContain('no rule')
+    expect(checkBranch(stored, 2, wants, 5).detail).toContain('no branch')
   })
 })

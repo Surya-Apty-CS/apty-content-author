@@ -3,7 +3,7 @@ import { anthropic } from './anthropic.js'
 import { gemini } from './gemini.js'
 import { ollama } from './ollama.js'
 import { openAiCompatible } from './openai-compatible.js'
-import type { AiProvider } from './provider.js'
+import { requireKey, type AiProvider } from './provider.js'
 
 const KEY_VARIABLES: Record<AiConfig['provider'], string | null> = {
   anthropic: 'ANTHROPIC_API_KEY',
@@ -15,9 +15,12 @@ const KEY_VARIABLES: Record<AiConfig['provider'], string | null> = {
 
 export function createProvider(config: AiConfig, env: NodeJS.ProcessEnv = process.env): AiProvider {
   const variable = config.apiKeyEnv ?? KEY_VARIABLES[config.provider]
+  const apiKey = (variable && env[variable]) || null
+  // A name in the settings means this key and no other one that happens to be there.
+  if (config.apiKeyEnv) requireKey(apiKey, `${config.provider} in ${config.apiKeyEnv}`)
   const options = {
     model: config.model,
-    apiKey: (variable && env[variable]) || null,
+    apiKey,
     baseUrl: config.baseUrl,
     timeout: config.timeoutSeconds * 1000,
   }

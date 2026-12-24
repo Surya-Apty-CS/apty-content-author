@@ -1,7 +1,7 @@
-import type { PlanStep } from '../core/plan.js'
+import { isDrawn, type PlanStep } from '../core/plan.js'
 import type { ElementInfo } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
-import { consequenceOf } from './consequence.js'
+import { consequenceOf, isPlainSave } from './consequence.js'
 
 export type Verdict =
   | { kind: 'allow' }
@@ -12,13 +12,11 @@ export type Verdict =
 
 const PRESSED = new Set(['button', 'link', 'menu-item', 'tab', 'option', 'other', 'row', 'cell'])
 
+export const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).host : '')
+
 export function hostAllowed(url: string, allowed: readonly string[]): boolean {
-  let host: string
-  try {
-    host = new URL(url).host
-  } catch {
-    return false
-  }
+  const host = hostOf(url)
+  if (!host) return false
   return allowed.some(entry =>
     entry.startsWith('*.') ? host.endsWith(entry.slice(1)) && host.length > entry.length - 1 : host === entry,
   )
@@ -29,16 +27,39 @@ export interface GateInput {
   info: ElementInfo
   profile: AppProfile
   pageUrl: string
+  /** Where the frame with the control comes from. A page can hold frames of other places. */
+  /** Empty when it is not known whose frame it is. */
+  frameUrl: string
   allowedHosts: readonly string[]
+  /** A person has just allowed this one press. It covers a plain "Save" button and nothing else. */
+  saveAllowed?: boolean
 }
 
 /** The last word before anything happens in the application. No answer of an AI can change it. */
-export function judge({ step, info, profile, pageUrl, allowedHosts }: GateInput): Verdict {
+export function judge({
+  step,
+  info,
+  profile,
+  pageUrl,
+  frameUrl,
+  allowedHosts,
+  saveAllowed = false,
+}: GateInput): Verdict {
+  if (isDrawn(step))
+    return { kind: 'refuse', reason: 'This step has no control, so there is nothing to press.' }
   if (!hostAllowed(pageUrl, allowedHosts)) {
     return { kind: 'refuse', reason: 'The browser has left the application this run is allowed to use.' }
   }
+  if (!hostAllowed(frameUrl, allowedHosts)) {
+    const host = hostOf(frameUrl)
+    const why = host
+      ? `comes from ${host}. If that belongs to the application, add it to "application.allowedHosts".`
+      : 'is cut off from the application, so it is not known whose it is. Add this step in Studio yourself.'
+    return { kind: 'refuse', reason: `"${info.label}" is in a part of the page that ${why}` }
+  }
   if (info.type === 'password') return { kind: 'refuse', reason: 'This tool never fills in passwords.' }
   if (info.type === 'file') return { kind: 'capture-only', reason: 'Choosing a file is left to the user.' }
+  if (saveAllowed && step.action === 'click' && isPlainSave(info, profile)) return { kind: 'allow' }
   if (step.final) return { kind: 'capture-only', reason: 'The plan marks this step as final.' }
   const presses = ['click', 'check', 'uncheck', 'right-click', 'press-enter'].includes(step.action)
   if (presses && PRESSED.has(info.kind)) {
@@ -51,7 +72,11 @@ export function judge({ step, info, profile, pageUrl, allowedHosts }: GateInput)
       return { kind: 'ask', reason: `"${info.label}" may commit or remove something.` }
     }
   }
-  if (step.action === 'select' && info.tag !== 'select' && step.sampleData) {
+  // A switch acts at once. A box to tick only fills in a form, whatever its label says.
+  if (presses && info.role === 'switch' && info.consequence !== 'none') {
+    return { kind: 'ask', reason: `Switching "${info.label}" may commit or remove something.` }
+  }
+  if (step.action === 'select' && step.sampleData) {
     const choice = { ...info, kind: 'option' as const, label: step.sampleData, code: null }
     if (consequenceOf(choice, profile) !== 'none') {
       return { kind: 'ask', reason: `Choosing "${step.sampleData}" may commit or remove something.` }

@@ -8,6 +8,8 @@ export interface BrowserOptions {
   /** Unpacked Studio 5.x extension. Null when it is already installed in the browser profile. */
   extensionPath: string | null
   headless: boolean
+  /** Set when Ctrl+C is dealt with elsewhere. Otherwise the browser closes at once, even while Studio saves. */
+  survivesInterrupt?: boolean
 }
 
 const POPUP = 'studio-popup.html'
@@ -15,14 +17,19 @@ const POPUP = 'studio-popup.html'
 export interface Session {
   context: BrowserContext
   studioId: string
+  /** The version of the installed Studio, for the report. */
+  studioVersion: string
   openStudio(signal: AbortSignal): Promise<Page>
   /** Requests to publish that were stopped. Always zero unless something went wrong. */
   blockedPublishes(): number
   close(): Promise<void>
 }
 
-const isPublish = (method: string, url: string): boolean =>
-  !['GET', 'HEAD', 'OPTIONS'].includes(method) && /\/(?:un)?publish(?:[/?#]|$)/i.test(url)
+const mentionsPublishing = (url: URL): boolean => /publish/i.test(url.pathname)
+
+/** Publishing has several addresses, and new ones may come. So every write that names it is one. */
+export const isPublish = (method: string, url: string): boolean =>
+  !['GET', 'HEAD', 'OPTIONS'].includes(method) && mentionsPublishing(new URL(url))
 
 /** One visible browser with its own profile. A person signs in to Studio and to the application in it. */
 export async function startSession(options: BrowserOptions): Promise<Session> {
@@ -38,6 +45,7 @@ export async function startSession(options: BrowserOptions): Promise<Session> {
     headless: options.headless,
     viewport: null,
     acceptDownloads: false,
+    handleSIGINT: !options.survivesInterrupt,
     ignoreDefaultArgs: options.extensionPath ? [] : ['--disable-extensions'],
     args: [
       ...extension,
@@ -46,23 +54,23 @@ export async function startSession(options: BrowserOptions): Promise<Session> {
         : ['--start-maximized']),
     ],
   })
+  // Without it, a call that names no limit waits forever for something that has just gone.
+  context.setDefaultTimeout(30_000)
 
   let blocked = 0
-  await context.route(
-    url => /publish/i.test(url.pathname),
-    async route => {
-      const request = route.request()
-      if (!isPublish(request.method(), request.url())) return route.fallback()
-      blocked++
-      return route.abort('blockedbyclient')
-    },
-  )
+  await context.route(mentionsPublishing, async route => {
+    const request = route.request()
+    if (!isPublish(request.method(), request.url())) return route.fallback()
+    blocked++
+    return route.abort('blockedbyclient')
+  })
 
   try {
-    const studioId = await findStudio(context)
+    const { id: studioId, version: studioVersion } = await findStudio(context)
     return {
       context,
       studioId,
+      studioVersion,
       openStudio: signal => openStudio(context, studioId, signal),
       blockedPublishes: () => blocked,
       close: () => context.close(),
@@ -73,29 +81,34 @@ export async function startSession(options: BrowserOptions): Promise<Session> {
   }
 }
 
-async function nameOf(worker: Worker): Promise<string> {
-  return worker.evaluate(() => chrome.runtime.getManifest().name).catch(() => '')
+async function manifestOf(worker: Worker): Promise<{ name: string; version: string }> {
+  return worker
+    .evaluate(() => {
+      const { name, version } = chrome.runtime.getManifest()
+      return { name, version }
+    })
+    .catch(() => ({ name: '', version: '' }))
 }
 
-async function findStudio(context: BrowserContext): Promise<string> {
-  const id = await poll(
+async function findStudio(context: BrowserContext): Promise<{ id: string; version: string }> {
+  const found = await poll(
     async () => {
       for (const worker of context.serviceWorkers()) {
-        if (worker.url().startsWith('chrome-extension://') && /studio/i.test(await nameOf(worker))) {
-          return new URL(worker.url()).host
-        }
+        if (!worker.url().startsWith('chrome-extension://')) continue
+        const { name, version } = await manifestOf(worker)
+        if (/studio/i.test(name)) return { id: new URL(worker.url()).host, version }
       }
       return null
     },
     { timeout: 20_000, interval: 250 },
   )
-  if (!id) {
+  if (!found) {
     throw new AuthoringError(
       'Apty Studio is not running in this browser.',
       'Set "studio.extensionPath" to the unpacked Studio 5.x extension.',
     )
   }
-  return id
+  return found
 }
 
 const popupOf = (context: BrowserContext, studioId: string): Page | undefined =>

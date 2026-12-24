@@ -1,19 +1,22 @@
 import type { Page } from 'playwright'
-import type { Assistant } from '../ai/assistant.js'
+import { remembering, type Assistant } from '../ai/assistant.js'
 import { AppDriver, DEFAULT_TIMING } from '../app/driver.js'
 import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
+import { HandedBack, RunControl } from '../core/control.js'
+import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import { reviewPlan, sampleValues } from '../core/plan.js'
+import { describeSettings } from '../core/settings.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
-import { poll } from '../core/wait.js'
-import { hostAllowed } from '../policy/gate.js'
-import { DEFAULT_STUDIO_TIMING, StudioDriver } from '../studio/driver.js'
+import { StudioDriver } from '../studio/driver.js'
 import { Author } from './author.js'
-import type { Human } from './human.js'
+import { connect } from './connect.js'
+import type { Conversation } from './corrections.js'
+import type { Human, HumanQuestion } from './human.js'
 import { previewAll } from './preview.js'
-import { sameControl } from './target.js'
-import { outcomeOf, RunState, type RunListener } from './state.js'
+import { catchUp } from './resume.js'
+import { firstLine, outcomeOf, RunState, type RunListener } from './state.js'
 
 export interface RunOptions {
   config: Config
@@ -25,6 +28,13 @@ export interface RunOptions {
   listener: RunListener
   signal: AbortSignal
   resume: boolean
+  /** Without one, the run can be stopped by `signal` and by nothing else. */
+  control?: RunControl
+  speed?: () => Speed
+  /** What a person types while the run goes on. */
+  conversation?: Conversation
+  /** Shows the application to the person while the run goes on. */
+  onPage?: (page: Page) => Promise<void>
 }
 
 export interface RunResult {
@@ -40,89 +50,64 @@ export interface RunResult {
     questions: number
     blockedPublishes: number
   }
+  studioVersion: string
 }
 
-const SIGN_IN = 10 * 60_000
-
-async function waitForApplication(page: Page, options: RunOptions): Promise<void> {
-  const { config, human, signal } = options
-  const isReady = async () =>
-    hostAllowed(page.url(), config.application.allowedHosts) &&
-    !(await page
-      .locator('input[type="password"]')
-      .first()
-      .isVisible()
-      .catch(() => false))
-  await page.waitForLoadState('domcontentloaded').catch(() => undefined)
-  if (await poll(isReady, { timeout: 5_000, signal })) return
-  human.tell('Sign in to the application in the browser window. The run goes on by itself.')
-  if (!(await poll(isReady, { timeout: SIGN_IN, interval: 500, signal }))) {
+/** Studio finds a workflow by its name, so this run needs one that nobody else has. */
+async function assertNameIsFree(run: RunState): Promise<void> {
+  const { ledger, studio } = run.context
+  const { workflowName } = ledger.plan
+  const isTaken = await studio.nameIsTaken(workflowName)
+  if (isTaken) {
+    const wasSaving = ledger.entries().some(({ type }) => type === 'saving')
     throw new AuthoringError(
-      'The application did not open.',
-      'Check "application.allowedHosts" and that you are signed in.',
+      `Studio already has a workflow named "${workflowName}".`,
+      wasSaving
+        ? 'It can be from this run, which was stopped during its first save. If so, delete that draft in Studio, then resume.'
+        : 'Give the plan another name. This tool never changes a workflow it did not make.',
     )
   }
-}
-
-/** Takes the application back to where a saved draft ends, by doing its steps once more. */
-async function catchUp(run: RunState): Promise<number> {
-  const { ledger, studio, app } = run.context
-  const before = ledger.steps()
-  const { steps } = ledger.plan
-  const saved = steps.filter(({ id }) => {
-    const record = before.get(id)
-    return record?.order != null && ['saved', 'previewed'].includes(record.state)
+  if (isTaken !== null) return
+  const answer = await run.ask({
+    stepId: null,
+    title: `Is there a workflow named "${workflowName}" in Studio already?`,
+    detail: "Studio's list did not answer the search. Look there, and go on only if the name is free.",
+    options: [
+      { id: 'free', label: 'The name is free, go on' },
+      { id: 'stop', label: 'Stop the run' },
+    ],
   })
-  if (saved.length === 0) return 0
-  const stored = await studio.reopen(ledger.plan.workflowName)
-  const kept = saved.filter((step, index) => stored.steps[index]?.name === step.name)
-  if (kept.length !== saved.length) {
-    throw new AuthoringError(
-      'The draft in Studio no longer matches this run.',
-      'Start a new run under another name.',
-    )
-  }
-  for (let order = stored.steps.length; order > saved.length; order--) await studio.deleteStep(order)
-  run.stored = stored
+  if (answer !== 'free') throw new StoppedError()
+}
 
-  for (const step of steps.slice(0, steps.indexOf(saved.at(-1)!) + 1)) {
-    const record = before.get(step.id)
-    if (record) run.records.set(step.id, record)
-    if (!record || record.order === null || !saved.includes(step)) continue
-    run.captured.push(step.id)
-    const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
-    const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
-    const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
-    if (!hit || !info || !sameControl(info, record.target)) {
-      const answer = await run.ask({
-        stepId: step.id,
-        title: `"${step.label}" is not on the screen`,
-        detail: 'Bring the application to where this step ends, then go on.',
-        options: [
-          { id: 'done', label: 'It is there now, go on' },
-          { id: 'stop', label: 'Stop the run' },
-        ],
-      })
-      if (answer === 'stop') throw new StoppedError()
-      continue
-    }
-    if (!record.performed) continue
-    if (info.expanded === true && step.action === 'click') continue
-    if (!(await run.permit(step, { frame: hit.frame, info }))) continue
-    await run.attempt(
-      step.id,
-      `"${step.name}" could not be carried out`,
-      () => run.perform(step, { frame: hit.frame, info }),
-      { byHand: true, retries: 0 },
-    )
-    run.assertInside(step)
+/** For a wish, nobody has seen the finished steps yet: the outline was a guess at what the screens showed. */
+async function approveSteps(run: RunState): Promise<void> {
+  const { ledger } = run.context
+  const list = ledger.plan.steps
+    .filter(({ id }) => run.captured.includes(id))
+    .map(({ name, text, origin, settings }, index) => {
+      const added = origin === 'screen' ? ' (added on the way)' : ''
+      const look = describeSettings(settings)
+      return `${index + 1}. ${name}${added}: ${text}${look ? ` [${look}]` : ''}`
+    })
+  const question: HumanQuestion = {
+    stepId: null,
+    title: 'Are these the right steps?',
+    detail: `${list.join('\n')}\n\nType what should be different, or let me play it back.`,
+    options: [
+      { id: 'go', label: 'Yes, play it back' },
+      { id: 'stop', label: 'Stop the run' },
+    ],
   }
-  return steps.indexOf(saved.at(-1)!) + 1
+  // Something typed goes first. The changed list is shown again after it.
+  if ((await run.ask(question, true)) === 'stop') throw new StoppedError()
 }
 
 /** One whole run: from an approved plan to a checked draft. It never publishes. */
 export async function runPlan(options: RunOptions): Promise<RunResult> {
-  const { config, ledger, session, human, listener, signal, procedure } = options
+  const { config, ledger, session, human, listener, procedure } = options
+  const control = options.control ?? RunControl.from(options.signal)
+  const { signal } = control
   const started = Date.now()
   const blocking = reviewPlan(ledger.plan, procedure).filter(problem => problem.blocking)
   if (blocking.length > 0) {
@@ -138,23 +123,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   ledger.write({ type: 'run', event: options.resume ? 'resumed' : 'started' })
   try {
     listener.phase('Opening Studio')
-    const studio = new StudioDriver(
-      await session.openStudio(signal),
-      {
-        ...DEFAULT_STUDIO_TIMING,
-        screen: config.timing.studioSeconds * 1000,
-        save: config.timing.saveSeconds * 1000,
-      },
-      signal,
-    )
-    if (!(await poll(() => studio.isSignedIn(), { timeout: 5_000, signal }))) {
-      human.tell('Sign in to Studio in its window. The run goes on by itself.')
-    }
-    await studio.waitForSignIn()
-    await studio.chooseApplication(config.studio.application)
-    const isApplication = (url: string) => hostAllowed(url, config.application.allowedHosts)
-    const page = await studio.adoptHost(isApplication, tab => waitForApplication(tab, options))
-
+    const { studio, page } = await connect({ config, session, human, signal, control }, StudioDriver)
     const app = new AppDriver(
       page,
       {
@@ -168,30 +137,60 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
         quiet: config.timing.quietMilliseconds,
       },
       signal,
+      {
+        control,
+        pointer: config.live.pointer,
+        speed: options.speed ?? (() => config.live.speed),
+        tell: event => run?.say(event),
+      },
     )
     await app.start()
     await app.goto(config.application.startUrl)
-    run = new RunState({ config, ledger, studio, app, assistant: options.assistant, human, signal, listener })
+    await options.onPage?.(page)
+    run = new RunState({
+      config,
+      ledger,
+      studio,
+      app,
+      assistant: options.assistant && remembering(options.assistant),
+      human,
+      signal,
+      listener,
+      control,
+      ...(options.conversation ? { conversation: options.conversation } : {}),
+    })
+    const state = run
+    options.conversation?.attach({
+      plan: () => ledger.plan,
+      currentId: () => state.currentId,
+      canSkip: () => state.isAuthoring,
+    })
 
-    let from = 0
-    if (options.resume) from = await catchUp(run)
-    if (from === 0 && (await studio.nameIsTaken(ledger.plan.workflowName))) {
-      throw new AuthoringError(
-        `Studio already has a workflow named "${ledger.plan.workflowName}".`,
-        'Give the plan another name. This tool never changes a workflow it did not make.',
-      )
-    }
-    await new Author(run).all(ledger.plan.steps, from)
-    if (run.captured.length > 0) await previewAll(run)
+    const { handled, unsaved } = options.resume
+      ? await catchUp(run)
+      : { handled: new Set<string>(), unsaved: [] }
+    if (handled.size === 0) await assertNameIsFree(run)
+    const author = new Author(run, handled, unsaved)
+    do {
+      await author.all()
+      if (run.captured.length === 0) break
+      if (ledger.plan.basis === 'wish') await approveSteps(run)
+      // A correction can add steps, so the authoring goes on before anything is played.
+    } while (options.conversation?.isWaiting || (await previewAll(run)) === 'corrected')
   } catch (error) {
     if (signal.aborted || error instanceof StoppedError) status = 'stopped'
-    else if (error instanceof AuthoringError) {
+    else if (error instanceof HandedBack) {
+      status = 'failed'
+      problem = 'The application was in your hands while the run was being set up.'
+      advice = 'Resume the run.'
+    } else if (error instanceof AuthoringError) {
       status = 'failed'
       problem = error.message
       advice = error.advice ?? null
     } else {
       status = 'failed'
-      problem = error instanceof Error ? error.message.split('\n')[0]! : String(error)
+      problem = error instanceof Error ? firstLine(error) : String(error)
+      ledger.write({ type: 'error', detail: (error instanceof Error && error.stack) || String(error) })
     }
   }
 
@@ -207,6 +206,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   })
   const wall = Date.now() - started
   return {
+    studioVersion: session.studioVersion,
     status,
     problem,
     advice,

@@ -92,23 +92,30 @@ export function walk(root: Root, visit: (element: Element) => void, limit = 40_0
   return result
 }
 
-/** Searches every root, open or closed. */
-export function queryDeep(selectors: readonly string[], onlyRendered = false): Element | null {
+/** The root itself and every shadow root in it, open or closed. */
+export function* rootsOf(root: Root): Generator<Root> {
+  yield root
+  for (const host of root.querySelectorAll('*')) {
+    const shadow = shadowOf(host)
+    if (shadow && !isOurs(host)) yield* rootsOf(shadow)
+  }
+}
+
+/** Searches every root. Pass `roots` to search for several things without looking for the roots each time. */
+export function queryDeep(
+  selectors: readonly string[],
+  onlyRendered = false,
+  roots: Iterable<Root> = rootsOf(document),
+): Element | null {
   if (selectors.length === 0) return null
-  const search = (root: Root): Element | null => {
+  for (const root of roots) {
     for (const selector of selectors) {
       for (const found of safeQuery(root, selector)) {
         if (!isOurs(found) && (!onlyRendered || isRendered(found))) return found
       }
     }
-    for (const host of root.querySelectorAll('*')) {
-      const shadow = shadowOf(host)
-      const found = shadow && !isOurs(host) ? search(shadow) : null
-      if (found) return found
-    }
-    return null
   }
-  return search(document)
+  return null
 }
 
 export function safeQuery(root: Document | ShadowRoot | Element, selector: string): Element[] {

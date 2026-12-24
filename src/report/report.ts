@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Ledger, StepRecord } from '../core/ledger.js'
 import type { Plan } from '../core/plan.js'
@@ -14,11 +14,16 @@ export interface Report {
   workflowId: string | null
   counts: Record<Outcome, number>
   metrics: RunResult['metrics'] & { aiCalls: number; tokensIn: number; tokensOut: number }
-  versions: { node: string; tool: string }
+  /** How long each kind of work took, in milliseconds. */
+  phases: Array<{ phase: string; times: number; median: number; longest: number }>
+  versions: { node: string; tool: string; studio: string }
   steps: Array<{ name: string; label: string; record: StepRecord }>
 }
 
-export const TOOL_VERSION = '0.1.0'
+const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+  version: string
+}
+export const TOOL_VERSION = version
 
 export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Report {
   const counts: Record<Outcome, number> = { PASSED: 0, REPAIRED: 0, 'NEEDS YOU': 0 }
@@ -29,7 +34,8 @@ export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Repo
   })
   for (const { record } of steps) counts[record.outcome ?? 'NEEDS YOU']++
   const ai = ledger.entries().filter(entry => entry.type === 'ai')
-  return {
+  // The report is what people pass on.
+  return ledger.withoutSamples({
     runId: ledger.runId,
     workflowName: plan.workflowName,
     status: result.status,
@@ -43,10 +49,32 @@ export function buildReport(plan: Plan, ledger: Ledger, result: RunResult): Repo
       tokensIn: ai.reduce((sum, { input }) => sum + input, 0),
       tokensOut: ai.reduce((sum, { output }) => sum + output, 0),
     },
-    versions: { node: process.version, tool: TOOL_VERSION },
+    phases: phasesOf(ledger),
+    versions: { node: process.version, tool: TOOL_VERSION, studio: result.studioVersion },
     steps,
-  }
+  })
 }
+
+function phasesOf(ledger: Ledger): Report['phases'] {
+  const all = new Map<string, number[]>()
+  for (const entry of ledger.entries()) {
+    if (entry.type !== 'live' || entry.event.type !== 'timing' || entry.event.stepId === 'preview') continue
+    const { phase, milliseconds } = entry.event
+    all.set(phase, [...(all.get(phase) ?? []), milliseconds])
+  }
+  return [...all].map(([phase, unsorted]) => {
+    const times = unsorted.toSorted((a, b) => a - b)
+    return { phase, times: times.length, median: times[times.length >> 1]!, longest: times.at(-1)! }
+  })
+}
+
+const PHASES: Record<string, string> = {
+  find: 'finding the control',
+  capture: 'capturing it',
+  save: 'saving and checking',
+  act: 'carrying it out',
+}
+const seconds = (milliseconds: number): string => `${(milliseconds / 1000).toFixed(1)} s`
 
 const escape = (text: string): string => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
 
@@ -57,8 +85,25 @@ const minutes = (seconds: number): string =>
 
 export function headline({ status, counts, steps }: Report): string {
   if (status !== 'finished') return 'The run ended before the draft was complete.'
-  if (counts['NEEDS YOU'] === 0) return `All ${steps.length} steps are ready for your review.`
-  return `${counts['NEEDS YOU']} of ${steps.length} steps need you.`
+  const open = steps.filter(({ record }) => record.outcome === 'NEEDS YOU')
+  const [first] = open
+  const unpressed = steps.filter(({ record }) => record.order !== null && !record.performed)
+  // Said even when all is well: nobody should think that it was tried.
+  const limits = unpressed.map(
+    ({ label }) => ` "${label}" is never pressed, so what happens after it is not tested.`,
+  )
+  if (!first) return `All ${steps.length} steps are ready for your review.${limits.join('')}`
+  const others =
+    open.length > 1 ? ` So ${open.length === 2 ? 'does one more' : `do ${open.length - 1} more`}.` : ''
+  return `${counts.PASSED + counts.REPAIRED} of ${steps.length} steps are ready. Step ${steps.indexOf(first) + 1}, "${first.name}", needs you: ${reasonFor(first.record)}${others}${limits.join('')}`
+}
+
+/** The one thing to look at first. */
+function reasonFor({ checks, note }: StepRecord): string {
+  const problem =
+    checks.find(({ status }) => status === 'fail') ??
+    (note ? undefined : checks.find(({ status }) => status === 'not-tested'))
+  return problem?.detail ?? note ?? 'It was not finished.'
 }
 
 export function renderHtml(report: Report): string {
@@ -80,7 +125,7 @@ export function renderHtml(report: Report): string {
 <td><span class="tag ${outcome.replace(' ', '-')}">${outcome}</span></td></tr>`
   })
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(report.workflowName)}</title>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="content-security-policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="viewport" content="width=device-width"><title>${escape(report.workflowName)}</title>
 <style>
 body{font:15px/1.5 system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#1c2430;background:#fff}
 h1{font-size:24px;margin:0}table{width:100%;border-collapse:collapse;margin-top:16px}td,th{padding:10px 8px;border-top:1px solid #d9dee5;text-align:left;vertical-align:top}
@@ -88,12 +133,13 @@ ul{list-style:none;padding:0;margin:8px 0}.fail{color:#a4161a}.caution{color:#85
 .tag{white-space:nowrap;font-weight:600;font-size:13px}.PASSED{color:#176b3a}.REPAIRED{color:#1d4f91}.NEEDS-YOU{color:#a4161a}summary{cursor:pointer;color:#5b6675}
 </style></head><body>
 <h1>${escape(report.workflowName)}</h1>
-<p>${headline(report)}${report.problem ? ` <span class="fail">${escape(report.problem)}</span> ${escape(report.advice ?? '')}` : ''}</p>
+<p>${escape(headline(report))}${report.problem ? ` <span class="fail">${escape(report.problem)}</span> ${escape(report.advice ?? '')}` : ''}</p>
 <p>${counts.PASSED} passed, ${counts.REPAIRED} repaired, ${counts['NEEDS YOU']} need you. The workflow is a draft. Review it in Studio and publish it there.</p>
 <table><thead><tr><th>#</th><th>Step</th><th>Result</th></tr></thead><tbody>${rows.join('')}</tbody></table>
 <h2>Figures</h2>
 <p>${minutes(metrics.wallSeconds)} in all, ${minutes(metrics.activeSeconds)} without waiting for a person. ${metrics.retries} retries, ${metrics.questions} questions, ${metrics.aiCalls} AI calls (${metrics.tokensIn} tokens in, ${metrics.tokensOut} out).</p>
-<p>Run ${escape(report.runId)}, version ${report.versions.tool}, Node ${report.versions.node}.</p>
+<p>${report.phases.map(({ phase, median, longest }) => `${PHASES[phase] ?? escape(phase)}: ${seconds(median)}, at most ${seconds(longest)}`).join('; ')}</p>
+<p>Run ${escape(report.runId)}, version ${report.versions.tool}, Studio ${escape(report.versions.studio)}, Node ${report.versions.node}.</p>
 </body></html>`
 }
 

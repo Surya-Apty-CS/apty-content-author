@@ -9,6 +9,10 @@ export type ActionKind =
   | 'press-enter'
   | 'hover'
   | 'right-click'
+  /** A balloon that belongs to no control. */
+  | 'message'
+  /** A fork, decided by a rule. */
+  | 'branch'
 
 export type ElementKind =
   | 'button'
@@ -29,8 +33,14 @@ export type ElementKind =
   | 'other'
 
 /** What Apty waits for before it shows the next step. */
-export type Trigger =
-  'CLICK_NEXT' | 'CLICK_ELEMENT' | 'CHANGE_ELEMENT' | 'MOUSEOVER_ELEMENT' | 'MOUSE_RIGHT_CLICK'
+export const TRIGGERS = [
+  'CLICK_NEXT',
+  'CLICK_ELEMENT',
+  'CHANGE_ELEMENT',
+  'MOUSEOVER_ELEMENT',
+  'MOUSE_RIGHT_CLICK',
+] as const
+export type Trigger = (typeof TRIGGERS)[number]
 
 export const STEP_STATES = [
   'planned',
@@ -55,6 +65,9 @@ export const CHECK_NAMES = [
   'trigger',
   'saved',
   'preview',
+  'balloon',
+  'next-screen',
+  'look',
 ] as const
 export type CheckName = (typeof CHECK_NAMES)[number]
 export type CheckStatus = 'pass' | 'caution' | 'fail' | 'not-tested'
@@ -116,8 +129,8 @@ export interface FrameSummary {
   elementsSeen: number
   truncated: boolean
   canvasOnly: boolean
-  /** What is on the screen, without record data, for telling screens apart. */
-  signature: string[]
+  /** How many different controls there are, up to a limit. The part of the page with most is the main one. */
+  distinctControls: number
 }
 
 export interface SelectorProposal {

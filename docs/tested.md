@@ -2,31 +2,115 @@
 
 Run everything with `npm run check`.
 
-## Tested automatically, in a real Chromium
+There are three states, and they are kept apart here: **tested on copies**, **seen on the real system**, and **not
+tested**. Nothing has been seen on the real system yet.
 
-The applications are small copies made for the tests, and **Studio is a stand-in** (`test/fixtures/studio-extension`)
-written from what Studio's source shows. It is made worse than Studio on purpose: it picks poor selectors and drops the first pick.
+## Tested on copies
+
+These tests run automatically in a real Chromium. The applications are small copies made for the tests, and **Studio is a
+stand-in** (`test/fixtures/studio-extension`) written from what Studio's source shows. It is made worse than Studio on
+purpose: it picks poor selectors and drops the first pick.
+
+**Applications**
 
 - Infor LN: portal, frames, menu tree, session tabs, form and grid, through to preview
 - athena: framesets, a frame of another site, a form in a shadow root
 - Lightning: nested shadow roots, changing IDs, a hidden copy of the form
 - Equal labels, a closed shadow root, no fitting label
-- Stopping and resuming, a name that is taken, a blocked publish request
-- A selector that only fails in the preview, and a server that stores something else
-- The built program from procedure file to report, and the panel
-- The five AI providers, against a local server that answers in their form
 
-## Not tested yet
+**Building and checking**
+
+- From a procedure file to a report, and from a wish to a report, each with the built program and its panel
+- A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview
+- Stopping and resuming, a name that is taken, a blocked publish request
+- Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
+  draft; Ctrl+C in the middle of a run
+- A step that cannot be carried out in the preview, which must not count as passed
+- A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
+- A balloon that lies behind something, a second tab of the application, a preview ended by another tab
+- Every setting of a step: entered, read back from the server, and seen in the preview
+- Messages and branches: put in at their places, played with the rule holding and not holding, into another workflow, and
+  from an entry point; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
+- One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
+- `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
+
+**Working together**
+
+- Pausing in every phase, with nothing pressed until it goes on
+- Taking over between steps and in the moment Studio waits for a pick: nothing is pressed in the application, no wrong
+  element is kept, and the run goes on afterwards
+- An answer of the AI about a screen that has changed meanwhile
+- A page that pretends a person pressed something, and a message about a person that gets lost
+- A field that does not keep the cursor, a sample value with a line break, a list that fits several records, a dialog while a
+  person is at work, and a part of the page from a host that is not allowed
+- Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
+  and requests to publish or to switch off a safety rule, which are refused
+- The panel with the keyboard alone
+
+**The AI providers**
+
+- All five, against a local server that answers in their form
+- An answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
+
+**Files and the panel**
+
+- Damaged Word and PDF files, text in other encodings, broken settings and plan files, a run record that ends in half a line
+- Letters outside English that arrive in two parts, a panel that stops reading, and a plan that is half edited when the page
+  is loaded again
+
+## How fast it is on the copies
+
+Measured one after another on a small computer, with no AI call in the steps. The real Studio, server and LN will be slower.
+
+| What                                                 | Aim          | On the copies              |
+| ---------------------------------------------------- | ------------ | -------------------------- |
+| Noticing a change of the screen                      | 0.25 seconds | Within the aim, tested     |
+| First line in the panel after the approval           | 1 second     | At once                    |
+| Pausing, or giving way to a person                   | 0.3 seconds  | Within the aim, tested     |
+| A step with a clear label, without saving, `normal`  | 5 seconds    | 1.1 to 3.6 seconds         |
+| A step with an AI answer                             | 10 seconds   | **Not measured**           |
+| Saving and checking what was stored                  | none         | 1.1 to 2.7 seconds         |
+| Four steps from opening Studio to the end of preview | none         | 16 seconds, 13 with `fast` |
+
+Large pages and long workflows, from opening Studio to the end of the preview:
+
+| What                                          | On the copies |
+| --------------------------------------------- | ------------- |
+| 5 steps on a small page                       | 12 seconds    |
+| 5 steps on a page with 10,000 elements        | 18 seconds    |
+| 20 steps on a small page                      | 35 seconds    |
+| Reading a page with 20,000 elements once      | 0.2 seconds   |
+| Memory of the tool itself, with 5 or 20 steps | about 200 MB  |
+
+The first step is the slow one, because Studio has to begin capturing. `report.html` shows the same figures for each run.
+
+## Not tested
 
 - **The real Studio 5.x and a real LN.** Start here, with a short procedure that has no Save.
-- A real AI provider
+- A real AI provider: how good its plans, choices and readings of corrections are, and how long they take. The tests use
+  answers written for them.
+- The question about the application's own preset for balloons
+- **Settings, messages and branches in the real Studio.** Their forms were rebuilt from its source, and that is where a
+  difference would show first. `doctor --live` opens each of these forms, so run it before anything else.
 - Infor FSM, HR Talent and CSD, athena, Salesforce, Workday, Dynamics, ServiceNow and Oracle: their profiles come from
   general knowledge, not from a live system. Run `inspect` on them first.
+- Windows and macOS
 
-## What to watch in the first real run
+## The first real run
 
-1. `doctor` is green, and `inspect` lists the LN menu and form with `ok`.
-2. Studio attaches to the application tab, and captured steps appear in its list.
-3. The report shows the same selectors after signing out and in again.
-4. Whether **New** in LN leaves an empty record behind. If so, end the test by closing without saving.
-5. `blockedPublishes` in `report.json` is 0.
+Go on only when a point is fine.
+
+1. `doctor` is green.
+2. `doctor --live` finds everything. If it names something, that version of Studio differs. Its names are in
+   `src/studio/markers.ts`.
+3. `inspect` lists the LN menu and form with `ok`.
+4. Run a short procedure without Save, with `--speed watch`. Studio attaches to the application tab, and captured steps
+   appear in its list.
+5. In that procedure, give one step a blinking highlight and an extra button, and add a message and a branch. Compare
+   each with what Studio shows.
+6. Click into the application in the middle of a step. The tool stops, and Studio's list holds no extra step.
+7. Type a correction to a step that is saved already, and look at it in Studio.
+8. Sign out and in again and resume. The report shows the same selectors.
+9. Check whether **New** in LN leaves an empty record behind. If so, end the test by closing without saving.
+10. `blockedPublishes` in `report.json` is 0, and Studio shows the workflow as a draft.
+11. Only then try a wish, and after that `allowSave: "once"`.

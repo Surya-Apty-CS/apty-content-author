@@ -14,7 +14,6 @@ export const athena = profile({
     '[class*=" fe_c_"]',
     '#athenaone',
   ],
-  urlPattern: 'athena(?:health|net)\\.',
   attributePriority: [
     'data-testid',
     'data-automation-id',
@@ -41,7 +40,6 @@ export const salesforce = profile({
     'lightning-input',
     '[data-aura-rendered-by]',
   ],
-  urlPattern: '\\.(?:lightning\\.force|my\\.salesforce)\\.com',
   attributePriority: [
     'data-target-selection-name',
     'data-field-id',
@@ -74,7 +72,6 @@ export const workday = profile({
     '[data-automation-id="workdayApplicationFrame"]',
     '[data-automation-id="globalNavigationAppItem"]',
   ],
-  urlPattern: '\\.(?:my)?workday(?:jobs)?\\.com',
   attributePriority: ['data-automation-id', 'data-metadata-id', 'aria-label', 'title'],
   volatileValues: ['^\\d+(\\$\\d+)*', '--uid\\d+'],
   busy: ['[data-automation-id="loadingPanel"]'],
@@ -86,7 +83,6 @@ export const dynamics = profile({
   id: 'dynamics-365',
   name: 'Microsoft Dynamics 365',
   markers: ['#ApplicationShell', '[data-id="topBar"]', '[data-dyn-controlname]', '[data-control-name]'],
-  urlPattern: '\\.(?:crm\\d*|operations|cloudax)\\.dynamics\\.com',
   attributePriority: ['data-dyn-controlname', 'data-id', 'data-control-name', 'aria-label', 'name', 'title'],
   volatileValues: ['_\\d+_', '^id-[0-9a-f-]{8,}', '_\\d+$'],
   busy: ['#progressIndicatorContainer', '.blockingMessage', '.ms-Spinner'],
@@ -99,19 +95,28 @@ export const serviceNow = profile({
   id: 'servicenow',
   name: 'ServiceNow',
   markers: ['macroponent-f51912f4c700201072b211d4d8c26010', 'now-root', '#gsft_main', 'sn-polaris-layout'],
-  urlPattern: '\\.service-now\\.com',
   attributePriority: ['data-testid', 'name', 'id', 'aria-label', 'title'],
   volatileValues: ['[0-9a-f]{32}', '-\\d+$'],
   busy: ['now-loader', '.loading-indicator'],
   overlays: ['now-modal[opened]', '.modal.in'],
   recordRows: ['tr.list_row', '.list2_body tr'],
+  // The same buttons are repeated below the form, with an ending of their own.
+  codes: [
+    { match: '[id^="sysverb_"]', attribute: 'id', pattern: '^(sysverb_[a-z_]+?)(?:_bottom)?(?![a-z_])' },
+  ],
+  finalCodes: [
+    'sysverb_insert',
+    'sysverb_insert_and_stay',
+    'sysverb_update',
+    'sysverb_update_and_stay',
+    'sysverb_delete',
+  ],
 })
 
 export const oracle = profile({
   id: 'oracle-fusion',
   name: 'Oracle Fusion',
   markers: ['.AFMaskingFrame', '[id^="pt1:"]', '[data-afr-fcs]', 'oj-sp-welcome-page'],
-  urlPattern: '\\.oraclecloud\\.com',
   attributePriority: ['aria-label', 'title', 'name', 'placeholder', 'id'],
   volatileValues: ['^_FO', ':\\d+:', '_\\d+$', '^ui-id-\\d+$'],
   stateClasses: ['^p_AF', '^oj-(hover|focus|active|selected)'],

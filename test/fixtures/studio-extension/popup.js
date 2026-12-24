@@ -1,3 +1,4 @@
+// The screens themselves. The form of a step is in step-form.js, and what opens over them is in panels.js.
 const root = document.getElementById('root')
 const W = 'studio-popup-workflow-'
 const F = 'studio-popup-tool-form-'
@@ -23,9 +24,8 @@ let query = ''
 let flow = null
 let dirty = false
 let open = null
-let tab = 'general'
+let balloons = false
 let menu = null
-let editor = null
 let reRecording = null
 let capturing = null
 let preview = null
@@ -35,7 +35,10 @@ const el = (tag, props = {}, ...children) => {
   for (const [key, value] of Object.entries(props)) {
     if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
     else if (value !== null && value !== undefined && value !== false)
-      node.setAttribute(key, value === true ? '' : value)
+      node.setAttribute(
+        key,
+        value === true ? '' : config.without && String(value).endsWith(config.without) ? 'renamed' : value,
+      )
   }
   node.append(...children.filter(child => child !== null && child !== undefined))
   return node
@@ -107,7 +110,9 @@ const screens = {
       const input = el('input', {
         oninput: event => {
           query = event.target.value
-          rows()
+          // The old rows stay until the answer is there.
+          clearTimeout(searching)
+          searching = setTimeout(() => screen === 'list' && rows(), 400)
         },
       })
       input.value = query
@@ -119,17 +124,21 @@ const screens = {
     const items = [el('div', { 'data-qa': `${W}start-node` }, 'Start')]
     flow.steps.forEach((step, index) => {
       items.push(plus(index))
+      if (step.stepType === 'SPLIT') {
+        items.push(
+          button(`${W}split-node-diamond`, `Split ${index + 1}`, () => {
+            side = { kind: 'branch-rules', step, at: 'assistant' }
+            draw()
+          }),
+        )
+        return
+      }
       items.push(
         el(
           'div',
           {
             'data-qa': `${W}step-node`,
-            onclick: () => {
-              open = index
-              tab = 'general'
-              screen = 'step'
-              draw()
-            },
+            onclick: () => openForm(index),
           },
           el('span', { 'data-qa': `${W}step-node-label` }, `${index + 1}. ${step.locales[0].name}`),
           button(`${W}step-node-more-options-button`, '…', event => {
@@ -151,10 +160,18 @@ const screens = {
                 button(`${W}step-node-delete-menu-item`, 'Delete', event => {
                   event.stopPropagation()
                   menu = null
-                  flow.steps.splice(index, 1)
-                  change()
-                  draw()
+                  ask(() => {
+                    flow.steps.splice(index, 1)
+                    change()
+                  })
                 }),
+              )
+            : null,
+          balloons && step.stepType === 'FLOATING'
+            ? el(
+                'div',
+                { id: `wrapper-floating-step-rte-${step.id}`, onclick: event => event.stopPropagation() },
+                textOf(step),
               )
             : null,
         ),
@@ -166,7 +183,10 @@ const screens = {
       el(
         'div',
         { 'data-qa': `${W}flowchart-canvas` },
-        toggle(`${W}show-balloons-switch`, false, () => undefined),
+        toggle(`${W}show-balloons-switch`, balloons, on => {
+          balloons = on
+          draw()
+        }),
         ...items,
       ),
       button(`${W}continue-button`, 'Settings', () => {
@@ -207,105 +227,7 @@ const screens = {
       save,
     ]
   },
-  step: () => {
-    const step = flow.steps[open]
-    const before = JSON.stringify(step)
-    const done = button(`${W}step-settings-continue-button`, 'Done', () => {
-      screen = 'canvas'
-      draw()
-    })
-    const touched = () => {
-      change()
-      setTimeout(() => {
-        done.disabled = JSON.stringify(step) === before
-      }, 300)
-    }
-    done.disabled = true
-    const name = el('input', {
-      'data-qa': `${W}step-settings-name-input`,
-      oninput: event => {
-        step.locales[0].name = event.target.value
-        touched()
-      },
-    })
-    name.value = step.locales[0].name
-    const text = el('div', {
-      contenteditable: 'true',
-      oninput: event => {
-        step.locales[0].contentHTML = `<p>${event.target.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`
-        touched()
-      },
-    })
-    text.innerHTML = step.locales[0].contentHTML
-    const tiles = Object.entries(TILES).map(([id, label]) =>
-      el(
-        'button',
-        {
-          'aria-label': label,
-          'aria-pressed': String(step.advanceOn.includes(id)),
-          onclick: event => {
-            const on = step.advanceOn.includes(id)
-            if (on && step.advanceOn.length === 1) return
-            step.advanceOn = on ? step.advanceOn.filter(other => other !== id) : [...step.advanceOn, id]
-            event.target.setAttribute('aria-pressed', String(!on))
-            touched()
-          },
-        },
-        label,
-      ),
-    )
-    const code = el('div', { class: 'cm-content', contenteditable: 'true' })
-    code.textContent = step.element.pickedSelector
-    return [
-      button(`${F}close-button`, 'Close', () => {
-        screen = 'canvas'
-        draw()
-      }),
-      done,
-      button(`${F}general-tab`, 'General', () => {
-        tab = 'general'
-        draw()
-      }),
-      button(`${F}settings-tab`, 'Settings', () => {
-        tab = 'settings'
-        draw()
-      }),
-      tab === 'general'
-        ? el(
-            'div',
-            { 'data-qa': `${F}general-panel` },
-            name,
-            el('div', { id: 'wrapper-workflow-step-studio-popup-rte-1' }, text),
-            el('div', { role: 'group', 'aria-label': 'Advance on' }, ...tiles),
-            button(`${E}edit-selector-button`, 'Edit selector', () => {
-              editor = true
-              draw()
-            }),
-          )
-        : el(
-            'div',
-            { 'data-qa': `${F}settings-panel` },
-            toggle(`${W}optional-step-checkbox`, step.enableOptional, on => {
-              step.enableOptional = on
-              touched()
-            }),
-          ),
-      editor
-        ? el(
-            'div',
-            { 'data-qa': `${E}selector-editor-popup` },
-            code,
-            button(`${E}back-to-settings-button`, 'Back', () => {
-              editor = null
-              step.element.pickedSelector = code.textContent
-              change()
-              draw()
-              root.querySelector(`[data-qa="${W}step-settings-continue-button"]`).disabled = false
-            }),
-          )
-        : null,
-    ]
-  },
+  step: stepForm,
 }
 const plus = index =>
   el(
@@ -316,34 +238,94 @@ const plus = index =>
       draw()
     }),
     menu === `plus-${index}`
-      ? button(`${W}add-step-menu-item`, 'Add steps', () => {
-          menu = null
-          capture()
-        })
+      ? el(
+          'div',
+          { class: 'menu' },
+          button(`${W}add-step-menu-item`, 'Add steps', () => {
+            menu = null
+            capture()
+          }),
+          button(`${W}add-floating-step-menu-item`, 'Add floating step', () => {
+            menu = null
+            draw()
+            // It takes a picture of the window first.
+            setTimeout(() => {
+              insert(index, {
+                stepType: 'FLOATING',
+                popupPosition: null,
+                locales: [{ name: 'Floating Step', contentHTML: '<p>Write here</p>' }],
+              })
+              openForm(index, true)
+            }, 200)
+          }),
+          button(`${W}add-split-menu-item`, 'Add split', () => {
+            menu = null
+            const step = insert(index, {
+              stepType: 'SPLIT',
+              splitStep: { ruleId: null, waitForSplit: 5, flowId: null, stepId: null },
+              locales: [{ name: `Step ${index + 1}`, contentHTML: '' }],
+            })
+            openBranch(step)
+          }),
+        )
       : null,
   )
-const draw = () => root.replaceChildren(...screens[screen]().filter(Boolean)) || (screen === 'list' && rows())
-const rows = () =>
-  document
-    .getElementById('rows')
-    .replaceChildren(
-      ...listing
-        .filter(item => item.name.includes(query))
-        .map(item =>
-          el(
-            'div',
-            { 'data-qa': `${L}row`, onclick: () => openFlow(item.id) },
-            el('div', {}, item.name),
-            el('div', {}, 'Draft'),
-          ),
-        ),
+/** What every new step has in Studio. */
+const newStep = given => {
+  const id = crypto.randomUUID()
+  return {
+    id,
+    sourceId: `source ${id}`,
+    advanceOn: ['CLICK_NEXT'],
+    enableOptional: false,
+    optionalTimeOut: null,
+    enableEntryPoint: false,
+    entryPointRuleId: null,
+    autoTriggerRuleId: null,
+    scrollToElement: true,
+    showWhenOutsideViewPort: false,
+    autoPosition: true,
+    toolPosition: 'BOTTOM',
+    distance: 0,
+    highlightType: 'NONE',
+    highlightColor: 'COLOR_1',
+    ctas: [],
+    ...given,
+  }
+}
+const insert = (index, given) => {
+  const step = newStep(given)
+  flow.steps.splice(index, 0, step)
+  change()
+  return step
+}
+const draw = () => {
+  root.replaceChildren(...[...screens[screen](), ...panels()].filter(Boolean))
+  if (screen === 'list') rows()
+}
+let searching = 0
+const rows = () => {
+  const found = listing
+    .filter(item => item.name.includes(query))
+    .map(item =>
+      el(
+        'div',
+        { 'data-qa': `${L}row`, onclick: () => openFlow(item.id) },
+        el('div', {}, item.name),
+        el('div', {}, 'Draft'),
+      ),
     )
+  const none = el('div', { 'data-qa': `${L}empty-state` }, 'No matching results found.')
+  document.getElementById('rows').replaceChildren(...(found.length > 0 ? found : [none]))
+}
 
 async function chooseApp(name) {
   application = name
   menu = null
   draw()
-  if (name === config.application) hostTab = (await chrome.tabs.create({ url: config.url })).id
+  if (name !== config.application) return
+  hostTab = (await chrome.tabs.create({ url: config.url })).id
+  if (config.opensTwice) await chrome.tabs.create({ url: config.url, active: false })
 }
 async function openList() {
   listing = await api('GET', '/workflow/content/items')
@@ -352,6 +334,7 @@ async function openList() {
   draw()
 }
 async function openFlow(id) {
+  balloons = false
   flow = await api('GET', `/workflow/${id}`)
   dirty = false
   screen = 'canvas'
@@ -392,8 +375,33 @@ async function saveFlow() {
   dirty = false
   draw()
 }
+const otherStep = stepId =>
+  newStep({
+    stepType: 'FLOATING',
+    order: 1,
+    locales: [{ name: stepId.slice(6), contentHTML: '<p>Other</p>' }],
+  })
 const showStep = () => {
   const step = flow.steps[preview.index]
+  if (step?.stepType === 'SPLIT') {
+    const { ruleId, endWorkflow, stepId } = step.splitStep
+    const run = preview.run
+    // Whether a rule holds takes the player a moment to find out.
+    setTimeout(() => {
+      if (preview?.run !== run) return
+      const holds = (config.holds ?? []).some(name => `id of ${name}` === ruleId)
+      if (!holds) preview.index++
+      else if (endWorkflow) preview.index = flow.steps.length
+      else {
+        const target = flow.steps.findIndex(({ sourceId }) => sourceId === stepId)
+        if (target === -1)
+          return toHost({ type: 'show', step: otherStep(stepId), workflow: 'Other', last: true, run })
+        preview.index = target
+      }
+      showStep()
+    }, 300)
+    return
+  }
   return step
     ? toHost({
         type: 'show',
@@ -406,7 +414,10 @@ const showStep = () => {
 }
 function startPreview() {
   menu = null
-  preview = { index: 0, run: Date.now() }
+  const entry = flow.steps.findLastIndex(({ enableEntryPoint, entryPointRuleId: rule }) =>
+    (config.holds ?? []).some(name => enableEntryPoint && rule === `id of ${name}`),
+  )
+  preview = { index: Math.max(0, entry), run: Date.now() }
   draw()
   showStep()
 }
@@ -416,6 +427,25 @@ function stopPreview() {
   draw()
 }
 
+// A press beside an open menu closes it, as Studio's menus do.
+document.addEventListener('mousedown', event => {
+  if (!menu || event.target.closest('button, [role]')) return
+  menu = null
+  draw()
+})
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || (!menu && !list)) return
+  menu = null
+  list = null
+  draw()
+})
+// Studio works with the tab in front. When another one comes forward, a preview is over.
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  if (!preview || tabId === hostTab) return
+  // A tab that has only just opened has no address yet, and one can be gone again already.
+  const { url } = await chrome.tabs.get(tabId).catch(() => ({}))
+  if (!url?.startsWith('chrome-extension:')) stopPreview()
+})
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.tab?.id !== hostTab) return
   if (message.type === 'hello') {
@@ -438,12 +468,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     } else if (capturing === 'capturing') {
       capturing = 'paused'
       toHost({ type: 'mode', mode: 'paused' })
-      flow.steps.push({
-        id: crypto.randomUUID(),
-        order: flow.steps.length + 1,
+      insert(flow.steps.length, {
         stepType: 'ATTACHED',
-        advanceOn: ['CLICK_NEXT'],
-        enableOptional: false,
         locales: [{ name: message.label || 'Step', contentHTML: '<p>Click here</p>' }],
         element: message.element,
       })

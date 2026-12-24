@@ -4,7 +4,6 @@ export const generic: AppProfile = {
   id: 'generic',
   name: 'Any web application',
   markers: [],
-  urlPattern: null,
   attributePriority: [
     'data-testid',
     'data-test-id',

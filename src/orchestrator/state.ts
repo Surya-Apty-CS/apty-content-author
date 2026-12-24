@@ -2,8 +2,11 @@ import type { Assistant } from '../ai/assistant.js'
 import type { AppDriver, Target } from '../app/driver.js'
 import type { Proof } from '../checker/selection.js'
 import type { Config } from '../core/config.js'
+import { HandedBack, RunControl } from '../core/control.js'
+import type { LiveEvent } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import type { PlanStep } from '../core/plan.js'
+import { sampleValues, type Plan, type PlanStep } from '../core/plan.js'
+import type { Settings } from '../core/settings.js'
 import {
   AuthoringError,
   StoppedError,
@@ -11,15 +14,23 @@ import {
   type ElementInfo,
   type Outcome,
   type StepState,
+  type Trigger,
+  type WatchedEvents,
 } from '../core/types.js'
-import { isGone } from '../app/frames.js'
-import { hostAllowed, judge, type Verdict } from '../policy/gate.js'
+import { frameUrl, isGone } from '../app/frames.js'
+import { isPlainSave } from '../policy/consequence.js'
+import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
-import type { StepSettings, StudioDriver } from '../studio/driver.js'
+import type { StudioDriver } from '../studio/driver.js'
+import type { StepSettings } from '../studio/form.js'
 import type { StoredWorkflow } from '../studio/stored.js'
-import type { Human, HumanQuestion } from './human.js'
+import type { Conversation } from './corrections.js'
+import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 
 /** A captured step while it is being worked on. */
+/** What is answered when a person typed something else instead of choosing. */
+export const CORRECTED = 'corrected'
+
 export interface Work {
   step: PlanStep
   target: Target
@@ -27,11 +38,24 @@ export interface Work {
   proof: Proof | null
   settings: StepSettings
   captureOnly: boolean
+  /** What the element received when the step was carried out. */
+  events: WatchedEvents | null
 }
+
+/** What goes into the step's form in Studio. */
+export const settingsOf = (step: PlanStep, trigger: Trigger): StepSettings => ({
+  name: step.name,
+  text: step.text,
+  trigger,
+  optional: step.optional,
+  look: step.settings,
+})
 
 export interface RunListener {
   step(record: StepRecord): void
   phase(text: string): void
+  plan?(plan: Plan): void
+  live?(event: LiveEvent): void
 }
 
 export interface RunContext {
@@ -43,6 +67,8 @@ export interface RunContext {
   human: Human
   signal: AbortSignal
   listener: RunListener
+  control?: RunControl
+  conversation?: Conversation
 }
 
 export const freshRecord = (stepId: string): StepRecord => ({
@@ -61,10 +87,18 @@ export const freshRecord = (stepId: string): StepRecord => ({
   note: null,
 })
 
-const isRetriable = (error: unknown): error is Error =>
+export interface AttemptOptions {
+  byHand?: boolean
+  retries?: number
+  onReturn?: () => Promise<'done' | 'again'>
+}
+
+export const isRetriable = (error: unknown): error is Error =>
   error instanceof AuthoringError ||
   isGone(error) ||
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
+
+export const firstLine = (error: Error): string => error.message.split('\n')[0]!
 
 const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, info.fingerprint].join(' ')
 
@@ -72,20 +106,96 @@ const approvalOf = (info: ElementInfo): string => [info.kind, info.consequence, 
 export class RunState {
   readonly records = new Map<string, StepRecord>()
   readonly work = new Map<string, Work>()
-  /** Step IDs in Studio's order. */
+  /** Step IDs in Studio's order. Messages and branches are among them. */
   readonly captured: string[] = []
+  /** The settings each step has in Studio, as they were entered last. */
+  readonly entered = new Map<string, Settings>()
   stored: StoredWorkflow | null = null
+  /** The workflow of this run, whatever name it has. Null until the server said so. */
+  private sourceId: string | null
+  /** Whether steps are being made, not played. */
+  isAuthoring = false
+  /** The step being worked on. */
+  currentId: string | null = null
+  /** Captured steps that belong to another control, whose screen is gone. The preview gets there again. */
+  readonly toRetarget = new Set<string>()
+  /** Allowed at most once per run, and spent before the press: a press that went wrong is not repeated. */
+  saveSpent = false
+  /** Whether the application's type in Apty was looked at. Once per run is enough. */
+  presetSettled = false
   waited = 0
   questions = 0
   /** What a person allowed although the gate had doubts: for each step, this one control and doubt. */
   private readonly approved = new Map<string, string>()
 
+  readonly control: RunControl
+
   constructor(readonly context: RunContext) {
+    const entries = context.ledger.entries?.() ?? []
+    this.saveSpent = entries.some(({ type }) => type === 'save-spent')
+    this.sourceId = entries.findLast(entry => entry.type === 'saved')?.sourceId ?? null
+    this.control = context.control ?? RunControl.from(context.signal)
     for (const step of context.ledger.plan.steps) this.records.set(step.id, freshRecord(step.id))
+  }
+
+  /** Saves the draft, and notes what is in it. */
+  async save(): Promise<StoredWorkflow> {
+    const { ledger, studio } = this.context
+    if (!this.stored) ledger.write({ type: 'saving' })
+    const stored = this.keep(await studio.save(ledger.plan.workflowName))
+    const { id: workflowId, sourceId, steps } = stored
+    ledger.write({ type: 'saved', workflowId, sourceId, steps: steps.length, order: [...this.captured] })
+    return stored
+  }
+
+  /** Opens the draft again from Studio's list, which proves that it is really there. */
+  async reopen(): Promise<StoredWorkflow> {
+    const { ledger, studio } = this.context
+    return this.keep(await studio.reopen(ledger.plan.workflowName))
+  }
+
+  /** Studio is asked for a name, and somebody can have given that name to another workflow since. */
+  private keep(stored: StoredWorkflow): StoredWorkflow {
+    if (this.sourceId && stored.sourceId && stored.sourceId !== this.sourceId) {
+      throw new AuthoringError(
+        `"${this.context.ledger.plan.workflowName}" is another workflow now than the one this run made.`,
+        'This tool never changes a workflow it did not make. Look in Studio which one is yours.',
+      )
+    }
+    this.sourceId ??= stored.sourceId
+    this.stored = stored
+    return stored
   }
 
   record(stepId: string): StepRecord {
     return this.records.get(stepId)!
+  }
+
+  planned(stepId: string): PlanStep {
+    return this.context.ledger.plan.steps.find(({ id }) => id === stepId)!
+  }
+
+  /** How many cards Studio's drawing has. A branch is not one. */
+  get cards(): number {
+    return this.captured.filter(id => this.planned(id).action !== 'branch').length
+  }
+
+  /** Which one a message or a branch is among its kind, counted from the top of the drawing. */
+  nth(stepId: string): number {
+    const { action } = this.planned(stepId)
+    const kind = this.captured.filter(id => this.planned(id).action === action)
+    return kind.indexOf(stepId) + 1
+  }
+
+  /** Changes a step in the plan and in what goes to Studio at once, so that nothing undoes it later. */
+  adjust(stepId: string, changes: Partial<PlanStep>, text: string): void {
+    const { plan } = this.context.ledger
+    const steps = plan.steps.map(step => (step.id === stepId ? { ...step, ...changes } : step))
+    this.changePlan({ ...plan, steps }, { stepId, origin: 'screen', text })
+    const work = this.work.get(stepId)
+    if (!work) return
+    work.step = this.planned(stepId)
+    work.settings = settingsOf(work.step, work.settings.trigger)
   }
 
   update(stepId: string, changes: Partial<StepRecord>): StepRecord {
@@ -94,6 +204,44 @@ export class RunState {
     this.context.ledger.write({ type: 'step', record })
     this.context.listener.step(record)
     return record
+  }
+
+  /** The plan as it is from now on: a person corrected it, or the screen made a step necessary. */
+  changePlan(plan: Plan, { stepId, origin, text }: { stepId: string; origin: string; text: string }): void {
+    this.context.ledger.changePlan(plan)
+    for (const { id } of plan.steps) if (!this.records.has(id)) this.records.set(id, freshRecord(id))
+    this.say({ type: 'plan-changed', stepId, origin, text })
+    this.context.listener.plan?.(plan)
+    // No selector may hold a sample value, and that goes for a new one, too.
+    this.context.app.setSamples(sampleValues(plan))
+  }
+
+  /** Gives the captured steps their numbers in Studio again after one was taken out. */
+  renumber(): void {
+    for (const [index, id] of this.captured.entries())
+      if (this.record(id).order !== index + 1) this.update(id, { order: index + 1 })
+  }
+
+  say(event: LiveEvent): void {
+    this.context.listener.live?.(event)
+    if (event.type !== 'pointer') this.context.ledger.write({ type: 'live', event })
+  }
+
+  /** One short line on what happens now, and why. */
+  doing(stepId: string | null, text: string, why?: string): void {
+    this.say({ type: 'doing', stepId, text, ...(why ? { why } : {}) })
+  }
+
+  async timed<T>(stepId: string, phase: string, work: () => Promise<T>): Promise<T> {
+    const started = Date.now()
+    const waited = this.waited
+    try {
+      return await work()
+    } finally {
+      // Waiting for a person is not the tool's time.
+      const milliseconds = Date.now() - started - (this.waited - waited)
+      this.say({ type: 'timing', stepId, phase, milliseconds })
+    }
   }
 
   move(stepId: string, state: StepState): void {
@@ -105,28 +253,59 @@ export class RunState {
     const names = new Set(results.map(({ name }) => name))
     const kept = this.record(stepId).checks.filter(({ name }) => !names.has(name))
     this.update(stepId, { checks: [...kept, ...results] })
+    for (const { name, status, detail } of results) this.say({ type: 'check', stepId, name, status, detail })
+  }
+
+  forget(stepId: string, name: CheckResult['name']): void {
+    const { checks } = this.record(stepId)
+    const kept = checks.filter(check => check.name !== name)
+    if (kept.length < checks.length) this.update(stepId, { checks: kept })
   }
 
   repaired(stepId: string, what: string): void {
     this.update(stepId, { repairs: [...this.record(stepId).repairs, what] })
+    this.say({ type: 'repair', stepId, text: what })
   }
 
   note(stepId: string | null, text: string): void {
     this.context.ledger.write({ type: 'note', stepId, text })
     if (stepId) {
       const before = this.record(stepId).note
+      // A preview that is played again finds the same things.
+      if (before?.includes(text)) return
       this.update(stepId, { note: before ? `${before} ${text}` : text })
     } else this.context.human.tell(text)
   }
 
-  async ask(question: HumanQuestion): Promise<string> {
+  async ask(question: HumanQuestion, orCorrection = false): Promise<string> {
+    return (await this.askFor(question, orCorrection)).option
+  }
+
+  /** With `orCorrection`, something typed meanwhile ends the question, and the answer is `CORRECTED`. */
+  async askFor(question: HumanQuestion, orCorrection = false): Promise<HumanAnswer> {
+    const { human, signal } = this.context
+    const { control } = this
+    await control.hold()
     const started = Date.now()
     this.questions++
     if (question.stepId) this.record(question.stepId).questions++
-    const answer = await this.context.human.ask(question, this.context.signal)
+    this.say({ type: 'question', number: this.questions, title: question.title })
+    // What a person does in the application to answer is no reason to stop.
+    const heard = new AbortController()
+    const forget = orCorrection ? this.context.conversation?.onInput(() => heard.abort()) : undefined
+    const given = await control
+      .invite(async () =>
+        heard.signal.aborted ? CORRECTED : human.ask(question, AbortSignal.any([signal, heard.signal])),
+      )
+      .catch((error: unknown) => {
+        if (heard.signal.aborted && !signal.aborted) return CORRECTED
+        throw error
+      })
+      .finally(forget)
+    const { option: answer, text } = typeof given === 'string' ? { option: given, text: '' } : given
     const milliseconds = Date.now() - started
     this.waited += milliseconds
-    const label = question.options.find(({ id }) => id === answer)?.label ?? answer
+    const label = question.options.find(({ id }) => id === answer)?.label ?? 'Typed something else'
     this.context.ledger.write({
       type: 'question',
       stepId: question.stepId,
@@ -134,18 +313,34 @@ export class RunState {
       answer: label,
       milliseconds,
     })
-    return answer
+    return { option: answer, text }
   }
 
-  private async judged(step: PlanStep, target: Target): Promise<Verdict> {
+  /** Hosts of parts of the page that nobody allowed. Nothing is done there, and a person should know. */
+  async foreignHosts(): Promise<string[]> {
     const { app, config } = this.context
-    const { profileId } = await app.frames.call(target.frame, 'summary')
+    const { frames } = await app.screen()
+    const urls = await Promise.all(frames.map(({ frame }) => frameUrl(frame).catch(() => '')))
+    const foreign = urls.filter(url => !hostAllowed(url, config.application.allowedHosts))
+    return [...new Set(foreign.map(hostOf))].filter(Boolean)
+  }
+
+  /** Whether the gate would let a step through as it is now. Asks nobody. */
+  verdictOn(step: PlanStep, target: Target): Promise<Verdict> {
+    return this.judged(step, target)
+  }
+
+  private async judged(step: PlanStep, target: Target, saveAllowed = false): Promise<Verdict> {
+    const { app, config } = this.context
+    const { profileId } = await app.frames.call(target.frame, 'identity')
     const verdict = judge({
       step,
       info: target.info,
       profile: getProfile(profileId, config.profiles),
       pageUrl: app.page.url(),
+      frameUrl: await frameUrl(target.frame),
       allowedHosts: config.application.allowedHosts,
+      saveAllowed,
     })
     return verdict.kind === 'ask' && this.approved.get(step.id) === approvalOf(target.info)
       ? { kind: 'allow' }
@@ -201,6 +396,49 @@ export class RunState {
     })
   }
 
+  /** Whether this is a plain "Save" that the settings let a person allow, and none was pressed yet. */
+  async canSaveOnce(target: Target): Promise<boolean> {
+    const { app, config } = this.context
+    if (config.application.allowSave !== 'once' || this.saveSpent) return false
+    const { profileId } = await app.frames.call(target.frame, 'identity')
+    return isPlainSave(target.info, getProfile(profileId, config.profiles))
+  }
+
+  /**
+   * The one press of a final control there is. A person allows it for this button, at this moment, and it is
+   * spent before it happens. Nothing here tries again.
+   */
+  async saveOnce(step: PlanStep, target: Target): Promise<boolean> {
+    const { app } = this.context
+    if (!(await this.canSaveOnce(target))) return false
+    const live = await app.show(target)
+    const info = await app.frames.call(live.frame, 'describe', live.info.id)
+    if (!info || !(await this.canSaveOnce({ frame: live.frame, info }))) return false
+    const answer = await this.ask({
+      stepId: step.id,
+      title: `Press "${info.label}" once on the test system?`,
+      detail:
+        'It stores a record there. The steps after it need the screen that follows. It is pressed one time in this run, now, and never again.',
+      options: [
+        { id: 'press', label: `Press "${info.label}" once` },
+        { id: 'leave', label: 'Do not press it' },
+        { id: 'stop', label: 'Stop the run' },
+      ],
+    })
+    if (answer === 'stop') throw new StoppedError()
+    if (answer !== 'press') return false
+    const allowed = approvalOf(info)
+    this.saveSpent = true
+    this.context.ledger.write({ type: 'save-spent', stepId: step.id })
+    this.note(step.id, `"${info.label}" was allowed once by a person.`)
+    await app.perform(live, 'click', null, async now => {
+      const verdict = await this.judged(step, now, true)
+      if (approvalOf(now.info) !== allowed || verdict.kind !== 'allow')
+        throw new AuthoringError(`"${info.label}" changed before it could be pressed, so it was not pressed.`)
+    })
+    return true
+  }
+
   assertInside(step: PlanStep): void {
     const { app, config } = this.context
     if (hostAllowed(app.page.url(), config.application.allowedHosts)) return
@@ -210,14 +448,21 @@ export class RunState {
     )
   }
 
+  /** What a person did in the meantime can be why something failed. */
+  private async wasHandedOver(): Promise<boolean> {
+    await this.control.hold()
+    return this.control.takeHandedOver()
+  }
+
   /**
    * Tries something, tries again when it fails, and then asks. `done` means the person did it by hand.
+   * `onReturn` is asked what is left to do when a person had the application in between.
    */
   async attempt(
     stepId: string,
     what: string,
     action: () => Promise<void>,
-    { byHand = false, retries = 2 } = {},
+    { byHand = false, retries = 2, onReturn }: AttemptOptions = {},
   ): Promise<'ok' | 'done'> {
     for (let failures = 0; ;) {
       try {
@@ -225,6 +470,12 @@ export class RunState {
         return 'ok'
       } catch (error) {
         if (this.context.signal.aborted) throw new StoppedError()
+        if (error instanceof HandedBack || (isRetriable(error) && (await this.wasHandedOver()))) {
+          await this.context.app.settle(5_000)
+          if ((await onReturn?.()) === 'done') return 'done'
+          this.doing(stepId, 'Looking at the screen again', 'You had the application in the meantime.')
+          continue
+        }
         if (!isRetriable(error) || this.context.app.page.isClosed()) throw error
         failures++
         this.record(stepId).retries++
@@ -236,7 +487,7 @@ export class RunState {
         const answer = await this.ask({
           stepId,
           title: what,
-          detail: [error.message.split('\n')[0], advice].filter(Boolean).join(' '),
+          detail: [firstLine(error), advice].filter(Boolean).join(' '),
           options: [
             { id: 'retry', label: 'Try again' },
             ...(byHand ? [{ id: 'done', label: 'I did it by hand' }] : []),
@@ -257,7 +508,10 @@ export function outcomeOf(record: StepRecord, captureOnly: boolean): Outcome {
   if (record.checks.some(({ status }) => status === 'fail')) return 'NEEDS YOU'
   const preview = record.checks.find(({ name }) => name === 'preview')
   if (preview?.status !== 'pass') return 'NEEDS YOU'
-  const trigger = record.checks.find(({ name }) => name === 'trigger')
-  if (trigger?.status === 'not-tested' && !captureOnly) return 'NEEDS YOU'
+  if (record.target) {
+    const trigger = record.checks.find(({ name }) => name === 'trigger')
+    // Without this check, the run was stopped before the step was carried out.
+    if (!trigger || (trigger.status === 'not-tested' && !captureOnly)) return 'NEEDS YOU'
+  }
   return record.repairs.length > 0 ? 'REPAIRED' : 'PASSED'
 }

@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createAssistant, type AiCallRecord } from '../../src/ai/assistant.js'
 import { createProvider } from '../../src/ai/index.js'
+import { callJson } from '../../src/ai/provider.js'
 import type { AiConfig } from '../../src/core/config.js'
 import { info, planStep } from './make.js'
 
@@ -32,24 +33,47 @@ async function serve(
         body: JSON.parse(text || '{}') as Seen['body'],
       })
       const { status = 200, body } = answers[Math.min(seen.length, answers.length) - 1]!
-      response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      const isText = typeof body === 'string'
+      response
+        .writeHead(status, { 'content-type': isText ? 'text/event-stream' : 'application/json' })
+        .end(isText ? body : JSON.stringify(body))
     })
   })
   await new Promise<void>(resolve => server!.listen(0, resolve))
   return { url: `http://localhost:${(server.address() as AddressInfo).port}`, seen }
 }
 
-const TEXT = JSON.stringify({ choice: 2, reason: 'same meaning' })
-const REPLIES: Record<AiConfig['provider'], (text: string) => unknown> = {
-  anthropic: text => ({
+/** An answer as Anthropic sends it, piece by piece. */
+const streamed = (text: string, stopReason = 'end_turn'): string => {
+  const message = {
     id: 'm',
     type: 'message',
     role: 'assistant',
     model: 'm',
-    stop_reason: 'end_turn',
-    content: [{ type: 'text', text }],
-    usage: { input_tokens: 5, output_tokens: 6 },
-  }),
+    stop_reason: null,
+    stop_sequence: null,
+    content: [],
+    usage: { input_tokens: 5, output_tokens: 0 },
+  }
+  return [
+    { type: 'message_start', message },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    { type: 'content_block_stop', index: 0 },
+    {
+      type: 'message_delta',
+      delta: { stop_reason: stopReason, stop_sequence: null },
+      usage: { output_tokens: 6 },
+    },
+    { type: 'message_stop' },
+  ]
+    .map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    .join('')
+}
+
+const TEXT = JSON.stringify({ choice: 2, reason: 'same meaning' })
+const REPLIES: Record<AiConfig['provider'], (text: string) => unknown> = {
+  anthropic: text => streamed(text),
   openai: text => ({
     choices: [{ finish_reason: 'stop', message: { content: text } }],
     usage: { prompt_tokens: 5, completion_tokens: 6 },
@@ -92,11 +116,127 @@ describe.each(Object.keys(REPLIES) as Array<AiConfig['provider']>)('%s', provide
     const { url, seen } = await serve([{ body: REPLIES[provider]('not json') }])
     await expect(assistantFor(provider, url).choose()).rejects.toThrow('asked form')
     expect(seen).toHaveLength(2)
+    // The same question would get the same answer, so the second one says what was wrong.
+    expect(JSON.stringify(seen[1]!.body)).toContain('could not be used')
   })
 
   it('explains a wrong key without repeating it', async () => {
     const { url } = await serve([{ status: 401, body: { error: { message: 'bad key secret' } } }])
     await expect(assistantFor(provider, url).choose()).rejects.toThrow(/did not accept the key\.$/)
+  })
+})
+
+describe('the way to a provider', () => {
+  it('uses the key that the settings name, or none at all', () => {
+    const config = {
+      provider: 'anthropic' as const,
+      model: 'm',
+      apiKeyEnv: 'MISPELT',
+      baseUrl: null,
+      timeoutSeconds: 10,
+    }
+    expect(() => createProvider(config, { ANTHROPIC_API_KEY: 'another one' })).toThrow('MISPELT')
+  })
+
+  it('says so when something else answers, and why nothing answers', async () => {
+    const { url } = await serve([{ body: '<html>Sign in to the network</html>' }])
+    await expect(assistantFor('openai', url).choose()).rejects.toThrow('not from')
+    await new Promise(resolve => server!.close(resolve))
+    const closed = { url, provider: 'Test', timeout: 1_000 }
+    await expect(callJson({ ...closed, signal: new AbortController().signal })).rejects.toThrow(
+      /cannot be reached \(\w+\)/,
+    )
+  })
+
+  it.each(['gemini', 'anthropic'] as const)(
+    'does not take a key along to another place: %s',
+    async provider => {
+      const elsewhere = await serve([{ body: {} }])
+      const first = server!
+      const redirecting = createServer((_, response) =>
+        response.writeHead(307, { location: elsewhere.url }).end(),
+      )
+      await new Promise<void>(resolve => redirecting.listen(0, resolve))
+      try {
+        const url = `http://localhost:${(redirecting.address() as AddressInfo).port}`
+        await expect(assistantFor(provider, url).choose()).rejects.toThrow('cannot be reached')
+        expect(elsewhere.seen).toEqual([])
+      } finally {
+        redirecting.close()
+        first.closeAllConnections()
+      }
+    },
+  )
+
+  it('stops at once while it waits for another try', async () => {
+    const { url } = await serve([{ status: 503, body: {} }])
+    const stopper = new AbortController()
+    const started = Date.now()
+    const call = callJson({ url, provider: 'Test', timeout: 5_000, signal: stopper.signal })
+    setTimeout(() => stopper.abort(), 200)
+    await expect(call).rejects.toThrow()
+    expect(Date.now() - started).toBeLessThan(900)
+  })
+})
+
+describe('settings in a drafted plan', () => {
+  const draft = (extras: object[]) => ({
+    workflowName: 'Offices',
+    questions: [],
+    steps: [
+      {
+        id: 's1',
+        source: 'Click New',
+        action: 'click',
+        label: 'New',
+        kind: 'button',
+        section: null,
+        menuPath: [],
+        sampleData: null,
+        name: 'Start an office',
+        text: 'Click New.',
+        optional: false,
+        final: false,
+      },
+    ],
+    extras,
+  })
+  const planWith = async (procedure: string, extras: object[]) => {
+    const { url } = await serve([{ body: REPLIES.openai(JSON.stringify(draft(extras))) }])
+    const config = {
+      provider: 'openai',
+      model: 'm',
+      apiKeyEnv: 'K',
+      baseUrl: url,
+      timeoutSeconds: 10,
+    } as const
+    const provider = createProvider(config, { K: 'secret' })
+    const { signal } = new AbortController()
+    const style = { highlight: 'highlight', colour: 2 } as const
+    return createAssistant(provider, signal, () => undefined, style).plan(procedure, 'Test application')
+  }
+
+  it('uses the house style, and what the procedure says on top of it', async () => {
+    const plan = await planWith('Click New. It blinks. Offer the video How to approve as "Watch".', [
+      { stepId: 's1', setting: 'highlight', value: 'blink' },
+      { stepId: 's1', setting: 'button', value: 'Watch > video > How to approve' },
+    ])
+    expect(plan.questions).toEqual([])
+    expect(plan.steps[0]!.settings).toMatchObject({
+      highlight: 'blink',
+      colour: 2,
+      buttons: [{ label: 'Watch', opens: 'video', target: 'How to approve' }],
+    })
+  })
+
+  it('asks about a rule that is not in the procedure instead of using it', async () => {
+    const plan = await planWith('Click New.', [
+      { stepId: 's1', setting: 'entry-rule', value: 'User is an admin' },
+      { stepId: 's1', setting: 'place', value: 'center' },
+      { stepId: 'gone', setting: 'highlight', value: 'blink' },
+    ])
+    expect(plan.steps[0]!.settings.entryRule).toBeNull()
+    expect(plan.questions).toEqual([expect.stringContaining('"User is an admin" is not in your text.')])
   })
 })
 
@@ -119,11 +259,10 @@ describe('answers that cannot be used', () => {
   })
 
   it('never uses a refusal or an answer cut short by the schema check', async () => {
-    const reply = REPLIES.anthropic(TEXT) as Record<string, unknown>
-    const refused = await serve([{ body: { ...reply, stop_reason: 'refusal' } }])
+    const refused = await serve([{ body: streamed(TEXT, 'refusal') }])
     await expect(assistantFor('anthropic', refused.url).choose()).rejects.toThrow('declined')
     server?.close()
-    const broken = await serve([{ body: { ...reply, stop_reason: 'schema_enforcement_failed' } }])
+    const broken = await serve([{ body: streamed(TEXT, 'schema_enforcement_failed') }])
     await expect(assistantFor('anthropic', broken.url).choose()).rejects.toThrow('stopped early')
     expect(broken.seen).toHaveLength(2)
   })

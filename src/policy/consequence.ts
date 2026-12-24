@@ -14,9 +14,35 @@ const FINAL_WORDS = [
   'spara radera ta bort godkann skicka betala bekrafta gem slet godkend lagre slett godkjenn tallenna poista hyvaksy',
   'zapisz usun zatwierdz wyslij uloz smazat schvalit odeslat mentes torles kaydet sil onayla gonder',
   'сохранить удалить утвердить отправить провести',
+  'einreichen stornieren veroffentliche soumettre presentar submeter indienen publiceren',
 ]
   .flatMap(line => line.split(' '))
   .map(normalise)
+
+/**
+ * Words that store something on one screen and are harmless on the next. "Update" keeps a record in one
+ * application and draws a list again in another, so a person says which it is.
+ */
+const DOUBTFUL_WORDS = [
+  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create',
+  'ja anwenden ubernehmen annehmen aktualisieren ausfuhren abschliessen fertigstellen anlegen erstellen',
+  'oui appliquer accepter actualiser executer terminer creer',
+  'si aplicar aceptar actualizar ejecutar finalizar crear',
+  'sim aceitar atualizar executar concluir criar',
+  'applica accetta aggiorna esegui completa crea',
+  'toepassen accepteren bijwerken uitvoeren voltooien aanmaken',
+]
+  .flatMap(line => line.split(' '))
+  .map(normalise)
+const DOUBTFUL_WORDS_CJK = ['確認', '更新', '実行', '適用', '确定', '确认', '应用', '执行', '확인', '적용']
+
+/** Only storing. Not approving, posting, sending or deleting, and not "Save and" anything. */
+const SAVE_WORDS = new Set(
+  'save|speichern|enregistrer|sauvegarder|guardar|grabar|salvar|gravar|salva|opslaan|spara|gem|lagre|tallenna|zapisz|uloz|mentes|kaydet|сохранить|保存|儲存|저장'
+    .split('|')
+    .map(normalise),
+)
+const SAVE_CODE = /(?:^|\.)save$/
 
 const FINAL_WORDS_CJK = [
   '保存',
@@ -35,6 +61,11 @@ const FINAL_WORDS_CJK = [
   '삭제',
   '승인',
   '제출',
+  '公開',
+  '発行',
+  '发布',
+  '發佈',
+  '게시',
 ]
 const FINAL_PHRASES = [
   'check in',
@@ -50,6 +81,7 @@ const FINAL_PHRASES = [
 const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to back|release notes?)/g
 
 const FINAL = new Set(FINAL_WORDS)
+const DOUBTFUL = new Set(DOUBTFUL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
 export const BORROWED: ReadonlySet<string> = new Set(['nearby text', 'column'])
 const NAMES_A_PLACE = new Set(['menu-item', 'tab', 'link'])
@@ -61,6 +93,20 @@ export type Pressable = Pick<
 
 export const isFinalWord = (label: string): boolean =>
   FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
+
+/** The one final control a person can allow to be pressed, once per run. */
+export function isPlainSave(
+  info: Pressable & Pick<ElementInfo, 'isRecordData' | 'consequence'>,
+  profile: AppProfile,
+): boolean {
+  // In a record, the label is the plan's own word for it, and says nothing about the button.
+  if (info.isRecordData || info.consequence !== 'final') return false
+  if (info.kind !== 'button' || BORROWED.has(info.labelSource) || !SAVE_WORDS.has(normalise(info.label)))
+    return false
+  const code = info.code?.toLowerCase() ?? ''
+  const isKnown = profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))
+  return !isKnown || SAVE_CODE.test(code)
+}
 
 const SEVERITY: Record<Consequence, number> = { none: 0, unclear: 1, final: 2 }
 export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] > SEVERITY[b]
@@ -77,7 +123,11 @@ export function consequenceOf(info: Pressable, profile: AppProfile): Consequence
   const rest = label.replace(HARMLESS, ' ')
   const says =
     FINAL_PHRASES.some(phrase => rest.includes(phrase)) || rest.split(' ').some(word => FINAL.has(word))
-  if (!says) return 'none'
+  if (!says) {
+    // As a whole label only: "Create new" and "Process orders" open a screen far more often than they do it.
+    const isDoubtful = DOUBTFUL.has(label) || DOUBTFUL_WORDS_CJK.includes(info.label.trim())
+    return isDoubtful && !info.inNavigation ? 'unclear' : 'none'
+  }
   if (!NAMES_A_PLACE.has(info.kind) || FINAL.has(label)) return 'final'
   // "Post Batches" in the navigation tree is a screen. In a pop-up menu or a link it can be the act itself.
   return info.kind === 'menu-item' && (info.inNavigation || info.expanded !== null) ? 'none' : 'unclear'

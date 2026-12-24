@@ -1,8 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
+import { SPEEDS } from './live.js'
+import { KINDS } from './plan.js'
 import { isKnownProfile, type ProfileOverrides } from '../profiles/index.js'
+import { StyleSchema } from './settings.js'
 import { AuthoringError } from './types.js'
+
+/** Without encryption, anybody on the way could read the procedure and the key. */
+const isSafeUrl = (url: string): boolean => {
+  const { protocol, hostname } = new URL(url)
+  return protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+}
 
 const AiSchema = z.strictObject({
   provider: z.enum(['anthropic', 'openai', 'groq', 'ollama', 'gemini']),
@@ -12,10 +21,61 @@ const AiSchema = z.strictObject({
     .regex(/^[A-Z][A-Z0-9_]*$/, 'This is the NAME of an environment variable, never the key itself.')
     .nullable()
     .default(null),
-  baseUrl: z.url().nullable().default(null),
-  timeoutSeconds: z.number().positive().default(180),
+  baseUrl: z
+    .url()
+    .refine(isSafeUrl, 'This has to start with https://, except for this computer itself.')
+    .nullable()
+    .default(null),
+  /** For one answer to begin. Node itself gives up after 300. */
+  timeoutSeconds: z.number().positive().max(300).default(180),
 })
 export type AiConfig = z.infer<typeof AiSchema>
+
+const texts = z.array(z.string())
+const PatternSchema = z.string().refine(text => {
+  try {
+    return Boolean(new RegExp(text))
+  } catch {
+    return false
+  }
+}, 'This is not a valid pattern.')
+/** What settings may change about an application. Anything misspelled would go unnoticed otherwise. */
+const ProfileSchema = z.strictObject({
+  name: z.string().optional(),
+  markers: texts.optional(),
+  attributePriority: texts.optional(),
+  volatileValues: z.array(PatternSchema).optional(),
+  steadyValues: z.array(PatternSchema).optional(),
+  stateClasses: texts.optional(),
+  selectorRules: z
+    .array(
+      z.strictObject({
+        kinds: z.array(z.enum(KINDS)).optional(),
+        match: z.string(),
+        attribute: z.string(),
+        pattern: PatternSchema,
+        template: z.string(),
+        reason: z.string(),
+      }),
+    )
+    .optional(),
+  kindRules: z.array(z.strictObject({ match: z.string(), kind: z.enum(KINDS) })).optional(),
+  codes: z
+    .array(z.strictObject({ match: z.string(), attribute: z.string(), pattern: PatternSchema }))
+    .optional(),
+  finalCodes: texts.optional(),
+  requiredMarkers: texts.optional(),
+  busy: texts.optional(),
+  overlays: texts.optional(),
+  headings: texts.optional(),
+  menu: z
+    .strictObject({ item: z.string(), openWhen: z.string().nullable(), closedWhen: z.string().nullable() })
+    .nullable()
+    .optional(),
+  keepsHiddenCopies: z.boolean().optional(),
+  recordRows: texts.optional(),
+  dataEntry: z.enum(['fill', 'type']).optional(),
+}) satisfies z.ZodType<ProfileOverrides[string]>
 
 const ConfigSchema = z.strictObject({
   ai: AiSchema,
@@ -36,7 +96,20 @@ const ConfigSchema = z.strictObject({
       .default(null),
     /** Typed by hand on purpose: this tool is for test systems only. */
     testSystem: z.literal(true, 'Set this to true to confirm that the address is a test system.'),
+    /** `once` lets a person allow one press of one Save button per run. Nothing else that is final is pressed. */
+    allowSave: z.enum(['never', 'once']).default('never'),
   }),
+  live: z
+    .strictObject({
+      speed: z.enum(SPEEDS).default('normal'),
+      /** `panel` draws the pointer on the panel's picture only and leaves the application's page alone. */
+      pointer: z.enum(['page', 'panel']).default('page'),
+      /** A live picture of the application in the panel. It stays on this computer and is not saved. */
+      picture: z.boolean().default(true),
+    })
+    .prefault({}),
+  /** The house style: how every step looks and behaves unless its plan says otherwise. */
+  steps: StyleSchema.prefault({}),
   browser: z
     .strictObject({ profileDir: z.string().default('.browser'), headless: z.boolean().default(false) })
     .default({ profileDir: '.browser', headless: false }),
@@ -50,7 +123,7 @@ const ConfigSchema = z.strictObject({
       previewSeconds: z.number().positive().default(25),
     })
     .prefault({}),
-  profiles: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+  profiles: z.record(z.string(), ProfileSchema).default({}),
   runsDir: z.string().default('runs'),
 })
 
@@ -84,11 +157,20 @@ export function loadConfig(path: string): Config {
   if (!existsSync(path)) {
     throw new AuthoringError(`There is no settings file at ${path}.`, 'Run "apty-author init" to make one.')
   }
-  let value: unknown
+  return parseConfig(readJson(path), dirname(resolve(path)))
+}
+
+export function readJson(path: string): unknown {
+  let text: string
   try {
-    value = JSON.parse(readFileSync(path, 'utf8'))
+    // Some editors put an invisible mark at the start.
+    text = readFileSync(path, 'utf8').replace(/^\ufeff/, '')
   } catch {
-    throw new AuthoringError(`${path} is not valid JSON.`)
+    throw new AuthoringError(`${path} cannot be read.`)
   }
-  return parseConfig(value, dirname(resolve(path)))
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw new AuthoringError(`${path} is not valid JSON. ${error instanceof Error ? error.message : ''}`)
+  }
 }

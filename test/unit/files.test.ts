@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseConfig } from '../../src/core/config.js'
+import { parseConfig, readJson } from '../../src/core/config.js'
 import { Ledger } from '../../src/core/ledger.js'
-import { cleanProcedure } from '../../src/core/procedure.js'
+import { cleanProcedure, procedureIn } from '../../src/core/procedure.js'
 import { freshRecord, outcomeOf } from '../../src/orchestrator/state.js'
 import { planStep } from './make.js'
 
@@ -27,6 +27,28 @@ describe('settings', () => {
     const withKey = { ...settings(), ai: { provider: 'openai', model: 'm', apiKeyEnv: 'sk-abc' } }
     expect(() => parseConfig(withKey, '/')).toThrow('never the key itself')
   })
+
+  it('sends nothing without encryption, except to this computer', () => {
+    const at = (baseUrl: string) => ({ ...settings(), ai: { provider: 'openai', model: 'm', baseUrl } })
+    expect(() => parseConfig(at('http://ai.test/v1'), '/')).toThrow('https://')
+    expect(parseConfig(at('http://localhost:11434'), '/').ai.baseUrl).toBe('http://localhost:11434')
+  })
+
+  it('notices what is misspelled in a profile', () => {
+    const withProfile = (servicenow: object) => ({ ...settings(), profiles: { servicenow } })
+    expect(() => parseConfig(withProfile({ finalcodes: [] }), '/')).toThrow('finalcodes')
+    expect(() => parseConfig(withProfile({ volatileValues: ['('] }), '/')).toThrow('valid pattern')
+    const { profiles } = parseConfig(withProfile({ finalCodes: ['sysverb_close'] }), '/')
+    expect(profiles.servicenow).toEqual({ finalCodes: ['sysverb_close'] })
+  })
+
+  it('reads a file with an invisible mark, and says where one is broken', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'json-')), 'a.json')
+    writeFileSync(path, '\ufeff{"a": 1}')
+    expect(readJson(path)).toEqual({ a: 1 })
+    writeFileSync(path, '{"a": 1,}')
+    expect(() => readJson(path)).toThrow(/not valid JSON\. .*position 8/)
+  })
 })
 
 describe('procedure text', () => {
@@ -35,6 +57,16 @@ describe('procedure text', () => {
   })
   it('says so when there is no text', () => {
     expect(() => cleanProcedure('  ')).toThrow('no text')
+  })
+  it('reads the forms Windows saves text in, and refuses what it would only half understand', async () => {
+    const text = '1. Klicken Sie auf Übernehmen'
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
+    expect(await procedureIn('steps.txt', utf16)).toBe(text)
+    expect(await procedureIn('steps.txt', Buffer.from(`\ufeff${text}`))).toBe(text)
+    await expect(procedureIn('steps.txt', Buffer.from(text, 'latin1'))).rejects.toThrow('cannot be read')
+  })
+  it.each(['steps.docx', 'steps.pdf'])('explains a damaged %s', async name => {
+    await expect(procedureIn(name, Buffer.from('not what it says'))).rejects.toThrow('cannot be opened')
   })
 })
 
@@ -54,8 +86,20 @@ describe('ledger', () => {
     const path = join(ledger.folder, 'ledger.jsonl')
     expect(readFileSync(path, 'utf8')).toContain('typed [sample] at ?token=[hidden]')
     expect(ledger.steps().get('s1')?.state).toBe('saved')
-    ledger.write({ type: 'note', stepId: null, text: 'x' })
-    expect(ledger.entries()).toHaveLength(2)
+    appendFileSync(path, '{"type":"note","te')
+    const again = Ledger.open(join(ledger.folder, '..'), ledger.runId)
+    again.write({ type: 'note', stepId: null, text: 'x' })
+    expect(again.entries().map(({ type }) => type)).toEqual(['step', 'note'])
+  })
+
+  it('hides samples and secrets in what was said to the AI as well', () => {
+    const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
+    const usage = { input: 1, output: 1 }
+    const call = { name: 'n', provider: 'p', model: 'm', milliseconds: 1, usage }
+    ledger.recordAi({ ...call, prompt: 'Enter saved', answer: { steps: [{ sampleData: 'saved' }] } })
+    const log = readFileSync(join(ledger.folder, 'ai-log.jsonl'), 'utf8')
+    expect(log).toContain('Enter [sample]')
+    expect(log).not.toContain('saved')
   })
 
   it('does not open a run outside its folder', () => {
@@ -81,5 +125,12 @@ describe('outcomeOf', () => {
       ),
     ).toBe('NEEDS YOU')
     expect(outcomeOf(freshRecord('s2'), false)).toBe('NEEDS YOU')
+  })
+
+  it('does not call a step passed that the run was stopped in the middle of', () => {
+    const target = { label: 'New', kind: 'button', section: '', place: 'the page' }
+    const trigger = { name: 'trigger' as const, status: 'pass' as const, detail: '' }
+    expect(outcomeOf({ ...good, target }, true)).toBe('NEEDS YOU')
+    expect(outcomeOf({ ...good, target, checks: [...good.checks, trigger] }, false)).toBe('PASSED')
   })
 })

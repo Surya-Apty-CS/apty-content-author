@@ -177,7 +177,6 @@ export const inforFsm = profile({
   id: 'infor-fsm',
   name: 'Infor FSM',
   markers: ['meta[name="application-name"][content*="FSM" i]', '[data-automation-id^="fsm" i]'],
-  urlPattern: '/(?:fsm|FSM)[/_-]',
   ...LANDMARK,
 })
 
@@ -185,7 +184,6 @@ export const inforHrTalent = profile({
   id: 'infor-hrt',
   name: 'Infor HR Talent',
   markers: ['meta[name="application-name"][content*="Talent" i]', '[data-automation-id^="hcm" i]'],
-  urlPattern: '/(?:hcm|HCM|ghr|GHR)[/_-]',
   ...LANDMARK,
 })
 

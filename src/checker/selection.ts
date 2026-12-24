@@ -125,7 +125,7 @@ export async function checkSelection(
   const [lookup, problems, { profileId }] = await Promise.all([
     app.lookUp(selection),
     lastingProblems(app, target, selection.selector),
-    app.frames.call(target.frame, 'summary'),
+    app.frames.call(target.frame, 'identity'),
   ])
   return reviewSelection({
     lookup,

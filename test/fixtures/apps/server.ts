@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net'
 
 interface Draft {
   id: string
+  /** The workflow, of which `id` is one version. */
+  sourceId: string
   locales: Array<{ name: string }>
   steps: unknown[]
 }
@@ -35,7 +37,10 @@ export async function startFixtureApps(): Promise<FixtureApps> {
     if (path.endsWith('/content/items'))
       return [...drafts.values()].map(({ id, locales }) => ({ id, name: locales[0]?.name }))
     const id = /\/workflow\/([\w-]+)$/.exec(path)?.[1] ?? randomUUID()
-    if (request.method !== 'GET') drafts.set(id, { ...(JSON.parse(body) as Draft), id })
+    if (request.method !== 'GET') {
+      const sourceId = drafts.get(id)?.sourceId ?? randomUUID()
+      drafts.set(id, { ...(JSON.parse(body) as Draft), id, sourceId })
+    }
     return drafts.get(id) ?? null
   }
 
@@ -77,6 +82,8 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/athena-form': () => file('athena-form.html'),
       '/lightning': () => file('lightning.html'),
       '/awkward': () => file('awkward.html'),
+      '/office': () => file('office.html'),
+      '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>
         `<!doctype html><title>Changing</title><h1>Changing</h1><button id="${++visits > 2 ? 'beta' : 'alpha'}" name="go">Go on</button>`,

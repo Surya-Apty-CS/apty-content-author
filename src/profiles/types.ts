@@ -33,7 +33,6 @@ export interface AppProfile {
   name: string
   /** Any of these present in a frame means the frame belongs to this application. */
   markers: string[]
-  urlPattern: string | null
   attributePriority: string[]
   /** Values that change between visits, on top of the general ones. */
   volatileValues: string[]
