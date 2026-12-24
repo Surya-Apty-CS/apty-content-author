@@ -30,7 +30,7 @@ Fill in `author.config.json`:
 | `ai.provider`, `ai.model`              | Which AI to use. `npm run author -- models` lists the models it offers                                    |
 | `ai.apiKeyEnv`                         | The **name** of the environment variable that holds the key, never the key                                |
 | `studio.extensionPath`                 | Folder of the unpacked extension: the one with `manifest.json` in it                                      |
-| `studio.application`                   | The application's name, exactly as Studio shows it                                                        |
+| `studio.application`                   | The application's name, exactly as Studio shows it. If it is wrong, the tool lists the names Studio has   |
 | `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses, also inside its frames. Nothing is done on any other |
 | `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                                                  |
 

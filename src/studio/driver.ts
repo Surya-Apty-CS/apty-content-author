@@ -61,10 +61,13 @@ export class StudioDriver extends Drawing {
   }
 
   /**
-   * Studio lists the applications of one account at a time. When this one is not among them, `onMissing` is told, and a
-   * person gets the time to switch the account.
+   * Studio lists the applications of one account at a time. When this one is not among them, `onMissing` is told
+   * which ones are, and a person gets the time to switch the account.
    */
-  async chooseApplication(name: string, onMissing: () => void = () => undefined): Promise<void> {
+  async chooseApplication(
+    name: string,
+    onMissing: (listed: string[]) => void = () => undefined,
+  ): Promise<void> {
     const switcher = (includeHidden: boolean) =>
       this.popup.getByRole('combobox', { name: 'Application', exact: true, includeHidden })
     const current = async () =>
@@ -77,12 +80,16 @@ export class StudioDriver extends Drawing {
     /** An open menu or dialog hides the rest of Studio, so nothing is pressed while a person is using one. */
     const isFree = async () => (await this.isSignedIn()) && (await switcher(false).count()) > 0
 
+    let listed: string[]
     const select = async (): Promise<boolean> => {
       await switcher(false).click({ timeout: this.timing.action })
       const options = this.popup.getByRole('option')
       await poll(async () => (await options.count()) > 0, { timeout: 5_000, signal: this.signal })
       const option = options.filter({ has: this.popup.getByText(name, { exact: true }) })
       if ((await option.count()) === 0) {
+        // The logo in front can be made of letters, too. The name is on the last line.
+        const texts = await options.allInnerTexts()
+        listed = texts.map(text => squash(text.trim().split('\n').at(-1) ?? '')).filter(Boolean)
         await this.popup.keyboard.press('Escape')
         return false
       }
@@ -105,8 +112,9 @@ export class StudioDriver extends Drawing {
       const before = await current()
       if (before === name) return this.until(`"${name}" is open`, () => this.isSignedIn())
       await this.rememberTabs()
+      listed = []
       if (isLoaded(before) && (await isFree()) && (await select())) return
-      onMissing()
+      onMissing(listed)
       let hasMoved = false
       const hasSwitched = async () => {
         const text = await current()

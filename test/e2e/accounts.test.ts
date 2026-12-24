@@ -59,6 +59,7 @@ it.concurrent(
     try {
       const running = bench.run(plan('Third account'))
       await waitsForAccount(bench).toBe(1)
+      expect(bench.told.join()).toContain('It lists: "Other application".')
       const studio = await studioOf(bench)
       await switchAccount(studio, 'Account 2')
       await waitsForAccount(bench).toBe(2)

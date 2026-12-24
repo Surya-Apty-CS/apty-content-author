@@ -76,7 +76,12 @@ const choices = (names, action) =>
     'div',
     { role: 'listbox' },
     ...names.map((name, index) =>
-      el('div', { role: 'option', onclick: () => show(action(index, name)) }, el('span', {}, name)),
+      el(
+        'div',
+        { role: 'option', onclick: () => show(action(index, name)) },
+        el('div', {}, name.slice(0, 1)),
+        el('div', {}, name),
+      ),
     ),
   )
 

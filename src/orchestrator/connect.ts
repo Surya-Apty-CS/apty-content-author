@@ -70,9 +70,14 @@ export async function connect<Driver extends StudioDriver>(
   }
   await studio.waitForSignIn()
   const { application } = config.studio
-  await studio.chooseApplication(application, () =>
+  await studio.chooseApplication(application, listed =>
     human.tell(
-      `Studio does not list "${application}" in this account. In the Studio window, press your initials at the top right and choose the right account under "Account". The run goes on by itself. If it is the name that is wrong, stop here and correct "studio.application" in the settings.`,
+      [
+        `Studio does not list "${application}" in this account.`,
+        ...(listed.length > 0 ? [`It lists: ${listed.map(name => `"${name}"`).join(', ')}.`] : []),
+        'If yours is one of these, press Ctrl+C and put its name into "studio.application" in the settings, exactly as it is written here.',
+        'If not, press your initials at the top right of the Studio window and choose the right account under "Account". The run goes on by itself.',
+      ].join('\n'),
     ),
   )
   const page = await studio.adoptHost(
