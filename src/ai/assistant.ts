@@ -19,7 +19,8 @@ import {
 } from '../core/settings.js'
 import { clip, normalise } from '../core/text.js'
 import { ACTIONS, AuthoringError, KINDS, type ElementInfo } from '../core/types.js'
-import { UnusableAnswer, type AiProvider, type Question, type Usage } from './provider.js'
+import { sleep } from '../core/wait.js'
+import { BrokenOff, UnusableAnswer, type AiProvider, type Question, type Usage } from './provider.js'
 
 export interface AiCallRecord {
   name: string
@@ -386,8 +387,12 @@ export function createAssistant(
         })
         return value
       } catch (error) {
+        if (error instanceof BrokenOff && attempt < 2 && !isUsed()) {
+          await sleep(1_000 * 2 ** attempt, signal)
+          continue
+        }
         if (!(error instanceof UnusableAnswer)) throw error
-        if (attempt === 1 || isUsed())
+        if (attempt >= 1 || isUsed())
           throw new AuthoringError(error.message, 'Try again, or use a stronger model.')
         // The same question again would often get the same answer.
         const { prompt } = asked

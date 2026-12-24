@@ -3,10 +3,12 @@ import { textOfHtml } from './html.js'
 import type { Parts } from './office.js'
 import {
   addStyle,
+  attribute,
   childrenOf,
   DEFAULT_STYLE,
   everyOf,
   isHiddenBy,
+  isMarkedHidden,
   nameOf,
   parseXml,
   writeXml,
@@ -54,6 +56,25 @@ const AROUND: ReadonlyArray<[element: string, properties: string, style: string]
   ['tbl', 'tblPr', 'tblStyle'],
 ]
 
+const takeOut = (element: Element): void => void element.parentNode?.removeChild(element)
+
+const SHAPES = ['shape', 'rect', 'roundrect', 'oval', 'group']
+
+/** Text boxes and other objects that are switched off, each with the copy of it for older programs. */
+function takeOutHiddenShapes(root: Element): void {
+  for (const properties of ['docPr', 'cNvPr'].flatMap(name => everyOf(root, name))) {
+    if (!isMarkedHidden(properties)) continue
+    let shape = properties.parentNode as Element
+    for (const around of ['drawing', 'Choice', 'AlternateContent']) {
+      const parent = shape.parentNode as Element | null
+      if (parent && nameOf(parent) === around) shape = parent
+    }
+    takeOut(shape)
+  }
+  for (const shape of SHAPES.flatMap(name => everyOf(root, name)))
+    if (/visibility\s*:\s*hidden/i.test(attribute(shape, 'style') ?? '')) takeOut(shape)
+}
+
 /** Takes out the words that Word does not show, so that nobody is steered by what they cannot see. */
 function takeOutHidden(root: Element, styles: Styles): void {
   const around = new Map<unknown, string | null>()
@@ -71,7 +92,7 @@ function takeOutHidden(root: Element, styles: Styles): void {
     const style = wordOf(within(properties, 'rStyle')[0], 'val')
     const isHidden =
       hides(properties) ?? ((style !== null && isHiddenBy(styles, style)) || isHiddenAround(run))
-    if (isHidden) run.parentNode?.removeChild(run)
+    if (isHidden) takeOut(run)
   }
 }
 
@@ -87,6 +108,7 @@ export async function textOfWord(parts: Parts): Promise<string> {
   const styles: Styles = new Map()
   for (const [, root] of roots) addStyles(root, styles)
   const cleaned = roots.map(([path, root]) => {
+    takeOutHiddenShapes(root)
     takeOutHidden(root, styles)
     return [path, strToU8(writeXml(root))] as const
   })

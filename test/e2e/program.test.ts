@@ -22,7 +22,8 @@ async function runProgram(
   args: string[],
   reply: (prompt: string) => unknown,
   person: (panel: Page, program: ChildProcess) => Promise<void>,
-  expected = 0,
+  expected: number | null = 0,
+  inWindow = false,
 ) {
   const apps = await startFixtureApps()
   const folder = mkdtempSync(join(tmpdir(), 'program-'))
@@ -70,10 +71,12 @@ async function runProgram(
     }),
   )
 
-  const program = spawn(process.execPath, [at('../../dist/cli.js'), 'run', ...args, '--no-open'], {
-    cwd: folder,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const command = [at('../../dist/cli.js'), 'run', ...args, '--no-open']
+  // Killing "script" is what closing the window is: the shell in it is told, and tells the program again.
+  const program = inWindow
+    ? spawn('script', ['-qec', 'bash --norc -i', '/dev/null'], { cwd: folder })
+    : spawn(process.execPath, command, { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] })
+  program.stdin?.write(`"${process.execPath}" "${command.join('" "')}" & echo "PID:$!"; fg\n`)
   let output = ''
   const address = new Promise<string>(resolve =>
     program.stdout.on('data', chunk => {
@@ -83,7 +86,8 @@ async function runProgram(
     }),
   )
   program.stderr.on('data', chunk => (output += String(chunk)))
-  const ended = new Promise<number | null>(resolve => program.on('close', resolve))
+  const closed = new Promise<number | null>(resolve => program.on('close', resolve))
+  const ended = inWindow ? closed.then(() => endOf(Number(/PID:(\d+)/.exec(output)?.[1]))) : closed
   const browser = await chromium.launch()
   const inner = new URL(apps.inner).host
   try {
@@ -120,6 +124,20 @@ async function runProgram(
     await apps.close()
     rmSync(folder, { recursive: true, force: true })
   }
+}
+
+/** Waits until the program itself is gone, whose end nobody else is told. */
+async function endOf(pid: number): Promise<null> {
+  const isThere = () => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  expect(isThere()).toBe(true)
+  await expect.poll(isThere, { timeout: 60_000 }).toBe(false)
+  return null
 }
 
 it.concurrent(
@@ -206,11 +224,15 @@ it.concurrent(
 )
 
 it.concurrent.each([
-  { how: 'Ctrl+C', signal: 'SIGINT' },
-  { how: 'a closed terminal window', signal: 'SIGHUP' },
+  { how: 'Ctrl+C', signal: 'SIGINT', isWindow: false },
+  { how: 'a hang-up', signal: 'SIGHUP', isWindow: false },
+  // What "script" is given is spelled like this on Linux only.
+  ...(process.platform === 'linux'
+    ? [{ how: 'a closed terminal window', signal: 'SIGKILL', isWindow: true } as const]
+    : []),
 ] as const)(
   'ends in order on $how, with a report and the way to go on',
-  async ({ signal }) => {
+  async ({ signal, isWindow }) => {
     const plan = {
       workflowName: 'Interrupted',
       questions: [],
@@ -223,11 +245,13 @@ it.concurrent.each([
         await panel.getByText('Looking for "Common"').first().waitFor({ timeout: 60_000 })
         program.kill(signal)
       },
-      1,
+      isWindow ? null : 1,
+      isWindow,
     )
+    expect(report.status).toBe('stopped')
+    if (isWindow) return
     expect(output).toContain('Stopping.')
     expect(output).toContain(`Go on later with: npm run author -- resume ${report.runId}`)
-    expect(report.status).toBe('stopped')
   },
   120_000,
 )

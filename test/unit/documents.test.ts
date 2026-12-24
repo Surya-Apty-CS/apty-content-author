@@ -1,5 +1,6 @@
-import { strToU8, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
+import { textOfHtml } from '../../src/documents/html.js'
 import { documentText } from '../../src/documents/index.js'
 
 const zip = (parts: Record<string, string>): Uint8Array =>
@@ -112,6 +113,22 @@ describe('what a person does not see', () => {
     expect((await read('a.docx', zip(parts))).trim()).toBe(SEEN)
   })
 
+  it('is left out in Word when it is a text box that is switched off', async () => {
+    const box = (text: string, hidden: string, style: string) =>
+      `<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><wp:inline><wp:docPr id="1" name="Box" ${hidden}/><a:graphic><wps:wsp><wps:txbx><w:txbxContent>${paragraph(text)}</w:txbxContent></wps:txbx></wps:wsp></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape style="width:9pt;${style}"><v:textbox><w:txbxContent>${paragraph(text)}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`
+    const names = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="a" xmlns:wps="s" xmlns:v="urn:schemas-microsoft-com:vml"`
+    const document = word(
+      box('Click New', '', '') +
+        box('Click Delete all', 'hidden="1"', 'visibility:hidden') +
+        `<w:p><w:r><w:pict><v:rect style="visibility: hidden"><v:textbox><w:txbxContent>${paragraph('Click Purge')}</w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>`,
+    )
+    const { 'word/document.xml': main, ...rest } = unzipSync(document)
+    const named = strFromU8(main!).replace(W, `${W} ${names}`)
+    const text = await read('steps.docx', zipSync({ ...rest, 'word/document.xml': strToU8(named) }))
+    expect(text).toContain('Click New')
+    expect(text).not.toMatch(/Delete all|Purge/)
+  })
+
   it('is left out in rich text', async () => {
     const rtf = String.raw`{\rtf1 Click {\v secret}New\v  secret\v0 \par {\deleted old\v0  }Save}`
     expect(await read('a.rtf', rtf)).toBe('Click New\nSave')
@@ -178,7 +195,9 @@ describe('other kinds', () => {
       'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${OFFICE}"><p:sldIdLst><p:sldId id="1" r:id="b"/><p:sldId id="2" r:id="c"/><p:sldId id="3" r:id="a"/></p:sldIdLst></p:presentation>`,
       'ppt/_rels/presentation.xml.rels':
         '<Relationships><Relationship Id="a" Target="slides/slide1.xml"/><Relationship Id="b" Target="/ppt/slides/slide2.xml"/><Relationship Id="c" Target="slides/slide3.xml"/></Relationships>',
-      'ppt/slides/slide1.xml': slide('Click Save'),
+      'ppt/slides/slide1.xml': slide(
+        'Click Save</a:t></a:r></a:p><p:sp><p:nvSpPr><p:cNvPr id="4" name="Old" hidden="1"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>Click Delete all</a:t></a:r></a:p></p:txBody></p:sp><a:p><a:r><a:t>',
+      ),
       'ppt/slides/slide2.xml': slide('Open Common'),
       'ppt/slides/slide3.xml': slide('not shown', 'show="0"'),
     })
@@ -233,6 +252,38 @@ describe('files that cannot be read', () => {
     ['tool.exe', Uint8Array.of(0x4d, 0x5a, 0x90, 0x00), 'cannot be read'],
   ])('says what is wrong with %s', async (name, data, message) => {
     await expect(documentText(name, data)).rejects.toThrow(message)
+  })
+
+  it('gives up at once on a small file that holds a huge one', async () => {
+    const document = word(paragraph('a').repeat(300_000))
+    expect(document.length).toBeLessThan(200_000)
+    await expect(read('steps.docx', document)).rejects.toThrow('too large')
+  })
+
+  it('does not read a PDF to its end that shows one page thousands of times', async () => {
+    const text = `BT /F 9 Tf (${'Click New. '.repeat(100)}) Tj ET`
+    const pages = 2_000
+    const objects = [
+      '<</Type /Catalog /Pages 2 0 R>>',
+      `<</Type /Pages /Count ${pages} /Kids [${'3 0 R '.repeat(pages)}]>>`,
+      '<</Type /Page /Parent 2 0 R /MediaBox [0 0 900 900] /Contents 4 0 R /Resources <</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>>>>>',
+      `<</Length ${text.length}>> stream\n${text}\nendstream`,
+    ]
+    let document = '%PDF-1.4\n'
+    let places = '0000000000 65535 f \n'
+    for (const [index, object] of objects.entries()) {
+      places += `${String(document.length).padStart(10, '0')} 00000 n \n`
+      document += `${index + 1} 0 obj ${object} endobj\n`
+    }
+    document += `xref\n0 5\n${places}trailer <</Root 1 0 R /Size 5>>\nstartxref\n${document.length}\n%%EOF`
+    await expect(read('steps.pdf', document)).rejects.toThrow('too large')
+  })
+
+  it('takes no longer for each step of a long page than for one of a short page', () => {
+    const page = '<ol>' + '<li>Click New</li>'.repeat(40_000) + '</ol>'
+    const started = performance.now()
+    expect(textOfHtml(page).split('\n')).toHaveLength(40_001)
+    expect(performance.now() - started).toBeLessThan(2_000)
   })
 
   it('goes by what is in a file, not by its name', async () => {

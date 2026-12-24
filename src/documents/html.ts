@@ -39,29 +39,33 @@ interface List {
 /** The text of a page the way a person reads it: numbered steps keep their numbers, and a row stays one line. */
 export function textOfHtml(html: string): string {
   let text = ''
+  /** The last sign of the text. To look for it in the text itself takes longer the longer the text is. */
+  let last = ''
+  const write = (more: string): void => {
+    text += more
+    last = more.at(-1) ?? last
+  }
   const lists: List[] = []
   /** Where the sign of a list entry ends. Its text belongs on the same line, even in a paragraph of its own. */
   let markEnd = -1
   const newLine = (): void => {
-    if (text && !text.endsWith('\n') && text.length !== markEnd) text += '\n'
+    if (text && last !== '\n' && text.length !== markEnd) write('\n')
   }
 
   const read = (node: Node): void => {
     if (node.nodeName === '#text') {
       const { value } = node as DefaultTreeAdapterMap['textNode']
       const words = value.replace(/\s+/g, ' ')
-      text += text.endsWith('\n') || text.endsWith(' ') ? words.trimStart() : words
-      return
+      return write(last === '\n' || last === ' ' ? words.trimStart() : words)
     }
     if (!isElement(node)) return childrenOf(node).forEach(read)
     const { tagName } = node
     if (LEFT_OUT.has(tagName) || isHidden(node)) return
-    if (tagName === 'br') return void (text += '\n')
+    if (tagName === 'br') return write('\n')
     if (tagName === 'table') {
       newLine()
       const rows = within(node, ['tr']).map(row => within(row, ['td', 'th']).map(textOfPart))
-      text += `${tableLines(rows).join('\n')}\n`
-      return
+      return write(`${tableLines(rows).join('\n')}\n`)
     }
     const isBlock = BLOCKS.has(tagName)
     if (isBlock) newLine()
@@ -73,11 +77,11 @@ export function textOfHtml(html: string): string {
       return newLine()
     }
     const [, level] = HEADING.exec(tagName) ?? []
-    if (level) text += `${'#'.repeat(Number(level))} `
+    if (level) write(`${'#'.repeat(Number(level))} `)
     if (tagName === 'li') {
       const list = lists.at(-1)
-      text += '  '.repeat(Math.max(0, lists.length - 1))
-      text += list?.number ? `${list.number++}. ` : '- '
+      write('  '.repeat(Math.max(0, lists.length - 1)))
+      write(list?.number ? `${list.number++}. ` : '- ')
       markEnd = text.length
     }
     childrenOf(node).forEach(read)
@@ -85,12 +89,12 @@ export function textOfHtml(html: string): string {
   }
 
   const textOfPart = (part: Element): string => {
-    const before = text
+    const before = { text, last }
     const outside = lists.splice(0)
-    text = ''
+    text = last = ''
     childrenOf(part).forEach(read)
     const inside = text
-    text = before
+    ;({ text, last } = before)
     lists.push(...outside)
     return inside
   }

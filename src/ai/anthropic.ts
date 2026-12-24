@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { AuthoringError } from '../core/types.js'
 import {
+  BrokenOff,
   parseAnswer,
   refused,
   unreachable,
@@ -28,7 +29,10 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
       )
     if (error instanceof Anthropic.APIConnectionError) return unreachable(error, 'Anthropic')
     if (error instanceof Anthropic.APIError && error.status) return refused(error.status, 'Anthropic')
-    return error
+    // An overload can also come after the first words, and then it has no status.
+    const isBrokenOff =
+      error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.CredentialsError)
+    return isBrokenOff ? new BrokenOff('Anthropic') : error
   }
   return {
     id: 'anthropic',

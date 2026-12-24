@@ -8,8 +8,10 @@ import { setUp, type SetupDeps } from '../../src/setup.js'
 /** A person who types `answers` one after the other. */
 async function setUpWith(answers: string[], changes: Partial<SetupDeps> = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'setup-'))
-  mkdirSync(join(folder, 'my studio', 'chrome'), { recursive: true })
-  writeFileSync(join(folder, 'my studio', 'chrome', 'manifest.json'), '{}')
+  for (const studio of ['my studio/chrome', 'studio (1)']) {
+    mkdirSync(join(folder, studio), { recursive: true })
+    writeFileSync(join(folder, studio, 'manifest.json'), '{}')
+  }
   const asked: string[] = []
   const { signal } = new AbortController()
   const ask = async (text: string) => {
@@ -63,6 +65,14 @@ it('says what is wrong with an answer and asks again, and never shows a key', as
   expect(said).not.toContain('sk-ant')
   expect(said).not.toContain('secret')
 })
+
+it.each([String.raw`studio\ \(1\)`, String.raw`'studio (1)'`, 'studio (1)'])(
+  'finds a folder with a bracket in its name, as %s',
+  async answer => {
+    const { settings } = await setUpWith(['5', '1', 'localhost:8080', 'YES', answer])
+    expect(settings).toMatchObject({ studio: { extensionPath: 'studio (1)' } })
+  },
+)
 
 it('needs no key for an AI on this computer', async () => {
   const { settings } = await setUpWith(['5', '1', 'localhost:8080', 'YES', 'my studio'])

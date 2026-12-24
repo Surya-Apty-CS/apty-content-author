@@ -176,6 +176,22 @@ describe('the way to a provider', () => {
     }
   })
 
+  it('asks again when Anthropic breaks off in the middle of its answer', async () => {
+    const [start = '', ...rest] = eventsOf([TEXT.slice(0, 9), TEXT.slice(9)])
+    const overload = { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }
+    const overloaded = `${start}event: error\ndata: ${JSON.stringify(overload)}\n\n`
+    const cut = [start, ...rest.slice(0, 2)].join('')
+    const once = await serve([{ body: overloaded }, { body: cut }, { body: streamed(TEXT) }])
+    expect((await assistantFor('anthropic', once.url).choose()).choice).toBe(2)
+    server?.close()
+    const lasting = await serve([{ body: overloaded }])
+    await expect(assistantFor('anthropic', lasting.url).choose()).rejects.toMatchObject({
+      message: 'Anthropic broke off in the middle of its answer.',
+      advice: 'Try again in a few minutes.',
+    })
+    expect(lasting.seen).toHaveLength(3)
+  }, 15_000)
+
   it('stops at once while it waits for another try', async () => {
     const { url } = await serve([{ status: 503, body: {} }])
     const stopper = new AbortController()
@@ -311,6 +327,9 @@ describe('a plan that is still being written', () => {
     await expect(plan).rejects.toThrow('stopped early')
     expect(parts.length).toBeGreaterThan(0)
     expect(seen).toHaveLength(1)
+    const cut = await planFrom(eventsOf(half).slice(0, -3), () => undefined)
+    await expect(cut.plan).rejects.toThrow('broke off')
+    expect(cut.seen).toHaveLength(1)
   })
 })
 

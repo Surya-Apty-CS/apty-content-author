@@ -58,10 +58,12 @@ function readAddress(answer: string): string {
   return url.href
 }
 
-/** A folder dragged into the terminal comes with quotes or backslashes. */
 function readStudio(answer: string, folder: string): string {
-  const path = answer.replace(/^(['"])(.*)\1$/, '$2').replace(/\\ /g, ' ') || STUDIO
+  const typed = answer.replace(/^(['"])(.*)\1$/, '$2') || STUDIO
   const has = (at: string) => existsSync(join(resolve(folder, at), 'manifest.json'))
+  if (has(typed)) return typed
+  // A folder dragged into the terminal has a backslash before each space and bracket. On Windows it is what it says.
+  const path = existsSync(resolve(folder, typed)) ? typed : typed.replace(/\\(.)/g, '$1')
   if (has(path)) return path
   const inside = existsSync(resolve(folder, path))
     ? readdirSync(resolve(folder, path), { withFileTypes: true }).filter(entry => entry.isDirectory())

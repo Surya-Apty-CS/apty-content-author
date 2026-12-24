@@ -71,14 +71,19 @@ function printError(error: unknown): void {
   process.exitCode = 1
 }
 
+/** Once the terminal window is closed, nobody is left to press anything. */
+const windowClosed = new AbortController()
+
 /** Ctrl+C is an answer, too: whoever presses it here wants to be done. */
 async function pressEnter(text: string): Promise<void> {
-  if (!process.stdin.isTTY) return
+  const { signal } = windowClosed
+  if (!process.stdin.isTTY || signal.aborted) return
   const terminal = createInterface({ input: process.stdin, output: process.stdout })
   try {
     await Promise.race([
       terminal.question(text),
       new Promise<void>(resolve => terminal.once('SIGINT', resolve)),
+      new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })),
     ])
   } finally {
     terminal.close()
@@ -112,12 +117,18 @@ async function withPanel(
   if (config.ai.baseUrl) print(`The AI is asked at ${new URL(config.ai.baseUrl).host}.`)
   if (open) openInBrowser(panel.openingUrl)
   // Like the Stop button: what is under way is finished first, because it can be a save in Studio.
-  const onInterrupt = (): void => {
-    if (panel.signal.aborted) process.exit(130)
+  const onInterrupt = (ending: NodeJS.Signals): void => {
+    if (ending === 'SIGHUP') windowClosed.abort()
+    if (panel.signal.aborted) {
+      // The shell passes this one on, so it comes twice without anybody asking twice.
+      if (ending === 'SIGHUP') return
+      process.exit(130)
+    }
     print('Stopping. Press Ctrl+C once more to end at once.')
     panel.control.stop()
   }
-  // The terminal window can also be closed, and then nobody is left to press anything.
+  // A closed window takes no more text, and the report still has to be written.
+  process.stdout.on('error', () => undefined)
   const endings = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
   for (const ending of endings) process.on(ending, onInterrupt)
   try {
@@ -301,8 +312,8 @@ async function resume(config: Config, runId: string, open: boolean): Promise<voi
       task.reading = new Reading(
         onPart => draft(plan.rules ?? NO_RULES, onPart),
         procedure,
-        // What was added on the way is not in the text.
-        plan.steps.filter(({ origin }) => origin === 'procedure' || origin === 'wish'),
+        // A run of an earlier version did not note it. What was added on the way is not in the text.
+        plan.read ?? plan.steps.filter(({ origin }) => origin === 'procedure' || origin === 'wish'),
       )
     await build(config, panel, { assistant, task: Promise.resolve(task), resume: true })
   })

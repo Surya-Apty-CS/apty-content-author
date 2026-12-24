@@ -1,8 +1,8 @@
 import { squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
 
-/** More than any procedure has. A small file can repeat one cell until the memory is full. */
-const MOST_TEXT = 2_000_000
+/** Several times what a procedure may have. A small file can repeat one cell until the memory is full. */
+const MOST_TEXT = 300_000
 
 /** Adds up the length of what it is given, and stops a document that goes beyond every measure. */
 export function counter(): (text: string) => string {

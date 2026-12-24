@@ -11,14 +11,18 @@ import {
   childrenOf,
   firstOf,
   isHiddenBy,
+  isMarkedHidden,
   nameOf,
   parseXml,
   type Element,
   type Styles,
 } from './xml.js'
 
-/** Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one. */
-const MOST_UNPACKED = 100_000_000
+/**
+ * Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one.
+ * Reading takes some 400 times as much memory, and a long procedure has less than one million.
+ */
+const MOST_UNPACKED = 10_000_000
 
 /** The parts of an Office file, by their path. */
 export type Parts = Record<string, Uint8Array>
@@ -95,8 +99,15 @@ const paragraph = (element: Element): string =>
     })
     .join('')
 
+/** Hidden by the eye in PowerPoint's list of objects. */
+const isHiddenShape = (shape: Element): boolean =>
+  childrenOf(shape)
+    .filter(child => /^nv\w*Pr$/.test(nameOf(child)))
+    .some(properties => isMarkedHidden(childOf(properties, 'cNvPr')))
+
 function slideLines(element: Element): string[] {
   return childrenOf(element).flatMap(child => {
+    if (isHiddenShape(child)) return []
     switch (nameOf(child)) {
       case 'p':
         return [paragraph(child)]

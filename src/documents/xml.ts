@@ -18,6 +18,10 @@ export const writeXml = (root: Element): string => new XMLSerializer().serialize
 /** Office programs choose the prefixes themselves, so only the name behind it counts. */
 export const nameOf = (element: Element): string => element.localName ?? element.nodeName
 
+/** How an Office file says that a picture, a text box or another object is switched off. */
+export const isMarkedHidden = (properties: Element | undefined): boolean =>
+  ['1', 'true'].includes((properties && attribute(properties, 'hidden')) ?? '')
+
 export function childrenOf(element: Element): Element[] {
   const children: Element[] = []
   for (let node = element.firstChild; node; node = node.nextSibling)

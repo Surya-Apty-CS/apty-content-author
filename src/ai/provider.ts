@@ -38,6 +38,13 @@ export interface ProviderOptions {
 /** The answer did not have the asked form. Worth one more try, unlike a refusal or a wrong key. */
 export class UnusableAnswer extends Error {}
 
+/** The connection was fine, but the answer ended in the middle. Worth asking again, too. */
+export class BrokenOff extends AuthoringError {
+  constructor(provider: string) {
+    super(`${provider} broke off in the middle of its answer.`, 'Try again in a few minutes.')
+  }
+}
+
 const DROPPED = new Set(['$schema', 'minLength', 'maxLength', 'minItems', 'maxItems'])
 
 /** Length limits are enforced by our own check, because providers differ in which ones they accept. */
