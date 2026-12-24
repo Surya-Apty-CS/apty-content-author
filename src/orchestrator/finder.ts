@@ -151,7 +151,10 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
   let outdated = 0
   for (let attempt = 0; ; attempt++) {
     await app.settle()
-    const items = await app.inventoryWith(step.label, { timeout: attempt === 0 ? deps.timeout : 2_000 })
+    const items = await app.inventoryWith(step.label, {
+      timeout: attempt === 0 ? deps.timeout : 2_000,
+      isEnough: async found => isRecord(step) && (await narrowRecords(step, found, app)).length > 0,
+    })
     const wanted = await narrowRecords(step, items, app)
     const ranked = rank(step, wanted, ({ info }) => info)
     let decision = decide(ranked)
@@ -218,9 +221,11 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
   }
 }
 
+const isRecord = ({ kind }: PlanStep): boolean => kind === 'row' || kind === 'cell'
+
 /** For "open this record" the page compares the sample value itself, so no record text comes back. */
 async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
-  if (step.kind !== 'row' && step.kind !== 'cell') return items
+  if (!isRecord(step)) return items
   const data = step.sampleData
   // Without a value to look for, a button in a row is never what "open a record" means.
   const rows = items.filter(
@@ -239,11 +244,14 @@ const asNamed = (step: PlanStep, { frame, info }: Target): Target => ({
   info: { ...info, label: step.label, isRecordData: true },
 })
 
-/** "Select Springfield" can mean a record in a list, although the plan takes it for a control of that name. */
+/**
+ * "Select Springfield" can mean a record in a list, although the plan takes it for a control of that name. It has to
+ * say exactly that: a missing button "New" is not the record "New York".
+ */
 async function recordsNamed(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
   if (step.kind !== null || step.action !== 'click') return []
   const records = items.filter(({ info }) => info.isRecordData && info.kind !== 'button')
   const cells = records.filter(({ info }) => info.kind !== 'row')
-  const found = await app.recordsWith(cells.length > 0 ? cells : records, step.sampleData ?? step.label)
+  const found = await app.recordsWith(cells.length > 0 ? cells : records, step.sampleData ?? step.label, true)
   return found.map(target => asNamed(step, target))
 }

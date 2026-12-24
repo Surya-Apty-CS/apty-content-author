@@ -24,6 +24,12 @@ export interface Surprise {
   detail: string
 }
 
+export interface Search {
+  scroll?: boolean
+  timeout?: number
+  isEnough?: (items: Target[]) => Promise<boolean>
+}
+
 export interface StoredLookup {
   frames: number
   hits: Array<{ frame: Frame; result: LookupResult }>
@@ -230,10 +236,16 @@ export class AppScreen {
   /**
    * Looks for something with this label, scrolling lists that only draw the rows in view. Everything seen on
    * the way is returned, so that the caller chooses from the whole list and not from its last page.
+   * `isEnough` says what else ends the search, because a record never carries a label of its own.
    */
-  async inventoryWith(label: string, { scroll = true, timeout = 0 } = {}): Promise<Target[]> {
-    const looksRight = (target: Target) =>
-      similarity(label, target.info.label) >= 0.6 || normalise(target.info.code ?? '') === normalise(label)
+  async inventoryWith(
+    label: string,
+    { scroll = true, timeout = 0, isEnough = async () => false }: Search = {},
+  ): Promise<Target[]> {
+    const looksRight = async (items: Target[]): Promise<boolean> =>
+      items.some(
+        ({ info }) => similarity(label, info.label) >= 0.6 || normalise(info.code ?? '') === normalise(label),
+      ) || isEnough(items)
     let seenAt = { version: -1, time: 0 }
     let changedAt = Date.now()
     const inPlace = await poll(
@@ -244,18 +256,18 @@ export class AppScreen {
         else if (Date.now() - seenAt.time < 1_000) return null
         seenAt = { version: this.version, time: Date.now() }
         const items = await this.inventory()
-        return items.some(looksRight) || Date.now() - changedAt > STILL ? items : null
+        return (await looksRight(items)) || Date.now() - changedAt > STILL ? items : null
       },
       { timeout, interval: 250, signal: this.signal },
     )
-    if (inPlace?.some(looksRight)) return inPlace
+    if (inPlace && (await looksRight(inPlace))) return inPlace
     const seen = inPlace ?? (await this.inventory())
     if (!scroll) return seen
     await this.scrollLists('start')
     for (let page = 0; page < 25; page++) {
       await sleep(120, this.signal)
       const items = await this.inventory()
-      if (items.some(looksRight)) return items
+      if (await looksRight(items)) return items
       if (!(await this.scrollLists('next'))) break
     }
     await this.scrollLists('start')
@@ -281,8 +293,8 @@ export class AppScreen {
     return this.frames.call(target.frame, 'propose', target.info.id)
   }
 
-  /** The rows or cells that say this. Those that say nothing else come alone, if there are any. */
-  async recordsWith(targets: readonly Target[], expected: string): Promise<Target[]> {
+  /** The rows or cells that say this. Those that say nothing else come alone, if there are any or `exactly` is set. */
+  async recordsWith(targets: readonly Target[], expected: string, exactly = false): Promise<Target[]> {
     const frames = [...new Set(targets.map(({ frame }) => frame))]
     const found = await Promise.all(
       frames.map(async frame => {
@@ -295,7 +307,7 @@ export class AppScreen {
       }),
     )
     const all = found.flat()
-    const best = all.some(({ whole }) => whole) ? all.filter(({ whole }) => whole) : all
+    const best = exactly || all.some(({ whole }) => whole) ? all.filter(({ whole }) => whole) : all
     return best.map(({ target }) => target)
   }
 
