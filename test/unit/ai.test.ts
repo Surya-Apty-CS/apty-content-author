@@ -125,6 +125,18 @@ describe.each(Object.keys(REPLIES) as Array<AiConfig['provider']>)('%s', provide
     const { url } = await serve([{ status: 401, body: { error: { message: 'bad key secret' } } }])
     await expect(assistantFor(provider, url).choose()).rejects.toThrow(/did not accept the key\.$/)
   })
+
+  it('says what helps after a refusal, without the text that came with it', async () => {
+    const { url } = await serve([{ status: 400, body: { error: { message: 'no credit for: Click New' } } }])
+    const failed = await assistantFor(provider, url)
+      .choose()
+      .catch((error: unknown) => error)
+    expect(failed).toMatchObject({
+      message: expect.stringContaining('refused the request (error 400)') as string,
+      advice: expect.stringContaining('no credit left') as string,
+    })
+    expect(String(failed)).not.toContain('Click New')
+  })
 })
 
 describe('the way to a provider', () => {

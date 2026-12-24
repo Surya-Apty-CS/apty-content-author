@@ -69,7 +69,8 @@ export function parseAnswer<T>(text: string | null | undefined, schema: z.ZodTyp
   return parsed.data
 }
 
-const explain = (status: number, provider: string): AuthoringError => {
+/** What a refusal means and what helps. Its own text stays out, because some providers repeat the request in it. */
+export function refused(status: number, provider: string): AuthoringError {
   if (status === 401 || status === 403) {
     return new AuthoringError(
       `${provider} did not accept the key.`,
@@ -80,7 +81,17 @@ const explain = (status: number, provider: string): AuthoringError => {
     return new AuthoringError(`${provider} does not know this model.`, 'Run "npm run author -- models".')
   if (status === 429)
     return new AuthoringError(`${provider} is over its limit.`, 'Wait a while or raise the limit.')
-  return new AuthoringError(`${provider} answered with error ${status}.`)
+  if (status === 413)
+    return new AuthoringError(`This is too much at once for ${provider}.`, 'Give one task at a time.')
+  if (status >= 500)
+    return new AuthoringError(
+      `${provider} has a problem or is too busy (error ${status}).`,
+      'Try again in a few minutes.',
+    )
+  return new AuthoringError(
+    `${provider} refused the request (error ${status}).`,
+    'The account may have no credit left, or this model may not fit. Look at the account in the browser, or choose another model with "npm run author -- models".',
+  )
 }
 
 export class HttpError extends Error {
@@ -161,7 +172,7 @@ export async function callJson(call: Call): Promise<unknown> {
 }
 
 export const asAuthoringError = (error: unknown): unknown =>
-  error instanceof HttpError ? explain(error.status, error.provider) : error
+  error instanceof HttpError ? refused(error.status, error.provider) : error
 
 export function requireKey(key: string | null, provider: string): string {
   if (!key)

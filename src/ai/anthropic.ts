@@ -3,6 +3,7 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { AuthoringError } from '../core/types.js'
 import {
   parseAnswer,
+  refused,
   unreachable,
   UnusableAnswer,
   type AiProvider,
@@ -20,24 +21,13 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
     fetchOptions: { redirect: 'error' },
   })
   const explain = (error: unknown): unknown => {
-    if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-      return new AuthoringError(
-        'Anthropic did not accept the key.',
-        'Check the key in the environment variable.',
-      )
-    }
-    if (error instanceof Anthropic.NotFoundError) {
-      return new AuthoringError('Anthropic does not know this model.', 'Run "npm run author -- models".')
-    }
     if (error instanceof Anthropic.APIConnectionTimeoutError)
       return new AuthoringError(
         'Anthropic took too long.',
         'Raise "ai.timeoutSeconds", or give less at once.',
       )
     if (error instanceof Anthropic.APIConnectionError) return unreachable(error, 'Anthropic')
-    if (error instanceof Anthropic.APIError && error.status) {
-      return new AuthoringError(`Anthropic answered with error ${error.status}.`)
-    }
+    if (error instanceof Anthropic.APIError && error.status) return refused(error.status, 'Anthropic')
     return error
   }
   return {
