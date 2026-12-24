@@ -39,6 +39,16 @@ export class StartScreen {
     return [...new Set(marked.map(({ summary }) => summary.profileId))].filter(isInfor)
   }
 
+  /** The application that has to be open before anything can begin. Null when its address is enough. */
+  get expected(): string | null {
+    const { product, isLeftToSteps } = this
+    return product && isInfor(product) && !isLeftToSteps ? product : null
+  }
+
+  async isThere(): Promise<boolean> {
+    return this.expected === null || (await this.shown()).includes(this.expected)
+  }
+
   async reach(ask: (question: HumanQuestion) => Promise<string>): Promise<void> {
     await this.app.goto(this.address)
     await this.expectProduct(ask)
@@ -46,11 +56,10 @@ export class StartScreen {
 
   /** Has a person open the application when the address alone did not. */
   async expectProduct(ask: (question: HumanQuestion) => Promise<string>): Promise<void> {
-    const { product, app, signal } = this
-    if (!product || !isInfor(product) || this.isLeftToSteps) return
-    const isThere = async () => (await this.shown()).includes(product)
-    if (await poll(isThere, { timeout: SHOWS_UP, interval: 500, signal })) return
-    const { name } = getProfile(product)
+    const { expected, app, signal } = this
+    if (!expected) return
+    if (await poll(() => this.isThere(), { timeout: SHOWS_UP, interval: 500, signal })) return
+    const { name } = getProfile(expected)
     const [other] = await this.shown()
     const answer = await ask({
       stepId: null,

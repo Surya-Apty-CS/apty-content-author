@@ -4,10 +4,11 @@ import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
 import { RunControl } from '../core/control.js'
 import { AuthoringError, type ElementInfo } from '../core/types.js'
+import { poll } from '../core/wait.js'
 import { isWorkflowWrite } from '../studio/driver.js'
 import { StudioTour, type Sighting } from '../studio/tour.js'
 import { connect } from './connect.js'
-import type { Human } from './human.js'
+import type { Human, HumanQuestion } from './human.js'
 import { getProfile } from '../profiles/index.js'
 import { productOf, StartScreen } from './start.js'
 
@@ -43,16 +44,47 @@ const isHarmless = ({ kind, consequence, expanded, selected }: ElementInfo): boo
   (kind === 'text' || kind === 'date' || (kind === 'tab' && selected !== false) || expanded === false)
 
 /** The first control in sight that can be picked without a worry. */
-async function harmlessControl(app: AppDriver): Promise<Target> {
-  for (const target of await app.inventory()) {
-    const { rendered, enabled, behindClosedShadow, isRecordData } = target.info
-    if (!rendered || !enabled || behindClosedShadow || isRecordData || !isHarmless(target.info)) continue
-    if (await app.aim(target).catch(() => null)) return target
+async function harmlessControl(app: AppDriver, signal: AbortSignal): Promise<Target> {
+  const first = async (): Promise<Target | null> => {
+    for (const target of await app.inventory()) {
+      const { rendered, enabled, behindClosedShadow, isRecordData } = target.info
+      if (!rendered || !enabled || behindClosedShadow || isRecordData || !isHarmless(target.info)) continue
+      if (await app.aim(target).catch(() => null)) return target
+    }
+    return null
   }
+  // An application that has just been opened can still be filling its screen.
+  const found = await poll(first, { timeout: 15_000, interval: 1_000, signal })
+  if (found) return found
   throw new AuthoringError(
     'The first screen has no field, tab or closed menu to pick.',
-    'Set "application.startUrl" to a screen that has one.',
+    'Open a screen that has one, or set "application.startUrl" to it.',
   )
+}
+
+/** Nothing is built here, so any screen of the application will do, and nobody has to say that it is open. */
+async function askUntilSeen(
+  question: HumanQuestion,
+  start: StartScreen,
+  human: Human,
+  signal: AbortSignal,
+): Promise<string> {
+  const over = new AbortController()
+  const either = AbortSignal.any([signal, over.signal])
+  const detail = `${question.detail} The check goes on by itself as soon as it can be seen.`
+  const said = human
+    .ask({ ...question, detail }, either)
+    .then(answer => (typeof answer === 'string' ? answer : answer.option))
+  const seen = poll(() => start.isThere(), { timeout: Infinity, interval: 500, signal: either })
+  try {
+    const answer = await Promise.race([said, seen.then(() => null)])
+    if (answer !== null) return answer
+  } finally {
+    over.abort()
+  }
+  await said.catch(() => undefined)
+  human.tell('It is open. The check goes on.')
+  return 'open'
 }
 
 const typeProblemOf = (type: string | null, product: string | null, shown: string[]): string | null => {
@@ -85,14 +117,16 @@ export async function survey(
   return control.invite(async () => {
     const app = await openApp(page, config, product, control)
     const start = new StartScreen(app, config, product, signal)
-    await start.expectProduct(async question => {
-      const answer = await human.ask(question, signal)
-      return typeof answer === 'string' ? answer : answer.option
-    })
+    await start.expectProduct(question => askUntilSeen(question, start, human, signal))
     if (type) human.tell(`The type of this application in Apty is ${type}.`)
-    const typeProblem = typeProblemOf(type, product, await start.shown())
+    const shown = await start.shown()
+    const typeProblem = typeProblemOf(type, product, shown)
     if (typeProblem) human.tell(typeProblem)
-    const target = await harmlessControl(app)
+    else if (start.expected && shown.length === 0)
+      human.tell(
+        `${getProfile(start.expected).name} is not recognised on this screen. "apty-author inspect" lists what is on it.`,
+      )
+    const target = await harmlessControl(app, signal)
     const { sightings, problem } = await studio.walk({
       aim: () => app.aim(target),
       isThere: async () => {

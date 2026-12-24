@@ -1,6 +1,7 @@
 import type { Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseConfig } from '../../src/core/config.js'
+import type { Human } from '../../src/orchestrator/human.js'
 import { survey } from '../../src/orchestrator/survey.js'
 import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
 import { openBench, step, type Bench } from './harness.js'
@@ -40,6 +41,35 @@ const using = async (opened: Promise<Bench>, work: (bench: Bench) => Promise<voi
   } finally {
     await bench.close()
   }
+}
+
+/** What `doctor --live` does, with a person who does `opens` in the portal when asked. */
+const surveyWith = async ({ session }: Bench, opens: (page: Page, until: AbortSignal) => Promise<string>) => {
+  const asked: string[] = []
+  const told: string[] = []
+  const human: Human = {
+    tell: text => told.push(text),
+    ask: async ({ title }, until) => {
+      asked.push(title)
+      return opens(
+        session.context.pages().find(candidate => candidate.url().includes('/portal'))!,
+        until,
+      )
+    },
+  }
+  const config = parseConfig(
+    {
+      ai: { provider: 'ollama', model: 'any' },
+      studio: { application: 'Test application' },
+      application: {
+        startUrl: `${apps.outer}/portal-home`,
+        allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
+        testSystem: true,
+      },
+    },
+    '.',
+  )
+  return { asked, told, ...(await survey(config, session, human, new AbortController().signal)) }
 }
 
 describe.concurrent('a portal with the same address for every application', () => {
@@ -87,40 +117,47 @@ describe.concurrent('a portal with the same address for every application', () =
     'names the application that is open instead, and the type that does not fit',
     () =>
       using(portal('Infor M3', 'INFOR_LN'), async bench => {
-        const config = parseConfig(
-          {
-            ai: { provider: 'ollama', model: 'any' },
-            studio: { application: 'Test application' },
-            application: {
-              startUrl: `${apps.outer}/portal-home`,
-              allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
-              testSystem: true,
-            },
-          },
-          '.',
-        )
-        const asked: string[] = []
-        const told: string[] = []
-        const { sightings } = await survey(
-          config,
-          bench.session,
-          {
-            tell: text => told.push(text),
-            ask: async ({ title }) => {
-              asked.push(title)
-              const pages = bench.session.context.pages()
-              const page = pages.find(candidate => candidate.url().includes('/portal'))!
-              await page.getByRole('button', { name: 'Infor M3', exact: true }).click()
-              await page.frameLocator('iframe').getByText('MMS001').waitFor()
-              return 'open'
-            },
-          },
-          new AbortController().signal,
-        )
+        const { asked, told, sightings } = await surveyWith(bench, async page => {
+          await page.getByRole('button', { name: 'Infor M3', exact: true }).click()
+          await page.frameLocator('iframe').getByText('MMS001').waitFor()
+          return 'open'
+        })
         expect(asked).toEqual(['Open Infor LN in the browser'])
         expect(told).toContain('The type of this application in Apty is INFOR_LN.')
         expect(told.at(-1)).toContain('looks like Infor M3')
         expect(sightings.length).toBeGreaterThan(0)
+      }),
+    90_000,
+  )
+
+  it(
+    'goes on with the check when the application can be seen, though nobody says so',
+    () =>
+      using(portal('', 'INFOR_LN'), async bench => {
+        const { asked, told, sightings, problem } = await surveyWith(bench, async (page, until) => {
+          await page.getByRole('button', { name: 'Infor LN', exact: true }).click()
+          return new Promise((_, reject) =>
+            until.addEventListener('abort', () => reject(new Error('Taken back'))),
+          )
+        })
+        expect(asked).toHaveLength(1)
+        expect(told).toContain('It is open. The check goes on.')
+        expect(problem).toBeNull()
+        expect(sightings.filter(({ seen }) => !seen)).toEqual([])
+      }),
+    90_000,
+  )
+
+  it(
+    'says so when the open application is not recognised',
+    () =>
+      using(portal('', 'INFOR_LN'), async bench => {
+        const { told } = await surveyWith(bench, async page => {
+          await page.goto(`${apps.outer}/portal-home/other`)
+          await page.frameLocator('iframe').getByRole('button').first().waitFor()
+          return 'open'
+        })
+        expect(told.join()).toContain('Infor LN is not recognised on this screen.')
       }),
     90_000,
   )

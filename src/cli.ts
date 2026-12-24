@@ -18,11 +18,12 @@ import { SPEEDS } from './core/live.js'
 import { cleanWish, readProcedure } from './core/procedure.js'
 import { AuthoringError, StoppedError } from './core/types.js'
 import { Conversation } from './orchestrator/corrections.js'
+import { nobody } from './orchestrator/human.js'
 import { runPlan } from './orchestrator/run.js'
 import { survey } from './orchestrator/survey.js'
 import { startPanel, type Panel, type Request } from './panel/server.js'
 import { buildReport, headline, renderHtml, TOOL_VERSION, writeReport } from './report/report.js'
-import { withTerminal, type Terminal } from './terminal.js'
+import { choose, withTerminal, type Terminal } from './terminal.js'
 
 const HELP = `apty-author: turns a procedure or a wish into a checked draft workflow in Apty Studio 5.x
 
@@ -247,7 +248,7 @@ async function doctor(config: Config): Promise<void> {
 }
 
 /** Finds out before a run whether this version of Studio still has everything the tool works with. */
-async function doctorLive(config: Config, { ask, signal }: Terminal): Promise<void> {
+async function doctorLive(config: Config, terminal: Terminal): Promise<void> {
   const session = await startSession({
     ...config.browser,
     extensionPath: config.studio.extensionPath,
@@ -259,13 +260,10 @@ async function doctorLive(config: Config, { ask, signal }: Terminal): Promise<vo
       session,
       {
         tell: print,
-        ask: async ({ title, detail, options }) => {
-          const list = options.map(({ label }, index) => `  ${index + 1}  ${label}`).join('\n')
-          const answer = process.stdin.isTTY ? await ask(`${title}\n${detail}\n${list}\n> `) : ''
-          return (options[Number(answer) - 1] ?? options.at(-1)!).id
-        },
+        ask: (question, until) =>
+          process.stdin.isTTY ? choose(terminal, question, until) : nobody.ask(question, until),
       },
-      signal,
+      terminal.signal,
     )
     const missing = sightings.filter(({ seen }) => !seen)
     for (const { place, what } of missing) print(`MISSING  ${place}: ${what}`)

@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { StoppedError } from '../../src/core/types.js'
-import { withTerminal, type Terminal } from '../../src/terminal.js'
+import { choose, withTerminal, type Terminal } from '../../src/terminal.js'
 
 const CTRL_C = '\x03'
 
@@ -61,6 +61,43 @@ it('says once that a pasted text did nothing, and does not take it for an answer
   })
   expect(answer).toBe('2')
   expect(shown().match(/what you typed did nothing/g)).toHaveLength(1)
+})
+
+const question = {
+  stepId: null,
+  title: 'Open it',
+  detail: 'It is not to be seen yet.',
+  options: [
+    { id: 'open', label: 'It is open now' },
+    { id: 'stop', label: 'Stop' },
+  ],
+}
+
+it.each(['1\n', '> 1\n', '>\n1\n', '\n3\nyes\n 1 \n'])(
+  'takes %j for the first answer, and nothing else for a stop',
+  async typed => {
+    const { run, type } = openWindow()
+    const running = run(terminal => choose(terminal, question))
+    for (const line of typed.split(/(?<=\n)/)) {
+      type(line)
+      await sleep(20)
+    }
+    expect(await running).toBe('open')
+  },
+)
+
+it('takes a question back when the answer has come some other way, and goes on', async () => {
+  const { run, type } = openWindow()
+  const seen = new AbortController()
+  const answer = await run(async terminal => {
+    const asked = choose(terminal, question, seen.signal)
+    seen.abort()
+    await expect(asked).rejects.toThrow()
+    const next = terminal.ask('And now? ')
+    type('fine\n')
+    return next
+  })
+  expect(answer).toBe('fine')
 })
 
 it('leaves nothing behind', async () => {
