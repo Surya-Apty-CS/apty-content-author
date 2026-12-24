@@ -7,3 +7,4 @@ author.config.json
 *.log
 studio-5/
 author.rules.txt
+.vitest/
