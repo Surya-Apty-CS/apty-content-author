@@ -23,6 +23,9 @@ purpose: it picks poor selectors and drops the first pick.
 - From a procedure file to a report, and from a wish to a report, each with the built program and its panel
 - A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview
 - Stopping and resuming, a name that is taken, a blocked publish request
+- Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
+  draft; Ctrl+C in the middle of a run
+- A step that cannot be carried out in the preview, which must not count as passed
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
@@ -38,6 +41,8 @@ purpose: it picks poor selectors and drops the first pick.
   element is kept, and the run goes on afterwards
 - An answer of the AI about a screen that has changed meanwhile
 - A page that pretends a person pressed something, and a message about a person that gets lost
+- A field that does not keep the cursor, a sample value with a line break, a list that fits several records, a dialog while a
+  person is at work, and a part of the page from a host that is not allowed
 - Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
   and requests to publish or to switch off a safety rule, which are refused
 - The panel with the keyboard alone
@@ -45,6 +50,13 @@ purpose: it picks poor selectors and drops the first pick.
 **The AI providers**
 
 - All five, against a local server that answers in their form
+- An answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
+
+**Files and the panel**
+
+- Damaged Word and PDF files, text in other encodings, broken settings and plan files, a run record that ends in half a line
+- Letters outside English that arrive in two parts, a panel that stops reading, and a plan that is half edited when the page
+  is loaded again
 
 ## How fast it is on the copies
 
@@ -59,6 +71,16 @@ Measured one after another on a small computer, with no AI call in the steps. Th
 | A step with an AI answer                             | 10 seconds   | **Not measured**           |
 | Saving and checking what was stored                  | none         | 1.1 to 2.7 seconds         |
 | Four steps from opening Studio to the end of preview | none         | 16 seconds, 13 with `fast` |
+
+Large pages and long workflows, from opening Studio to the end of the preview:
+
+| What                                          | On the copies |
+| --------------------------------------------- | ------------- |
+| 5 steps on a small page                       | 12 seconds    |
+| 5 steps on a page with 10,000 elements        | 18 seconds    |
+| 20 steps on a small page                      | 35 seconds    |
+| Reading a page with 20,000 elements once      | 0.2 seconds   |
+| Memory of the tool itself, with 5 or 20 steps | about 200 MB  |
 
 The first step is the slow one, because Studio has to begin capturing. `report.html` shows the same figures for each run.
 

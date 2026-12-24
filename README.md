@@ -25,14 +25,14 @@ npm run author -- init
 
 Fill in `author.config.json`:
 
-| Setting                                | Meaning                                                                      |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| `ai.provider`, `ai.model`              | Which AI to use. `npm run author -- models` lists the models it offers       |
-| `ai.apiKeyEnv`                         | The **name** of the environment variable that holds the key, never the key   |
-| `studio.extensionPath`                 | Folder of the unpacked extension                                             |
-| `studio.application`                   | The application's name, exactly as Studio shows it                           |
-| `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses. The run leaves no other |
-| `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                     |
+| Setting                                | Meaning                                                                                                   |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `ai.provider`, `ai.model`              | Which AI to use. `npm run author -- models` lists the models it offers                                    |
+| `ai.apiKeyEnv`                         | The **name** of the environment variable that holds the key, never the key                                |
+| `studio.extensionPath`                 | Folder of the unpacked extension                                                                          |
+| `studio.application`                   | The application's name, exactly as Studio shows it                                                        |
+| `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses, also inside its frames. Nothing is done on any other |
+| `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                                                  |
 
 These may be left out:
 
@@ -43,6 +43,9 @@ These may be left out:
 | `live.pointer`          | `"page"`   | `"panel"` draws the pointer and the frames on the panel's picture only                                                |
 | `steps`                 | none       | How every step looks unless its plan says otherwise: `highlight`, `colour`, `side`, `scroll`, `offScreen`, `wait`     |
 | `live.picture`          | `true`     | Shows the application in the panel. The picture stays on your computer, is not saved, and never goes to the AI        |
+
+Behind a company proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1` so that the AI can be reached. This needs Node 22.21
+or newer.
 
 Then check it all. The second command opens Studio on your application, looks for everything the tool works with, and
 names what is missing. It saves nothing. Run it once for each new version of Studio.
@@ -82,19 +85,21 @@ Or without either, and you type or drop it in the panel.
 
 ### While it works
 
-| You                              | What happens                                                                               |
-| -------------------------------- | ------------------------------------------------------------------------------------------ |
-| Click or type in the application | It stops at once. Press **Continue** when it should go on. It reads the screen again first |
-| Press **Pause** or F8            | It stops before its next action. F8 again goes on                                          |
-| Press **Stop** or F9             | It ends the run. `resume` goes on from the last saved step                                 |
-| Type what should be different    | It changes the step, in Studio too if it is saved already, and checks it again             |
-| Change the speed                 | It counts from the next action on                                                          |
+| You                              | What happens                                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Click or type in the application | It stops at once. Press **Continue** when it should go on. It reads the screen again first                                           |
+| Press **Pause** or F8            | It stops before its next action. F8 again goes on                                                                                    |
+| Press **Stop**, F9 or Ctrl+C     | It ends the run after what is under way, such as a save. `resume` goes on from the last saved step. Ctrl+C once more ends it at once |
+| Type what should be different    | It changes the step, in Studio too if it is saved already, and checks it again                                                       |
+| Change the speed                 | It counts from the next action on                                                                                                    |
 
 Corrections are written as you would say them: _use "Partner name" as the wording, not "Name"_, _the value should be
 Example Bikes_, _that is the wrong Settings, take the one in the menu_, _add a step that opens Addresses_, _leave this
 out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the workflow if the rule "User is new" holds_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to that is no.
 
 ### Writing a procedure
+
+It can be a Word, PDF, Markdown or text file, or pasted text. Save text files as UTF-8.
 
 A good procedure names each control as the screen shows it and gives a sample value for each field:
 
@@ -143,6 +148,9 @@ These stay with you, in Studio:
 | **PASSED**    | Every check that applies passed, and the preview showed the step     |
 | **REPAIRED**  | The same, after the tool replaced something, such as a poor selector |
 | **NEEDS YOU** | Something is wrong or could not be proven. The report says what      |
+
+`report.html` and `report.json` hold no sample values. In the same folder, `procedure.txt` and `plan.json` hold what you
+gave as you wrote it, so leave those two out when you pass a run on.
 
 Final buttons (Save, Submit, Delete, Approve and the like) are captured but **not pressed**. The one exception is a
 plain Save with `allowSave: "once"` and your yes at that moment. The trigger of a button that wasn't pressed is reported

@@ -118,17 +118,37 @@ What starts by itself isn't tested either, because the preview is started by han
 ## Safety
 
 - Final actions are recognised by label in many languages and by command code, and not pressed. The label is read again
-  right before every action, also when resuming and in the preview. Buttons without a name and doubtful menu entries are asked about.
+  right before every action, also when resuming and in the preview.
+- Where a label leaves it open, you are asked: buttons without a name, doubtful menu entries, buttons that only say OK, Yes,
+  Apply or the like, and switches and lists whose new value names a final action.
 - The page itself judges each press inside the event, before the application hears of it. If the control changed or
   something else is in its place, the press is held back. A frame created in that very instant can still take it, which is reported.
 - One exception, off by default: with `allowSave: "once"`, you can allow one press of a plain Save. The permission is for
   that button at that moment, is used up before the press, and stays used up when the run is resumed.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
-- A workflow that this run did not make is never changed.
-- The run stays on the allowed hosts and on systems marked as test systems.
+- A workflow that this run did not make is never changed. Steps that somebody added to its draft in the meantime are only
+  taken out after you say so.
+- The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
+  in a frame of a host that isn't listed, and a question about a missing control names that host.
 - The AI gets the procedure or wish, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
-- Run records hide sample values, passwords and tokens. `procedure.txt` and `plan.json` hold your text as you wrote it.
+- The key goes only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along to another one.
+- The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`
+  and `plan.json` hold your text as you wrote it.
+
+## Large pages and long workflows
+
+- A frame is read again only when something in it has changed, or after a second. Within one reading, everything is worked out once and
+  shared, so the time grows with the size of the page and not with its square.
+- The panel is told only what has changed, and a panel that has stopped reading is not sent more.
+- The browser's cache is off while the tool runs, because every request passes the check that blocks publishing.
+
+## One run, one person, one computer
+
+Each run has its own browser window, Studio and panel, and a person signs in by hand. Runs are folders on that computer.
+Several runs side by side each need their own `browser.profileDir`, and the same run must not be resumed twice at once. To offer it
+to a team from a server, these parts are missing: accounts, a queue, one isolated browser for each run, a way to sign in to
+it from afar, and a shared store for runs and keys.
 
 ## Left out on purpose
 
