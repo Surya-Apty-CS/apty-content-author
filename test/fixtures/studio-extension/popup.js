@@ -214,12 +214,16 @@ const screens = {
       button(`${F}back-button`, 'Back', leave),
       el(
         'div',
-        { 'data-qa': `${W}flowchart-canvas` },
+        { 'data-qa': `${W}flowchart-canvas`, onwheel: moveDrawing, onscroll: undoScroll },
+        el('div', { id: 'drawing' }, ...items),
+      ),
+      el(
+        'div',
+        { id: 'over-drawing' },
         toggle(`${W}show-balloons-switch`, balloons, on => {
           balloons = on
           draw()
         }),
-        ...items,
       ),
       // In a wide window, what is open beside the drawing is a branch, or else the settings of the workflow.
       ...(config.narrow
@@ -346,9 +350,35 @@ const insert = (index, given) => {
   change()
   return step
 }
+// As in Studio, the drawing is moved by the wheel only, and what lies at its top edge is under a bar.
+let moved = 0
+let shownSteps = 0
+const placeDrawing = (to = moved) => {
+  const drawing = document.getElementById('drawing')
+  if (!drawing) return
+  const room = drawing.parentElement.clientHeight - drawing.offsetHeight - 40
+  moved = Math.min(40, Math.max(room, to))
+  drawing.style.transform = `translateY(${moved}px)`
+}
+const moveDrawing = event => placeDrawing(moved - event.deltaY / 2)
+const undoScroll = event => event.currentTarget.scrollTo(0, 0)
+/** A step that was added is chosen, and Studio brings the chosen one into sight. */
+const followNewStep = () => {
+  if (screen !== 'canvas') return
+  placeDrawing(flow.steps.length > shownSteps ? -Infinity : moved)
+  shownSteps = flow.steps.length
+  // An open menu lies over everything in Studio, and is never cut off.
+  const open = document.querySelector('#drawing .menu')?.getBoundingClientRect()
+  const { bottom } = document.getElementById('drawing').parentElement.getBoundingClientRect()
+  if (open && open.bottom > bottom) {
+    moved -= open.bottom - bottom
+    document.getElementById('drawing').style.transform = `translateY(${moved}px)`
+  }
+}
 const draw = () => {
   root.replaceChildren(...[...screens[screen](), ...panels()].filter(Boolean))
   if (screen === 'list') rows()
+  followNewStep()
 }
 let searching = 0
 const rows = () => {

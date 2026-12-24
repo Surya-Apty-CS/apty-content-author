@@ -62,6 +62,45 @@ export class Drawing extends StepForm {
       await input.click({ timeout: this.timing.action })
   }
 
+  /**
+   * Moves the drawing until nothing lies over `item`. It is no page that scrolls: only the wheel moves it, and
+   * Studio undoes everything else. So whatever is outside of the window cannot be pressed, however long one waits.
+   */
+  private async uncover(item: Locator): Promise<void> {
+    const canvas = this.shown(MARKERS.workflow.canvas)
+    const { mouse } = this.popup
+    const boxOf = (of: Locator) => of.boundingBox({ timeout: 500 }).catch(() => null)
+    await poll(
+      async () => {
+        const [whole, box] = await Promise.all([boxOf(canvas), boxOf(item)])
+        if (!whole || !box) return false
+        const isFree = await item.evaluate(element => {
+          const { left, top, width, height } = element.getBoundingClientRect()
+          return element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+        })
+        if (isFree) return true
+        const middle = whole.y + whole.height / 2
+        // At the edge of the drawing there is nothing that would take the wheel for itself.
+        await mouse.move(whole.x + 5, middle)
+        await mouse.wheel(
+          box.x + box.width / 2 - (whole.x + whole.width / 2),
+          box.y + box.height / 2 - middle,
+        )
+        return false
+      },
+      { timeout: 3_000, interval: 100, signal: this.signal },
+    )
+  }
+
+  /** Presses something on the drawing, wherever that shows it. */
+  private pressOnDrawing(what: string, find: () => Promise<Locator> | Locator): Promise<void> {
+    return this.pressFleeting(what, async () => {
+      const item = await find()
+      await this.uncover(item)
+      return item
+    })
+  }
+
   protected stepCard(order: number): Locator {
     return this.at(MARKERS.workflow.step).filter({
       has: this.at(MARKERS.workflow.stepLabel).filter({ hasText: new RegExp(`^\\s*${order}\\.\\s`) }),
@@ -75,7 +114,7 @@ export class Drawing extends StepForm {
     const title = this.at(MARKERS.workflow.stepLabel, card)
     const label = squash((await title.textContent()) ?? '')
     // Never the middle of the card: that can be its menu, which holds "Delete".
-    await title.click({ timeout: this.timing.action })
+    await this.pressOnDrawing(`step ${order} is opened`, () => title)
     const name = this.at(MARKERS.workflow.stepName)
     // The panel of the step before can still be up, and typing into it would change the wrong step.
     await this.until(`the settings of step ${order} are open`, async () => {
@@ -104,9 +143,9 @@ export class Drawing extends StepForm {
     const entry = this.shown(item)
     await this.pressFleeting(`the menu of step ${order} is used`, async () => {
       if (await entry.isVisible()) await this.popup.keyboard.press('Escape')
-      await this.shown(MARKERS.workflow.stepMore, this.stepCard(order))
-        .click({ timeout: 1_500 })
-        .catch(() => undefined)
+      const more = this.shown(MARKERS.workflow.stepMore, this.stepCard(order))
+      await this.uncover(more)
+      await more.click({ timeout: 1_500 }).catch(() => undefined)
       return entry
     })
   }
@@ -132,7 +171,10 @@ export class Drawing extends StepForm {
       async () => {
         const places = await this.fromTheTop(this.at(MARKERS.workflow.plus))
         const place = index === null ? places.at(-1) : places[index]
-        if (place && !(await entry.isVisible())) await place.click({ timeout: 3_000 }).catch(() => undefined)
+        if (place && !(await entry.isVisible())) {
+          await this.uncover(place)
+          await place.click({ timeout: 3_000 }).catch(() => undefined)
+        }
         return poll(() => entry.isVisible(), { timeout: 1_000, interval: 50, signal: this.signal })
       },
       { timeout: this.timing.screen, interval: 300, signal: this.signal },
@@ -174,6 +216,7 @@ export class Drawing extends StepForm {
     const all = this.popup.locator(MESSAGE_TEXT)
     await this.until('the message can be written', async () => (await all.count()) >= nth)
     const field = (await this.fromTheTop(all))[nth - 1]!
+    await this.uncover(field)
     if (await this.setText(field, text)) {
       await sleep(300, this.signal)
       // A press beside it ends the writing.
@@ -230,7 +273,7 @@ export class Drawing extends StepForm {
   }
 
   protected async openBranchRules(nth: number): Promise<void> {
-    await (await this.branchAt(nth)).click({ timeout: this.timing.action })
+    await this.pressOnDrawing(`branch ${nth} is opened`, () => this.branchAt(nth))
     await this.until('the rule of the branch is open', () => this.isShown(MARKERS.rule.panel))
   }
 

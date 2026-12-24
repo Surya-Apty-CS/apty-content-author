@@ -217,6 +217,31 @@ it.concurrent(
   TIMEOUT,
 )
 
+it.concurrent(
+  'goes back to an early step of a long workflow, which Studio shows outside of its window by then',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const controls = ['New', 'Close', 'Settings', 'Regions', 'Add region'].map((label, index) =>
+        step({ id: `s${index + 1}`, label }),
+      )
+      const messages = ['One', 'Two', 'Three', 'Four', 'Five'].map(label =>
+        step({ id: label, label, action: 'message' }),
+      )
+      const result = await bench.run({
+        workflowName: 'Long way back',
+        questions: [],
+        steps: [...controls, ...messages],
+      })
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      expect(statusOf(result.records[1]!, 'next-screen')).toBe('pass')
+      expect(draftOf('Long way back').steps[1]!.selection!.selector).toContain('close-form')
+    }),
+  TIMEOUT,
+)
+
 it.concurrent.each(['after', 'before'])(
   'asks before it closes a second tab of the application, opened %s its own',
   opensTwice =>
