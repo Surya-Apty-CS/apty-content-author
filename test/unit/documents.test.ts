@@ -86,13 +86,39 @@ describe('what a person does not see', () => {
     expect((await read('a.docx', word(body, { 'word/styles.xml': styles }))).trim()).toBe(`${SEEN} first.`)
   })
 
+  it('is left out in Word, whatever stands around it or next to it', async () => {
+    const named = (id: string, more: string, properties: string) =>
+      `<w:style w:styleId="${id}" ${more}><w:rPr>${properties}</w:rPr></w:style>`
+    const styles = `<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>${named('Normal', 'w:type="paragraph" w:default="1"', '')}${named('Shown', '', '<w:vanish w:val="false"/>')}${named('Off', '', '<w:vanish/>')}</w:styles>`
+    // A second set of styles that says the opposite, and a property that only looks like Word's.
+    const other = `<w:styles ${W}>${named('Off', '', '<w:vanish w:val="0"/>')}</w:styles>`
+    const shown = '<w:pPr><w:pStyle w:val="Shown"/></w:pPr>'
+    const alike = '<x:vanish xmlns:x="x" x:val="0"/><w:vanish xmlns:x="x" x:val="0"/>'
+    const table = `<w:tbl><w:tblPr><w:tblStyle w:val="Off"/></w:tblPr><w:tr><w:tc><w:p>${shown}${words('secret')}</w:p></w:tc></w:tr></w:tbl>`
+    const body = `<w:p>${words('secret')}</w:p><w:p>${shown}${words(SEEN)}${words('secret', '<w:rStyle w:val="Off"/>')}${words('secret', alike)}</w:p>${table}`
+    const file = word(body, { 'word/styles.xml': styles, 'word/other.XML': other })
+    expect((await read('a.docx', file)).trim()).toBe(SEEN)
+  })
+
+  it('is left out in a Word file whose text is in another place than usual', async () => {
+    const text = `<w:document ${W}><w:body><w:p>${words(SEEN)}${words(' secret', '<w:vanish/>')}</w:p></w:body></w:document>`
+    const parts = {
+      'word/main.XML': text,
+      '_rels/.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/officeDocument" Target="word/main.XML"/></Relationships>`,
+      'word/document.xml': `<w:document ${W}><w:body>${paragraph('Not this')}</w:body></w:document>`,
+      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+      'word/media/image1.png': '\u0000PNG',
+    }
+    expect((await read('a.docx', zip(parts))).trim()).toBe(SEEN)
+  })
+
   it('is left out in rich text', async () => {
     const rtf = String.raw`{\rtf1 Click {\v secret}New\v  secret\v0 \par {\deleted old\v0  }Save}`
     expect(await read('a.rtf', rtf)).toBe('Click New\nSave')
   })
 
   it('is left out in the files of LibreOffice', async () => {
-    const content = `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:name="child" style:parent-style-name="off"/><office:body><office:text><text:p>Click <text:span text:style-name="child">secret </text:span>New</text:p></office:text></office:body></office:document-content>`
+    const content = `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:family="text" style:name="child" style:parent-style-name="off"/><style:style style:family="graphic" style:name="child"/><office:body><office:text><text:section text:display="none"><text:p>secret</text:p></text:section><text:p>secret<text:hidden-paragraph text:is-hidden="true"/></text:p><text:p>Click <text:span text:style-name="child">secret </text:span>New</text:p></office:text></office:body></office:document-content>`
     const styles =
       '<office:document-styles xmlns:office="o" xmlns:text="t" xmlns:style="s"><style:style style:name="off"><style:text-properties text:display="none"/></style:style></office:document-styles>'
     const mimetype = 'application/vnd.oasis.opendocument.text'

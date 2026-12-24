@@ -4,15 +4,17 @@ import { AuthoringError } from '../core/types.js'
 import { readSheet, styleOf } from './cells.js'
 import { counter, tableLines } from './lines.js'
 import {
+  addStyle,
   allOf,
   attribute,
   childOf,
   childrenOf,
   firstOf,
-  inherited,
+  isHiddenBy,
   nameOf,
   parseXml,
   type Element,
+  type Styles,
 } from './xml.js'
 
 /** Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one. */
@@ -134,18 +136,20 @@ const MOST_REPEATS = 200
 const repeats = (element: Element, of: 'columns' | 'rows'): number =>
   Number(attribute(element, `number-${of}-repeated`) ?? 1)
 
-const openText = (element: Element, hidden: ReadonlySet<string>): string => {
+type Hides = (element: Element) => boolean
+
+const openText = (element: Element, isHidden: Hides): string => {
   let text = ''
   for (let node = element.firstChild; node; node = node.nextSibling) {
     if (node.nodeType === 3) text += (node.nodeValue ?? '').replace(/\s+/g, ' ')
     if (node.nodeType !== 1) continue
     const child = node as Element
     const name = nameOf(child)
-    if (hidden.has(attribute(child, 'style-name') ?? '')) continue
+    if (isHidden(child)) continue
     if (name === 's') text += ' '
     else if (name === 'tab') text += ' '
     else if (name === 'line-break') text += '\n'
-    else if (!['annotation', 'note'].includes(name)) text += openText(child, hidden)
+    else if (!['annotation', 'note'].includes(name)) text += openText(child, isHidden)
   }
   return text
 }
@@ -157,25 +161,30 @@ const SHOWN_BY: ReadonlyArray<[properties: string, attribute: string, hides: str
   ['text-properties', 'display', 'none'],
 ]
 
-/** The styles of sheets, slides and words that are not shown, by their names. */
-function hiddenStyles(roots: Array<Element | null>): Set<string> {
-  const styles = new Map(
-    roots
-      .flatMap(root => (root ? allOf(root, 'style') : []))
-      .map(style => {
-        const said = SHOWN_BY.flatMap(([properties, name, hides]) => {
-          const value = childOf(style, properties)
-          const word = value && attribute(value, name)
-          return word ? [word === hides] : []
-        })
-        const isHidden = said.length > 0 ? said.includes(true) : null
-        return [
-          attribute(style, 'name') ?? '',
-          { parent: attribute(style, 'parent-style-name'), said: isHidden },
-        ]
-      }),
-  )
-  return new Set([...styles.keys()].filter(name => inherited(styles, name)))
+/** Tells which sheets, slides and words are not shown, by themselves or by their style. */
+function whatIsHidden(roots: Array<Element | null>): Hides {
+  const styles: Styles = new Map()
+  const addAll = (root: Element, name: string) => {
+    for (const style of allOf(root, name)) {
+      const said = SHOWN_BY.flatMap(([properties, property, hides]) => {
+        const value = childOf(style, properties)
+        const word = value && attribute(value, property)
+        return word ? [word === hides] : []
+      })
+      const isHidden = said.length > 0 ? said.includes(true) : null
+      addStyle(styles, attribute(style, 'name'), attribute(style, 'parent-style-name'), isHidden)
+    }
+  }
+  for (const root of roots.filter(root => root !== null)) {
+    addAll(root, 'style')
+    addAll(root, 'default-style')
+  }
+  const isMarked = (element: Element | undefined) => element && attribute(element, 'is-hidden') === 'true'
+  return element =>
+    attribute(element, 'display') === 'none' ||
+    isMarked(element) ||
+    isMarked(childOf(element, 'hidden-paragraph')) ||
+    isHiddenBy(styles, attribute(element, 'style-name'))
 }
 
 const isFolded = (element: Element): boolean =>
@@ -202,18 +211,18 @@ function openTable(table: Element, lines: (cell: Element) => string[]): string[]
 /** Text, sheets and slides of LibreOffice and others. */
 export function textOfOpenDocument(parts: Parts): string {
   const content = partOf(parts, 'content.xml')!
-  const hidden = hiddenStyles([partOf(parts, 'styles.xml'), content])
+  const isHidden = whatIsHidden([partOf(parts, 'styles.xml'), content])
   const count = counter()
   const isSheet = Boolean(firstOf(content, 'spreadsheet'))
 
   const linesOf = (element: Element, level = 0): string[] =>
     childrenOf(element).flatMap(child => {
-      if (hidden.has(attribute(child, 'style-name') ?? '')) return []
+      if (isHidden(child)) return []
       switch (nameOf(child)) {
         case 'h':
-          return [`# ${openText(child, hidden)}`]
+          return [`# ${openText(child, isHidden)}`]
         case 'p':
-          return [openText(child, hidden)]
+          return [openText(child, isHidden)]
         case 'list-item': {
           const [first = '', ...rest] = linesOf(child, level)
           return [`${'  '.repeat(level - 1)}- ${first}`, ...rest]

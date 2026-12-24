@@ -1,71 +1,96 @@
 import { strFromU8, strToU8, zipSync } from 'fflate'
 import { textOfHtml } from './html.js'
 import type { Parts } from './office.js'
-import { attribute, childOf, everyOf, inherited, nameOf, parseXml, writeXml, type Element } from './xml.js'
+import {
+  addStyle,
+  childrenOf,
+  DEFAULT_STYLE,
+  everyOf,
+  isHiddenBy,
+  nameOf,
+  parseXml,
+  writeXml,
+  type Element,
+  type Styles,
+} from './xml.js'
 
-/** Parts with words of the document. Where they are in the file is for the file to say. */
-const WITH_WORDS = new Set(['document', 'footnotes', 'endnotes', 'comments', 'hdr', 'ftr'])
+/** The two names under which Word's own parts and properties are written. Others only look the same. */
+const WORD = new Set([
+  'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+  'http://purl.oclc.org/ooxml/wordprocessingml/main',
+])
+const isWord = ({ namespaceURI }: { namespaceURI: string | null }) => WORD.has(namespaceURI ?? '')
+
+const every = (root: Element, name: string) => everyOf(root, name).filter(isWord)
+const within = (parents: Element[], name: string) =>
+  parents.flatMap(childrenOf).filter(child => isWord(child) && nameOf(child) === name)
+
+const wordOf = (element: Element | undefined, name: string): string | null =>
+  [...(element?.attributes ?? [])].find(found => isWord(found) && found.localName === name)?.value ?? null
+
+const isOn = (value: string | null): boolean => !['0', 'false', 'off'].includes(value ?? '')
 
 /** Whether these properties hide the words they are for, or null when they do not say. */
-function hides(properties: Element | undefined): boolean | null {
-  const vanish = childOf(properties, 'vanish')
-  return vanish ? !['0', 'false', 'off'].includes(attribute(vanish, 'val') ?? '') : null
+function hides(properties: Element[]): boolean | null {
+  const said = within(properties, 'vanish').map(vanish => isOn(wordOf(vanish, 'val')))
+  return said.length > 0 ? said.includes(true) : null
 }
 
-const styleIn = (properties: Element | undefined, name: string): string | null => {
-  const style = childOf(properties, name)
-  return style ? attribute(style, 'val') : null
+function addStyles(root: Element, styles: Styles): void {
+  const defaults = within(every(root, 'docDefaults'), 'rPrDefault')
+  addStyle(styles, DEFAULT_STYLE, DEFAULT_STYLE, hides(within(defaults, 'rPr')))
+  for (const style of every(root, 'style')) {
+    const parent = wordOf(within([style], 'basedOn')[0], 'val')
+    const isHidden = hides(within([style], 'rPr'))
+    addStyle(styles, wordOf(style, 'styleId'), parent, isHidden)
+    const isUsual = wordOf(style, 'type') === 'paragraph' && isOn(wordOf(style, 'default') ?? '0')
+    if (isUsual) addStyle(styles, DEFAULT_STYLE, parent, isHidden)
+  }
 }
 
-type Styles = Map<string, { parent: string | null; said: boolean | null }>
-
-const stylesIn = (root: Element): Styles =>
-  new Map(
-    everyOf(root, 'style').map(style => [
-      attribute(style, 'styleId') ?? '',
-      { parent: styleIn(style, 'basedOn'), said: hides(childOf(style, 'rPr')) },
-    ]),
-  )
+/** Where a style for all words inside is named. */
+const AROUND: ReadonlyArray<[element: string, properties: string, style: string]> = [
+  ['p', 'pPr', 'pStyle'],
+  ['tbl', 'tblPr', 'tblStyle'],
+]
 
 /** Takes out the words that Word does not show, so that nobody is steered by what they cannot see. */
 function takeOutHidden(root: Element, styles: Styles): void {
-  const paragraphs = new Map<Element, string | null>(
-    everyOf(root, 'p').map(paragraph => [paragraph, styleIn(childOf(paragraph, 'pPr'), 'pStyle')]),
-  )
-  const paragraphStyle = (run: Element): string | null => {
-    for (let around = run.parentNode; around; around = around.parentNode) {
-      const style = paragraphs.get(around as Element)
-      if (style !== undefined) return style
-    }
-    return null
+  const around = new Map<unknown, string | null>()
+  for (const [element, properties, style] of AROUND)
+    for (const found of every(root, element))
+      around.set(found, wordOf(within(within([found], properties), style)[0], 'val'))
+
+  const isHiddenAround = (run: Element): boolean => {
+    for (let node = run.parentNode; node; node = node.parentNode)
+      if (around.has(node) && isHiddenBy(styles, around.get(node) ?? null)) return true
+    return false
   }
-  for (const run of everyOf(root, 'r')) {
-    const properties = childOf(run, 'rPr')
+  for (const run of every(root, 'r')) {
+    const properties = within([run], 'rPr')
+    const style = wordOf(within(properties, 'rStyle')[0], 'val')
     const isHidden =
-      hides(properties) ??
-      inherited(styles, styleIn(properties, 'rStyle')) ??
-      inherited(styles, paragraphStyle(run))
+      hides(properties) ?? ((style !== null && isHiddenBy(styles, style)) || isHiddenAround(run))
     if (isHidden) run.parentNode?.removeChild(run)
   }
 }
 
+const looksLikeXml = (data: Uint8Array): boolean => /^\uFEFF?\s*</.test(strFromU8(data.subarray(0, 200)))
+
 /** Word: numbered steps keep their numbers, and a row of a table stays on one line. */
 export async function textOfWord(parts: Parts): Promise<string> {
   const { default: mammoth } = await import('mammoth')
+  // Where the words are is for the file to say. So all parts are cleaned, and nothing else goes on.
   const roots = Object.entries(parts)
-    .filter(([path]) => path.endsWith('.xml'))
-    .map(([path, data]) => [path, parseXml(strFromU8(data))] as const)
-  const styles: Styles = new Map(
-    roots.filter(([, root]) => nameOf(root) === 'styles').flatMap(([, root]) => [...stylesIn(root)]),
-  )
-  // Only what was unpacked within the limit goes on, never the file itself.
-  const seen = { ...parts }
-  for (const [path, root] of roots) {
-    if (!WITH_WORDS.has(nameOf(root))) continue
+    .filter(([, data]) => looksLikeXml(data))
+    .map(([path, data]) => [path, parseXml(strFromU8(data).replace(/^\uFEFF/, ''))] as const)
+  const styles: Styles = new Map()
+  for (const [, root] of roots) addStyles(root, styles)
+  const cleaned = roots.map(([path, root]) => {
     takeOutHidden(root, styles)
-    seen[path] = strToU8(writeXml(root))
-  }
-  const buffer = Buffer.from(zipSync(seen, { level: 0 }))
+    return [path, strToU8(writeXml(root))] as const
+  })
+  const buffer = Buffer.from(zipSync(Object.fromEntries(cleaned), { level: 0 }))
   const convertImage = mammoth.images.imgElement(() => Promise.resolve({ src: '' }))
   const { value } = await mammoth.convertToHtml({ buffer }, { convertImage })
   return textOfHtml(value)

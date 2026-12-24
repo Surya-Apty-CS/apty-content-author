@@ -42,21 +42,28 @@ export const everyOf = (element: Element, name: string): Element[] =>
 export const childOf = (element: Element | undefined, name: string): Element | undefined =>
   element && childrenOf(element).find(child => nameOf(child) === name)
 
-/**
- * Follows a style to the ones it is built on until one says something. Styles that are built on
- * each other in a circle say nothing.
- */
-export function inherited<Said>(
-  styles: ReadonlyMap<string, { parent: string | null; said: Said | null }>,
+/** What styles say about hiding, by name. A name can be there more than once, and then each of them counts. */
+export type Styles = Map<string, Array<{ parent: string | null; isHidden: boolean | null }>>
+
+/** The name for what counts where no style is named, and where a style is built on no other. */
+export const DEFAULT_STYLE = ''
+
+export function addStyle(
+  styles: Styles,
   name: string | null,
-): Said | null {
-  const seen = new Set<string>()
-  for (let at = name; at !== null && !seen.has(at); at = styles.get(at)?.parent ?? null) {
-    seen.add(at)
-    const said = styles.get(at)?.said ?? null
-    if (said !== null) return said
-  }
-  return null
+  parent: string | null,
+  isHidden: boolean | null,
+): void {
+  const key = name ?? DEFAULT_STYLE
+  styles.set(key, [...(styles.get(key) ?? []), { parent, isHidden }])
+}
+
+/** Whether a style hides its words, or one it is built on does. In doubt it does. */
+export function isHiddenBy(styles: Styles, name: string | null, seen = new Set<string>()): boolean {
+  const key = name !== null && styles.has(name) ? name : DEFAULT_STYLE
+  if (seen.has(key)) return false
+  seen.add(key)
+  return (styles.get(key) ?? []).some(({ parent, isHidden }) => isHidden ?? isHiddenBy(styles, parent, seen))
 }
 
 export const firstOf = (element: Element, name: string): Element | undefined => allOf(element, name)[0]
