@@ -94,12 +94,36 @@ export class StudioWindow {
   protected async pressFleeting(what: string, bringUp: () => Promise<Locator>): Promise<void> {
     await this.control.hold()
     await this.until(what, async () => {
-      const entry = await bringUp()
-      return entry.click({ timeout: 1_500 }).then(
+      return this.isPressed(await bringUp())
+    })
+  }
+
+  /**
+   * Shows a part of Studio by its button, unless it comes by itself: when capturing ends, Studio becomes wider, opens
+   * some parts, and takes their buttons away.
+   */
+  protected async show(what: string, part: string, button: string): Promise<void> {
+    await this.control.hold()
+    let isPressed = false
+    await this.until(what, async () => {
+      if (await this.isShown(part)) return true
+      isPressed ||= (await this.isShown(button)) && (await this.isPressed(this.shown(button)))
+      return false
+    })
+  }
+
+  /**
+   * Whether something could be pressed. The waiting is a press on trial: a real one whose time ran out can have been
+   * made all the same, and must not be made twice.
+   */
+  private isPressed(entry: Locator): Promise<boolean> {
+    return entry
+      .click({ timeout: 1_500, trial: true })
+      .then(() => entry.click({ timeout: 5_000 }))
+      .then(
         () => true,
         () => false,
       )
-    })
   }
 
   /** Bringing a window to the front would take it from a person who is at work in another. */

@@ -226,7 +226,8 @@ export class StudioDriver extends Playback {
     for (let i = 0; i < 6 && (await close.count()) > 0; i++) {
       await close
         .first()
-        .click({ timeout: 1_500 })
+        // One that is sliding out of the window cannot be pressed, and does not have to be.
+        .click({ timeout: 500 })
         .catch(() => undefined)
     }
   }
@@ -376,7 +377,6 @@ export class StudioDriver extends Playback {
     await this.until('the workflow is open', () => this.isShown(MARKERS.workflow.canvas))
   }
 
-  /** Corrects the selector of a picked element. The picking method stays, and with it the frame and screen. */
   /** Changes where a step leads: the selector itself, the frames around the element, or both. */
   async editSelection(order: number, change: { selector?: string; framePath?: string[] }): Promise<void> {
     await this.openStep(order)
@@ -469,10 +469,8 @@ export class StudioDriver extends Playback {
   }
 
   /** In a wide window they stand beside the drawing all the time. In a narrow one, a button leads to them. */
-  protected async openSettings(): Promise<void> {
-    if (!(await this.isShown(MARKERS.workflow.name)) && (await this.isShown(MARKERS.workflow.settings)))
-      await this.click(MARKERS.workflow.settings)
-    await this.until('the workflow settings are open', () => this.isShown(MARKERS.workflow.name))
+  protected openSettings(): Promise<void> {
+    return this.show('the workflow settings are open', MARKERS.workflow.name, MARKERS.workflow.settings)
   }
 
   /** Saves the draft and returns what the server says it stored. */
