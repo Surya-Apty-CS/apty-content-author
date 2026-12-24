@@ -88,10 +88,10 @@ was published.
 | What                                                                                            | Result                                                   |
 | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | `doctor --live` on the LN copy                                                                  | 100 of 100 found                                         |
-| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named | All played, 119 seconds; the two questions came as meant |
-| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                           | All played, 134 seconds                                  |
+| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named | All played, 113 seconds; the two questions came as meant |
+| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                           | All played, 140 seconds                                  |
 | 4 steps on a page without frames                                                                | All played, 45 seconds                                   |
-| A message, an extra button, colour, side, distance, a branch and an entry point                 | Played both ways, 57 seconds                             |
+| A message, an extra button, colour, side, distance, a branch and an entry point                 | Played both ways, 58 seconds                             |
 
 In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN.
 
