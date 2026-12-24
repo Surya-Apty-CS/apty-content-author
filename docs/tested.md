@@ -27,7 +27,7 @@ purpose: it picks poor selectors and drops the first pick.
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
 - Messages and branches: put in at their places, played with the rule holding and not holding, into another workflow, and
-  from an entry point; a stop between a message and a branch; rules and content that are not in Studio
+  from an entry point; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
 

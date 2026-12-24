@@ -114,8 +114,20 @@ export class StudioWindow {
     const box = part('dropdown').first()
     await box.click({ timeout: this.timing.action })
     const option = part('option-').filter({ hasText: exactly(wanted) })
-    const appears = () =>
-      poll(async () => (await option.count()) > 0, { timeout: 3_000, interval: 100, signal: this.signal })
+    const usable = part('option-').and(this.popup.locator(':not([aria-disabled="true"])'))
+    const appears = async () => {
+      let filledSince = 0
+      const seen = await poll(
+        async () => {
+          if ((await option.count()) > 0) return 'found'
+          // A list can open before Studio has fetched what belongs in it.
+          if ((await usable.count()) > 0) filledSince ||= Date.now()
+          return filledSince && Date.now() - filledSince > 1_500 ? 'not there' : null
+        },
+        { timeout: this.timing.action, interval: 100, signal: this.signal },
+      )
+      return seen === 'found'
+    }
     let found = await appears()
     const search = part('search-field').first()
     if (!found && (await search.isVisible())) {
@@ -123,11 +135,16 @@ export class StudioWindow {
       found = await appears()
     }
     const count = found ? await option.count() : 0
-    if (count !== 1) {
+    const isLocked = count === 1 && (await option.getAttribute('aria-disabled')) === 'true'
+    if (count !== 1 || isLocked) {
       await this.popup.keyboard.press('Escape')
       throw new NotInStudio(
         wanted,
-        count === 0 ? `Studio has no "${wanted}" to choose from.` : `Studio has more than one "${wanted}".`,
+        isLocked
+          ? `Studio shows "${wanted}" in grey, so it cannot be chosen.`
+          : count === 0
+            ? `Studio has no "${wanted}" to choose from.`
+            : `Studio has more than one "${wanted}".`,
       )
     }
     await option.click({ timeout: this.timing.action })

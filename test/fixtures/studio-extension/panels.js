@@ -2,8 +2,10 @@
 const P = 'studio-popup-common-'
 const C = 'studio-popup-cta-'
 const RULES = ['User is an approver', 'User is new', 'Page is open']
+/** Shown in grey: it is there and cannot be chosen. */
+const LOCKED = ['Unfinished film']
 const CONTENTS = {
-  Video: ['How to approve'],
+  Video: ['How to approve', ...LOCKED],
   Link: ['Intranet page'],
   Image: ['Overview picture'],
   Document: ['Approval guide'],
@@ -33,7 +35,9 @@ const ask = yes => {
   question = yes
   draw()
 }
-const choice = (name, options, value, choose) => {
+const choice = (name, all, value, choose) => {
+  // What belongs in the lists of a button arrives a moment after its form.
+  const options = name.startsWith('launch-action') && !side.isLoaded ? [] : all
   const base = `${P}${name}-single-select-menu`
   const isOpen = list === name
   const search = el('input', {
@@ -67,8 +71,10 @@ const choice = (name, options, value, choose) => {
                 'div',
                 {
                   role: 'option',
+                  'aria-disabled': LOCKED.includes(option) ? 'true' : null,
                   'data-qa': `${base}-option-${option}`,
                   onclick: () => {
+                    if (LOCKED.includes(option)) return
                     list = null
                     choose(option)
                     draw()
@@ -196,6 +202,11 @@ const buttonRows = step => {
       ),
     ),
     button(`${C}add-button`, 'Add', () => {
+      setTimeout(() => {
+        if (side?.kind !== 'button') return
+        side.isLoaded = true
+        draw()
+      }, config.listDelay ?? 600)
       side = {
         kind: 'button',
         step,

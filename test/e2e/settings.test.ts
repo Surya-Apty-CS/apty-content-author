@@ -300,14 +300,22 @@ it.concurrent(
   'asks when Studio has no such rule or content, and does without it only when told to',
   () =>
     withBench(
-      openBench(apps, '/office', ({ title }) => (title.includes('is not in Studio') ? 'leave' : 'stop')),
+      openBench(apps, '/office', ({ title }) =>
+        title.startsWith('Studio does not offer') ? 'leave' : 'stop',
+      ),
       async bench => {
         const steps = [
           step({
             ...NEW,
             settings: {
               entryRule: 'Nobody made this',
-              buttons: [{ label: 'Watch', as: 'button', opens: 'video', target: 'Lost film', step: null }],
+              buttons: ['Lost film', 'Unfinished film'].map((target, index) => ({
+                label: `Watch ${index + 1}`,
+                as: 'button',
+                opens: 'video',
+                target,
+                step: null,
+              })),
             },
           }),
           step(COUNTRY),
@@ -318,10 +326,12 @@ it.concurrent(
         const { records, problem } = await bench.run(plan)
         expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
         expect(bench.questions.map(({ title }) => title)).toEqual([
-          '"Lost film" is not in Studio',
-          '"Nobody made this" is not in Studio',
-          '"Also missing" is not in Studio',
+          'Studio does not offer "Lost film"',
+          'Studio does not offer "Unfinished film"',
+          'Studio does not offer "Nobody made this"',
+          'Studio does not offer "Also missing"',
         ])
+        expect(bench.questions[1]!.detail).toContain('in grey')
         expect(records[0]!.note).toContain('left out')
         expect(records[1]).toMatchObject({ state: 'blocked', outcome: 'NEEDS YOU' })
         const draft = draftOf('Without them')

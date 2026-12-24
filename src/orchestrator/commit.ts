@@ -176,7 +176,7 @@ async function withNames(run: RunState, stepId: string, work: () => Promise<void
       const isBranch = step.action === 'branch'
       const answer = await run.ask({
         stepId,
-        title: `"${error.item}" is not in Studio`,
+        title: `Studio does not offer "${error.item}"`,
         detail: `"${step.name}" needs it. ${error.message} This tool only uses rules and content that are there. If you make it now, do it in another window, not in this Studio.`,
         options: [
           { id: 'again', label: 'It is there now, try again' },
@@ -188,7 +188,7 @@ async function withNames(run: RunState, stepId: string, work: () => Promise<void
       if (answer !== 'leave') continue
       if (isBranch) return false
       run.adjust(stepId, { settings: without(step.settings, error.item) }, `It does without "${error.item}".`)
-      run.note(stepId, `"${error.item}" is not in Studio, so it was left out.`)
+      run.note(stepId, `Studio does not offer "${error.item}", so it was left out.`)
     }
   }
 }

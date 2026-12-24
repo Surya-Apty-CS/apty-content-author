@@ -433,6 +433,8 @@ export class Author {
     if (next && assistant && permitted && !mayLeave(step.action, info))
       void lookAhead(next, app, assistant).catch(() => undefined)
 
+    // Said only once it is true: after a take-over this waits here.
+    await run.control.hold()
     run.doing(step.id, `Capturing "${step.label}" in Studio`)
     await run.timed(step.id, 'capture', () => this.capture(work, before))
     run.work.set(step.id, work)
@@ -553,6 +555,7 @@ export class Author {
     let events: Work['events'] = null
     let performed = false
     const { text, why } = explain(step, target.info, next)
+    await run.control.hold()
     run.doing(step.id, text, why)
     const how = await run.timed(step.id, 'act', () =>
       run.attempt(
