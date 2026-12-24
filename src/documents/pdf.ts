@@ -1,6 +1,7 @@
 export async function readPdf(data: Uint8Array): Promise<string> {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const task = getDocument({ data, useSystemFonts: true, verbosity: 0 })
+  // A copy, because the library refuses Node's own Buffer and may give the memory away.
+  const task = getDocument({ data: new Uint8Array(data), useSystemFonts: true, verbosity: 0 })
   try {
     const document = await task.promise
     const pages: string[] = []

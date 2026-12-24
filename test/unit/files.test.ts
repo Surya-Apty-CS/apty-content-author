@@ -91,7 +91,10 @@ describe('procedure text', () => {
     await expect(procedureIn('steps.txt', Buffer.from(text, 'latin1'))).rejects.toThrow('cannot be read')
   })
   it.each(['steps.docx', 'steps.pdf'])('explains a damaged %s', async name => {
-    await expect(procedureIn(name, Buffer.from('not what it says'))).rejects.toThrow('cannot be opened')
+    await expect(procedureIn(name, Buffer.from('not what it says'))).rejects.toMatchObject({
+      message: 'This file cannot be opened.',
+      advice: expect.stringContaining('(This is not what its name says.)') as string,
+    })
   })
 })
 

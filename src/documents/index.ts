@@ -1,5 +1,6 @@
 import { extname } from 'node:path'
 import { strFromU8 } from 'fflate'
+import { clip, squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
 import { textOfCsv } from './csv.js'
 import { textOfHtml } from './html.js'
@@ -99,9 +100,11 @@ export async function documentText(name: string, data: Uint8Array): Promise<stri
     return await read(name, data)
   } catch (error) {
     if (error instanceof AuthoringError) throw error
+    // The reason is told, too. Without it, a fault of this tool would pass for a damaged file.
+    const reason = clip(squash(error instanceof Error ? error.message : String(error)), 160)
     throw new AuthoringError(
       'This file cannot be opened.',
-      'It may be damaged or have a password. Open it yourself and paste the text.',
+      `It may be damaged or have a password. Open it yourself and paste the text. (${reason})`,
     )
   }
 }

@@ -1,22 +1,35 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
-import { documentText } from '../../src/documents/index.js'
+import { readProcedure } from '../../src/core/procedure.js'
+import { startPanel } from '../../src/panel/server.js'
 
-it('reads every page of a PDF, one after the other as often as wanted', async () => {
+it('reads every page of a PDF, from a file and in the panel, as often as wanted', async () => {
   const browser = await chromium.launch()
+  const panel = await startPanel()
   try {
     const page = await browser.newPage()
     await page.setContent(
       '<ol><li>Click New</li><li>Enter the Größe</li></ol><p style="break-before: page">Click Save</p>',
     )
-    const pdf = await page.pdf()
-    for (let time = 0; time < 2; time++) {
-      const lines = (await documentText('steps.pdf', new Uint8Array(pdf)))
+    const path = join(mkdtempSync(join(tmpdir(), 'pdf-')), 'steps.pdf')
+    writeFileSync(path, await page.pdf())
+    const lines = (text: string) =>
+      text
         .split('\n')
         .map(line => line.trim())
-      expect(lines.filter(Boolean)).toEqual(['1. Click New', '2. Enter the Größe', 'Click Save'])
-    }
+        .filter(Boolean)
+    const written = ['1. Click New', '2. Enter the Größe', 'Click Save']
+    for (let time = 0; time < 2; time++) expect(lines(await readProcedure(path))).toEqual(written)
+
+    void panel.request().catch(() => undefined)
+    await page.goto(panel.url)
+    await page.locator('#file').setInputFiles(path)
+    await expect.poll(async () => lines(await page.locator('#procedure').inputValue())).toEqual(written)
   } finally {
     await browser.close()
+    await panel.close()
   }
 })

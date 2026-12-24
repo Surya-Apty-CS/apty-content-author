@@ -4,8 +4,8 @@ import { documentText } from '../../src/documents/index.js'
 
 const zip = (parts: Record<string, string>): Uint8Array =>
   zipSync(Object.fromEntries(Object.entries(parts).map(([path, text]) => [path, strToU8(text)])))
-const read = (name: string, data: Uint8Array | string) =>
-  documentText(name, typeof data === 'string' ? strToU8(data) : data)
+/** Files and uploads arrive as a Buffer, which some libraries refuse. So the tests give one, too. */
+const read = (name: string, data: Uint8Array | string) => documentText(name, Buffer.from(data))
 
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships'
