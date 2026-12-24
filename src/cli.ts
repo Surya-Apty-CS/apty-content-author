@@ -117,7 +117,9 @@ async function withPanel(
     print('Stopping. Press Ctrl+C once more to end at once.')
     panel.control.stop()
   }
-  process.on('SIGINT', onInterrupt)
+  // The terminal window can also be closed, and then nobody is left to press anything.
+  const endings = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  for (const ending of endings) process.on(ending, onInterrupt)
   try {
     await work(panel)
   } catch (caught) {
@@ -129,7 +131,7 @@ async function withPanel(
     )
   } finally {
     await pressEnter('Press Enter to close the panel. ')
-    process.off('SIGINT', onInterrupt)
+    for (const ending of endings) process.off(ending, onInterrupt)
     // The AI can still be reading when Studio did not open.
     panel.control.stop()
     await panel.close()

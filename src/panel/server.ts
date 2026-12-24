@@ -34,7 +34,7 @@ export interface Panel extends Human {
   /** Shows that the work on a request has begun: the run itself, or the plan that is looked through first. */
   begin(request: Request): void
   approve(plan: Plan, procedure: string): Promise<Plan>
-  /** Shows a run that goes on. Its plan was approved when it began. */
+  /** Shows a run that goes on, with the steps it has so far. */
   resume(plan: Plan, procedure: string): void
   finish(result: Result, reportHtml: string): void
   /** For a run that ended before there was anything to report. */

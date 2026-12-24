@@ -53,6 +53,8 @@ export async function startSession(options: BrowserOptions): Promise<Session> {
     viewport: null,
     acceptDownloads: false,
     handleSIGINT: !options.survivesInterrupt,
+    handleSIGTERM: !options.survivesInterrupt,
+    handleSIGHUP: !options.survivesInterrupt,
     ignoreDefaultArgs: options.extensionPath ? [] : ['--disable-extensions'],
     args: [
       ...extension,

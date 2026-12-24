@@ -205,9 +205,12 @@ it.concurrent(
   120_000,
 )
 
-it.concurrent(
-  'ends in order on Ctrl+C, with a report and the way to go on',
-  async () => {
+it.concurrent.each([
+  { how: 'Ctrl+C', signal: 'SIGINT' },
+  { how: 'a closed terminal window', signal: 'SIGHUP' },
+] as const)(
+  'ends in order on $how, with a report and the way to go on',
+  async ({ signal }) => {
     const plan = {
       workflowName: 'Interrupted',
       questions: [],
@@ -218,7 +221,7 @@ it.concurrent(
       () => plan,
       async (panel, program) => {
         await panel.getByText('Looking for "Common"').first().waitFor({ timeout: 60_000 })
-        program.kill('SIGINT')
+        program.kill(signal)
       },
       1,
     )
