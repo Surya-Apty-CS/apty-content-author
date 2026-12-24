@@ -216,9 +216,15 @@ export class AppDriver {
     while (Date.now() < deadline) {
       if (this.signal.aborted) await sleep(0, this.signal)
       const pulses = await Promise.all(
-        this.frames
-          .all()
-          .map(async frame => ((await this.frames.isShown(frame)) ? this.look(frame) : undefined)),
+        this.frames.all().map(async frame => {
+          try {
+            return (await this.frames.isShown(frame)) ? await this.look(frame) : undefined
+          } catch (error) {
+            // Silence is not the end of a wait: the page is still busy.
+            if (!isAway(error)) throw error
+            return null
+          }
+        }),
       )
       const isLoading = pulses.includes(null)
       const seen = pulses.filter(pulse => pulse !== null && pulse !== undefined)

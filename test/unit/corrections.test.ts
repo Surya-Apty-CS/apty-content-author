@@ -264,6 +264,18 @@ describe('Conversation', () => {
     expect(conversation.take()).toBeNull()
   })
 
+  it('hands back what came too late, and says so from then on', async () => {
+    const { conversation, understand } = talk({ kind: 'remove-step', stepId: 's2' })
+    await conversation.say('Take step 2 out')
+    expect(conversation.end()).toEqual(['Take step 2 out'])
+    expect(conversation.isWaiting).toBe(false)
+    expect(await conversation.say('Take step 1 out')).toMatchObject({
+      text: expect.stringContaining('finished') as string,
+    })
+    expect(conversation.isWaiting).toBe(false)
+    expect(understand).toHaveBeenCalledOnce()
+  })
+
   it('asks back when it is not clear', async () => {
     const { conversation } = talk({ kind: 'unclear', question: 'Which step do you mean?' })
     expect(await conversation.say('make it nicer please')).toEqual({

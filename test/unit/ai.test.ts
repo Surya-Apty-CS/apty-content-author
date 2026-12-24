@@ -169,6 +169,21 @@ describe('the way to a provider', () => {
     },
   )
 
+  it('does not make a person wait again for what took too long', async () => {
+    let asked = 0
+    const silent = createServer(() => void asked++)
+    await new Promise<void>(resolve => silent.listen(0, resolve))
+    try {
+      const url = `http://localhost:${(silent.address() as AddressInfo).port}`
+      const call = callJson({ url, provider: 'Test', timeout: 300, signal: new AbortController().signal })
+      await expect(call).rejects.toThrow('Test took too long.')
+      expect(asked).toBe(1)
+    } finally {
+      silent.closeAllConnections()
+      silent.close()
+    }
+  })
+
   it('stops at once while it waits for another try', async () => {
     const { url } = await serve([{ status: 503, body: {} }])
     const stopper = new AbortController()

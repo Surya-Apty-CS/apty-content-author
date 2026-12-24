@@ -129,7 +129,7 @@ export async function survey(
     if (typeProblem) human.tell(typeProblem)
     else if (start.expected && shown.length === 0)
       human.tell(
-        `${getProfile(start.expected).name} is not recognised on this screen. "apty-author inspect" lists what is on it.`,
+        `${getProfile(start.expected).name} is not recognised on this screen. "npm run author -- inspect" lists what is on it.`,
       )
     await askAboutHosts(app, {
       config,

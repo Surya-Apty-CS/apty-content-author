@@ -176,12 +176,14 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       : { handled: new Set<string>(), unsaved: [] }
     if (handled.size === 0) await assertNameIsFree(run)
     const author = new Author(run, handled, unsaved)
+    const isAskedFor = () => options.conversation?.isWaiting === true
     do {
       await author.all()
       if (run.captured.length === 0) break
       if (ledger.plan.basis === 'wish') await approveSteps(run)
       // A correction can add steps, so the authoring goes on before anything is played.
-    } while (options.conversation?.isWaiting || (await previewAll(run)) === 'corrected')
+      // Something can also be typed while the last repairs are made.
+    } while (isAskedFor() || (await previewAll(run)) === 'corrected' || isAskedFor())
     await addEntryRules(run)
   } catch (error) {
     if (signal.aborted || error instanceof StoppedError) status = 'stopped'
@@ -199,6 +201,10 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       ledger.write({ type: 'error', detail: (error instanceof Error && error.stack) || String(error) })
     }
   }
+
+  const late = options.conversation?.end() ?? []
+  if (status === 'finished')
+    for (const said of late) human.tell(`"${said}" came too late for this run. Change it in Studio.`)
 
   const records = ledger.plan.steps.map(({ id }) => run?.record(id)).filter(record => record !== undefined)
   for (const record of records) {

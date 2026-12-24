@@ -77,7 +77,7 @@ const explain = (status: number, provider: string): AuthoringError => {
     )
   }
   if (status === 404)
-    return new AuthoringError(`${provider} does not know this model.`, 'Run "apty-author models".')
+    return new AuthoringError(`${provider} does not know this model.`, 'Run "npm run author -- models".')
   if (status === 429)
     return new AuthoringError(`${provider} is over its limit.`, 'Wait a while or raise the limit.')
   return new AuthoringError(`${provider} answered with error ${status}.`)
@@ -103,9 +103,11 @@ export interface Call {
 
 const RETRIED = new Set([408, 429, 500, 502, 503, 504, 529])
 
+const isTimeout = (error: unknown): boolean => error instanceof Error && error.name === 'TimeoutError'
+
 /** With the code of what went wrong, because a proxy, a certificate and a wrong name need different help. */
 export function unreachable(error: unknown, provider: string): AuthoringError {
-  if (error instanceof Error && error.name === 'TimeoutError')
+  if (isTimeout(error))
     return new AuthoringError(
       `${provider} took too long.`,
       'Raise "ai.timeoutSeconds", or give less at once.',
@@ -137,7 +139,8 @@ export async function callJson(call: Call): Promise<unknown> {
     } catch (error) {
       call.signal.throwIfAborted()
       response = null
-      if (attempt >= 2) throw unreachable(error, call.provider)
+      // What took too long once takes too long again, and somebody is waiting for it.
+      if (attempt >= 2 || isTimeout(error)) throw unreachable(error, call.provider)
     }
     if (response?.ok) {
       try {

@@ -1,6 +1,7 @@
 import type { Browser } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AppDriver, Target } from '../../src/app/driver.js'
+import { SilentFrame } from '../../src/app/frames.js'
 import { lastingProblems } from '../../src/checker/selection.js'
 import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
 import { launch, named, open } from './open.js'
@@ -28,6 +29,13 @@ async function roundTrip(app: AppDriver, target: Target) {
     problems: await app.problems(target, best!.selector),
   }
 }
+
+it('goes on waiting for a page that is too busy to answer', async () => {
+  const app = await open(browser, `${apps.outer}/awkward`)
+  const isShown = vi.spyOn(app.frames, 'isShown').mockRejectedValueOnce(new SilentFrame())
+  expect(await app.settle()).toEqual({ ready: true, busy: false })
+  expect(isShown.mock.calls.length).toBeGreaterThan(1)
+})
 
 it('distrusts a bare tag on a page', async () => {
   const app = await open(browser, `${apps.outer}/awkward`)

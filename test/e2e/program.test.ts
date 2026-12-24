@@ -143,7 +143,7 @@ it.concurrent(
       counts: { 'NEEDS YOU': 0 },
       metrics: { aiCalls: 1, tokensIn: 100, blockedPublishes: 0 },
     })
-    expect(html).toContain('REPAIRED')
+    expect(html).toContain('Repaired')
   },
   120_000,
 )
@@ -221,7 +221,7 @@ it.concurrent(
       1,
     )
     expect(output).toContain('Stopping.')
-    expect(output).toContain(`Go on later with: apty-author resume ${report.runId}`)
+    expect(output).toContain(`Go on later with: npm run author -- resume ${report.runId}`)
     expect(report.status).toBe('stopped')
   },
   120_000,

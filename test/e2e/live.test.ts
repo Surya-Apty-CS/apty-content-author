@@ -221,6 +221,27 @@ it.concurrent(
   TIMEOUT,
 )
 
+it.concurrent(
+  'says so when something typed comes too late to be carried out',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const plan = office('Typed too late')
+      plan.steps[0]!.settings.entryRule = 'User is new'
+      let person: Person | null = null
+      const result = await bench.run(plan, {
+        assistant: understanding({ country: { kind: 'remove-step', stepId: 's3' } }),
+        onLive: (_, anyone) => (person = anyone),
+        onPhase: text => {
+          if (text === 'Adding the entry points') void person!.say('leave the country out')
+        },
+      })
+      expect(result.problem).toBeNull()
+      expect(draftOf('Typed too late').steps).toHaveLength(4)
+      expect(bench.told).toContain('"leave the country out" came too late for this run. Change it in Studio.')
+    }),
+  TIMEOUT,
+)
+
 /** `expect.poll` works only inside the test itself, not beside it. */
 const until = async (isTrue: () => Promise<boolean> | boolean): Promise<void> => {
   for (const end = Date.now() + 10_000; !(await isTrue());) {

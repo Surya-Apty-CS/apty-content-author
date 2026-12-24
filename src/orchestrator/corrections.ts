@@ -294,6 +294,8 @@ export function renamed(step: PlanStep, label: string): Pick<PlanStep, 'name' | 
   return { name: swap(step.name).slice(0, 80), text: swap(step.text).slice(0, 300) }
 }
 
+const TOO_LATE = 'The steps are finished, so this is not changed any more. Change it in Studio.'
+
 export interface Reply {
   understood: boolean
   text: string
@@ -310,6 +312,7 @@ export interface RunView {
 export class Conversation {
   private pending: Pending[] = []
   private context: RunView | null = null
+  private hasEnded = false
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -362,6 +365,7 @@ export class Conversation {
     } catch {
       return { understood: false, text: 'Say in a sentence what should be different.' }
     }
+    if (this.hasEnded) return { understood: true, text: TOO_LATE }
     const understand = this.assistant()?.understand
     if (!this.context || !understand) {
       return { understood: false, text: 'Without an AI, only stop, pause, continue and skip are understood.' }
@@ -375,6 +379,8 @@ export class Conversation {
     }
     if (correction.kind === 'not-allowed') return { understood: true, text: NOT_ALLOWED }
     if (correction.kind === 'unclear') return { understood: false, text: correction.question }
+    // The steps can have been finished while the AI was reading.
+    if (this.hasEnded) return { understood: true, text: TOO_LATE }
     this.pending.push({ said, correction })
     const text = describeCorrection(correction, this.context.plan())
     this.notify()
@@ -387,6 +393,12 @@ export class Conversation {
 
   take(): Pending | null {
     return this.pending.shift() ?? null
+  }
+
+  /** From now on nothing can be changed. Returns what was typed and not carried out any more. */
+  end(): string[] {
+    this.hasEnded = true
+    return this.pending.splice(0).map(({ said }) => said)
   }
 }
 

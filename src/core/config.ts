@@ -172,7 +172,10 @@ export function parseConfig(value: unknown, folder: string): Config {
 
 export function loadConfig(path: string): Config {
   if (!existsSync(path)) {
-    throw new AuthoringError(`There is no settings file at ${path}.`, 'Run "apty-author init" to make one.')
+    throw new AuthoringError(
+      `There is no settings file at ${path}.`,
+      'Run "npm run author -- init" to make one.',
+    )
   }
   const file = resolve(path)
   return { ...parseConfig(readJson(file), dirname(file)), file }

@@ -7,22 +7,11 @@ import type { PageAgent, PageMessage, Settings } from '../page/agent.js'
 let source: string | null = null
 
 export function agentSource(): string {
-  if (source === null) {
-    const built = [
-      new URL('../page-agent.js', import.meta.url),
-      new URL('../../dist/page-agent.js', import.meta.url),
-    ]
-    for (const path of built) {
-      try {
-        source = readFileSync(path, 'utf8')
-        break
-      } catch {
-        continue
-      }
-    }
-    if (source === null) throw new Error('The page reader is not built. Run "npm run build:page".')
+  try {
+    return (source ??= readFileSync(new URL('../../dist/page-agent.js', import.meta.url), 'utf8'))
+  } catch {
+    throw new Error('The page reader is not built. Run "npm run build".')
   }
-  return source
 }
 
 const GONE =
@@ -32,7 +21,7 @@ export const isGone = (error: unknown): boolean =>
   error instanceof Error && !(error instanceof AuthoringError) && GONE.test(error.message)
 
 /** The frame is there and says nothing: it is busy, or about to be replaced. Nothing may be concluded from it. */
-class SilentFrame extends AuthoringError {
+export class SilentFrame extends AuthoringError {
   constructor() {
     super('A part of the page did not answer.', 'The application may be busy. Try again in a moment.')
   }

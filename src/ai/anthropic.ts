@@ -27,7 +27,7 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
       )
     }
     if (error instanceof Anthropic.NotFoundError) {
-      return new AuthoringError('Anthropic does not know this model.', 'Run "apty-author models".')
+      return new AuthoringError('Anthropic does not know this model.', 'Run "npm run author -- models".')
     }
     if (error instanceof Anthropic.APIConnectionTimeoutError)
       return new AuthoringError(
