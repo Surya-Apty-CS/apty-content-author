@@ -66,6 +66,8 @@ export const PlanSchema = z.object({
   questions: z.array(z.string()),
   /** What was open and was settled without asking. It holds nothing up, and it is in the report. */
   open: z.array(z.string()).optional(),
+  /** What was made into steps so far, while the text is still being read. Some may be taken out again since. */
+  read: z.array(PlanStepSchema.pick({ action: true, source: true })).optional(),
   /** What the plan was made from: a written procedure, or a wish in a sentence or two. */
   basis: z.enum(['procedure', 'wish']).optional(),
   /** The person's rules for every step, as they were understood when the plan was made. */

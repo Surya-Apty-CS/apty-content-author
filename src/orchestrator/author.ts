@@ -157,6 +157,12 @@ export class Author {
       run.update(id, { state: 'blocked', note: 'The step it leads to is not in the workflow.' })
       return true
     }
+    const after = ledger.plan.steps.slice(ledger.plan.steps.indexOf(next) + 1)
+    if (branch && !after.some(step => step.action !== 'branch' && run.captured.includes(step.id))) {
+      human.tell(`"${name}" is left out, because no step of the workflow follows it.`)
+      run.update(id, { state: 'blocked', note: 'No step of the workflow follows it.' })
+      return true
+    }
     run.doing(id, `Adding "${name}"`)
     await run.timed(id, 'capture', () =>
       run.attempt(id, `"${name}" could not be added`, async () => {
@@ -256,6 +262,7 @@ export class Author {
       { ...added, id: '', settings, own: [], branch: null },
       at,
       'x',
+      new Set(run.records.keys()),
     )
     this.seen.set(id, target)
     run.changePlan(plan, {
@@ -628,16 +635,36 @@ export class Author {
     if (!work?.captureOnly || run.record(work.step.id).performed || this.left.has(work.step.id)) return
     const { step } = work
     const live = await app.renew(work.target)
+    if (!live) return this.askWhetherPressed(work)
     // Whoever said that a doubtful control is only captured has answered this already.
-    if (!live || (await run.verdictOn(step, live)).kind !== 'capture-only') return
+    if ((await run.verdictOn(step, live)).kind !== 'capture-only') return
+    await app.watch(live)
     await this.clearTheWay()
-    const events = await run.leaveToPerson(
-      step,
-      live,
-      'It stores or sends something, so this tool never presses it.',
-    )
+    // Nobody has to wait for the question.
+    const early = await run.pressOf(live)
+    const events = early
+      ? early.events
+      : await run.leaveToPerson(step, live, 'It stores or sends something, so this tool never presses it.')
     if (events === 'left') this.left.add(step.id)
     else await this.wasPressed(work, events)
+  }
+
+  /** The screen has changed since it was captured, and only the person knows whether they did it. */
+  private async askWhetherPressed(work: Work): Promise<void> {
+    const { step } = work
+    const answer = await this.run.ask({
+      stepId: step.id,
+      title: `Did you press "${step.label}"?`,
+      detail: 'It is no longer on the screen.',
+      options: [
+        { id: 'done', label: 'Yes, I pressed it' },
+        { id: 'leave', label: 'No, go on without it' },
+        { id: 'stop', label: 'Stop the run' },
+      ],
+    })
+    if (answer === 'stop') throw new StoppedError()
+    if (answer === 'done') await this.wasPressed(work, null)
+    else this.left.add(step.id)
   }
 
   /** Everything has to be safe in Studio before the screen goes, and Studio must not take the press for itself. */

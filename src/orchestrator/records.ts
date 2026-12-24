@@ -14,6 +14,7 @@ import { apart } from '../core/settle.js'
 import {
   AuthoringError,
   type CheckResult,
+  type ElementInfo,
   type ElementKind,
   type StepState,
   type Trigger,
@@ -26,6 +27,7 @@ import type { Conversation } from './corrections.js'
 import type { Human, HumanAnswer, HumanQuestion } from './human.js'
 import type { Reading } from './reading.js'
 import type { StartScreen } from './start.js'
+import { sameControl } from './target.js'
 
 /** What is answered when a person typed something else instead of choosing. */
 export const CORRECTED = 'corrected'
@@ -104,6 +106,7 @@ export const freshRecord = (stepId: string): StepRecord => ({
 
 /** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
 export class RunRecords {
+  /** Those of steps that were taken out stay, so that no new step gets the ID and the results of an old one. */
   readonly records = new Map<string, StepRecord>()
   readonly work = new Map<string, Work>()
   /** Step IDs in Studio's order. Messages and branches are among them. */
@@ -138,7 +141,9 @@ export class RunRecords {
     this.control = context.control ?? RunControl.from(context.signal)
     // The records are written once more at the end, also by a run that was resumed and got no further.
     const earlier = latestRecords(entries)
-    for (const { id } of context.ledger.plan.steps) this.records.set(id, earlier.get(id) ?? freshRecord(id))
+    for (const [id, record] of earlier) this.records.set(id, record)
+    for (const { id } of context.ledger.plan.steps)
+      if (!this.records.has(id)) this.records.set(id, freshRecord(id))
   }
 
   /** Saves the draft, and notes what is in it. */
@@ -172,6 +177,17 @@ export class RunRecords {
 
   record(stepId: string): StepRecord {
     return this.records.get(stepId)!
+  }
+
+  /**
+   * Whether an element found again is the one a step was made for. A record read back from the disk says
+   * "[sample]" where the label holds a sample value.
+   */
+  isTargetOf(stepId: string, info: Pick<ElementInfo, 'label' | 'kind' | 'isRecordData'>): boolean {
+    const { ledger } = this.context
+    const hidden = <T extends { label: string }>(of: T): T => ({ ...of, label: ledger.hideSamples(of.label) })
+    const { target } = this.record(stepId)
+    return sameControl(hidden(info), target && hidden(target))
   }
 
   planned(stepId: string): PlanStep {
@@ -233,9 +249,9 @@ export class RunRecords {
     const { reading, ledger, human, listener } = this.context
     if (!reading || this.isRead || (!reading.hasMore && !nextIsUnknown)) return false
     if (!reading.hasMore) listener.phase('Reading the next step')
-    const { steps, open = [] } = await reading.take()
+    const { steps, open = [], read } = await reading.take()
     const { plan, procedure } = ledger
-    const grown = { ...plan, steps: apart([...plan.steps, ...steps]), open }
+    const grown = { ...plan, steps: apart([...plan.steps, ...steps]), open, read }
     assertReady(grown, procedure)
     this.changePlan(grown)
     this.isRead = reading.isOver

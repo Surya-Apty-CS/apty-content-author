@@ -65,17 +65,27 @@ const SECRETS = [
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
   /([?&](?:[\w-]*(?:token|session|key|code|auth)[\w-]*)=)[^&\s"]+/gi,
   // Only what looks like one: "Enter the password in the field" stays as it is.
-  /(\b(?:password|passcode|passwort|kennwort|mot de passe|contraseña|wachtwoord|senha)["']?(?:\s*[:=]\s*|\s+(?:(?:is|ist|lautet|est|es)\s+)?)["']?)(?=\S*[\d!@#$%^&*])[^\s"']{4,}/gi,
+  /(\b(?:password|passcode|passwort|kennwort|mot de passe|contraseña|wachtwoord|senha)["']?(?:\s*[:=]\s*|\s+(?:(?:is|ist|lautet|est|es)\s+)?))(?:"(?=[^"]*[\d!@#$%^&*])[^"]{4,}"|'(?=[^']*[\d!@#$%^&*])[^']{4,}'|(?=\S*[\d!@#$%^&*])[^\s"']\S{3,})/gi,
 ]
 
+/** Everything is looked for in the text as it was: a key that holds a sample value is still a key, and the other way round. */
 export function redact(text: string, samples: readonly string[]): string {
-  let result = text
+  const found: Array<{ from: number; to: number; as: string }> = []
   for (const pattern of SECRETS)
-    result = result.replace(pattern, (_, kept?: string) => `${typeof kept === 'string' ? kept : ''}[hidden]`)
-  for (const sample of [...samples].sort((a, b) => b.length - a.length)) {
-    if (sample.length > 2) result = result.replaceAll(sample, '[sample]')
+    for (const match of text.matchAll(pattern)) {
+      const to = match.index + match[0].length
+      found.push({ from: match.index + (match[1]?.length ?? 0), to, as: '[hidden]' })
+    }
+  for (const sample of samples.filter(({ length }) => length > 2))
+    for (let from = text.indexOf(sample); from >= 0; from = text.indexOf(sample, from + 1))
+      found.push({ from, to: from + sample.length, as: '[sample]' })
+  let result = ''
+  let end = 0
+  for (const { from, to, as } of found.toSorted((a, b) => a.from - b.from || b.to - a.to)) {
+    if (from >= end) result += text.slice(end, from) + as
+    end = Math.max(end, to)
   }
-  return result
+  return result + text.slice(end)
 }
 
 const FREE_TEXT = new Set([

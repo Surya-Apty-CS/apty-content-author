@@ -5,7 +5,6 @@ import { AuthoringError, StoppedError } from '../core/types.js'
 import type { StoredStep } from '../studio/stored.js'
 import type { RunState } from './state.js'
 import { freshRecord, settingsOf, type Work } from './records.js'
-import { sameControl } from './target.js'
 
 /** A step as Studio has to have it. Without a name, the step was being changed when the run was stopped. */
 interface Expected {
@@ -143,7 +142,7 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
   const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
   const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
   const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
-  if (!hit || !info || !sameControl(info, record.target)) {
+  if (!hit || !info || !run.isTargetOf(step.id, info)) {
     await bringBack(run, step, {
       title: `"${step.label}" is not on the screen`,
       detail: 'Bring the application to where this step ends, then go on.',
@@ -151,6 +150,9 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
     return false
   }
   const target = { frame: hit.frame, info }
+  // On the disk, a sample value in it is hidden.
+  if (record.target && !info.isRecordData)
+    run.update(step.id, { target: { ...record.target, label: info.label } })
   // Every step gets this check, except one the run was stopped in the middle of.
   const isLeftAlone = !record.performed && record.checks.some(({ name }) => name === 'trigger')
   const permitted = !isLeftAlone && (await run.permit(step, target))

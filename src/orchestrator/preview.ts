@@ -12,7 +12,7 @@ import { commit, keepEntryRules } from './commit.js'
 import type { HumanQuestion } from './human.js'
 import { firstLine, isRetriable, type RunState } from './state.js'
 import { CORRECTED } from './records.js'
-import { decide, rank, sameControl } from './target.js'
+import { decide, rank } from './target.js'
 import { waysAfter, waysIn, type Way } from './ways.js'
 
 const NEXT: ReadonlySet<string> = new Set(['CLICK_NEXT'])
@@ -146,7 +146,7 @@ class Preview {
     if (!record.selection) return { target: null, problem: 'The saved step has no element.' }
     const target = await this.hitOf(stepId)
     if (!target) return { target: null, problem: 'Its element is not on the screen.' }
-    const same = sameControl(target.info, record.target)
+    const same = this.run.isTargetOf(stepId, target.info)
     return {
       target,
       problem: same ? null : `The balloon is on "${target.info.label}", not on "${record.target!.label}".`,
@@ -200,11 +200,13 @@ class Preview {
       openTrigger = null
     }
     while (at < steps.length - 1) {
-      // The way on which no rule holds always leads to a step, because a branch is never the last one.
-      const expected = ways[0]!.to as number
-      const coming = steps[expected]!
-      this.run.currentId = coming.id
-      this.run.doing(coming.id, `Playing step ${expected + 1} of ${steps.length}: ${coming.name}`)
+      // Only the end is left when every step after a branch was taken out.
+      const expected = ways.map(({ to }) => to).find(to => typeof to === 'number')
+      const coming = expected === undefined ? null : steps[expected]!
+      if (coming) {
+        this.run.currentId = coming.id
+        this.run.doing(coming.id, `Playing step ${expected! + 1} of ${steps.length}: ${coming.name}`)
+      }
       for (const { to } of ways) {
         const id = typeof to === 'number' ? steps[to]!.id : null
         if (id && this.run.toRetarget.has(id) && (await this.isOnScreen(id)))
@@ -221,6 +223,7 @@ class Preview {
         return null
       }
       const index = arrival ? arrival.index : expected
+      if (index === undefined) break
       const step = steps[index]!
       if (arrival?.kind === 'broken' && (await this.wasLate(step.id))) {
         if (at >= 0) throw new Interrupted('Studio was not ready in time for a frame.')

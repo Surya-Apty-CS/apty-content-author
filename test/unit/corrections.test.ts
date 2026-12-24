@@ -35,6 +35,7 @@ const progress = {
   captured: ['s1', 's2'],
   currentId: 's3',
   style: StyleSchema.parse({ highlight: 'highlight' }),
+  used: new Set(plan.steps.map(({ id }) => id)),
 }
 const said = (correction: Pending['correction'], words = 'as I said'): Pending => ({
   said: words,
@@ -209,6 +210,16 @@ describe('revise', () => {
       const result = revise(final, said(correction), progress)
       expect(result.ok && result.plan.steps[2]!.final).toBe(true)
     }
+  })
+
+  it('never gives a new step the ID of one that was taken out', () => {
+    const at = { ...progress, used: new Set([...progress.used, 'p1', 'b1']) }
+    const step = draftStep({ label: 'Address', name: 'Open the address', text: 'Open Address.' })
+    expect(apply({ kind: 'add-step', afterStepId: 's3', step }, 'open Address', at)).toMatchObject({
+      stepId: 'p2',
+    })
+    const branch = { kind: 'add-branch', afterStepId: 's1', rule: 'User is new', target: 'end' } as const
+    expect(apply(branch, 'end after step 1 if User is new', at)).toMatchObject({ stepId: 'b2' })
   })
 
   it('says so when the step is gone', () => {

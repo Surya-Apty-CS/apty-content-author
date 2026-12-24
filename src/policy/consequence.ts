@@ -120,8 +120,10 @@ export function consequenceOf(info: Pressable, profile: AppProfile): Consequence
   if (isFinalCode(code, profile)) return 'final'
   if (FINAL_WORDS_CJK.some(word => info.label.includes(word))) return 'final'
   const label = normalise(info.label)
-  if (['button', 'link'].includes(info.kind) && !code && (!label || BORROWED.has(info.labelSource))) {
-    return 'unclear'
+  if (['button', 'link'].includes(info.kind) && (!label || BORROWED.has(info.labelSource))) {
+    // Then only the code can tell. One that is not known but says "save" or "apply" is no better than none.
+    const isTelling = code.split(/[._-]/).some(word => FINAL.has(word) || DOUBTFUL.has(word))
+    if (!code || isTelling) return 'unclear'
   }
   const rest = label.replace(HARMLESS, ' ')
   const says =

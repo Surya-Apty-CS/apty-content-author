@@ -27,6 +27,7 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     captured: run.captured,
     currentId: run.currentId,
     style: run.context.config.steps,
+    used: new Set(run.records.keys()),
   })
   if (!revision.ok) {
     human.tell(`That was not changed. ${revision.reason}`)
@@ -40,6 +41,11 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
   }
   const isBranch = ledger.plan.steps.some(({ id, action }) => id === stepId && action === 'branch')
   const branch = isBranch && effect.kind === 'delete' ? run.nth(stepId) : null
+  if (effect.kind === 'settings' || effect.kind === 'other-control') {
+    // Noted before the plan: until Studio has it, neither the saved step nor what was seen of it counts.
+    run.move(stepId, 'configured')
+    for (const name of ['preview', 'balloon', 'look'] as const) run.forget(stepId, name)
+  }
   run.changePlan(plan, { stepId, origin: 'person', text })
   if (effect.kind === 'plan-only') return unsaved
   if (effect.kind === 'delete') return remove(run, stepId, unsaved, branch)
@@ -57,6 +63,8 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     const target = await onScreen(run, step)
     if (!target) {
       run.toRetarget.add(stepId)
+      const detail = 'You said that it is about another control, which was not found yet.'
+      run.check(stepId, [{ name: 'meaning', status: 'fail', detail }])
       human.tell('Its screen is not open now. The step is captured again when the preview gets there.')
       return unsaved
     }

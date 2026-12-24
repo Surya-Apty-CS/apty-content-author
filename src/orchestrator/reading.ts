@@ -1,4 +1,4 @@
-import type { Plan, PlanStep } from '../core/plan.js'
+import { isDrawn, type Plan, type PlanStep } from '../core/plan.js'
 import { settlePlan } from '../core/settle.js'
 import { normalise } from '../core/text.js'
 
@@ -6,10 +6,12 @@ const LOST =
   'The place in the text where the run was stopped was not found again, so the steps after it are missing.'
 
 /** What a step is known by when the same text is read once more. */
-const keyOf = ({ action, source }: PlanStep): string => `${action} ${normalise(source)}`
+type Mark = Pick<PlanStep, 'action' | 'source'>
+const markOf = ({ action, source }: Mark): Mark => ({ action, source })
+const keyOf = ({ action, source }: Mark): string => `${action} ${normalise(source)}`
 
 /** Where the steps after the last `known` one begin, or null as long as that one has not come up. */
-function startAfter(known: readonly PlanStep[], steps: readonly PlanStep[]): number | null {
+function startAfter(known: readonly Mark[], steps: readonly Mark[]): number | null {
   const last = known.at(-1)
   if (!last) return 0
   // The same line can ask for the same thing more than once.
@@ -34,8 +36,8 @@ export class Reading {
   constructor(
     read: (onPart: (plan: Plan) => void) => Promise<Plan>,
     text: string,
-    /** Steps that an earlier reading of the same text has given already. */
-    private readonly known: readonly PlanStep[] = [],
+    /** What an earlier reading of the same text has given already, whatever became of it. */
+    private readonly known: readonly Mark[] = [],
   ) {
     const take = (plan: Plan): void => {
       this.plan = settlePlan(plan, text)
@@ -79,16 +81,26 @@ export class Reading {
     return this.ended === 'yes'
   }
 
+  /** A plan of messages alone cannot be started with. */
+  private get isEnough(): boolean {
+    const isFirst = this.taken === 0 && this.known.length === 0
+    return isFirst ? this.fresh.some(step => !isDrawn(step)) : this.hasMore
+  }
+
   /** The plan with only the steps that came since the last time. Waits for one, or for the end of the text. */
   async take(): Promise<Plan> {
-    while (!this.hasMore && this.ended === 'no')
+    while (!this.isEnough && this.ended === 'no')
       await new Promise<void>(resolve => {
         this.wake = resolve
       })
     const { plan, fresh } = this
     if (!plan || (fresh.length === 0 && this.ended === 'failed')) throw this.problem
     this.taken += fresh.length
-    const open = plan.open ?? []
-    return { ...plan, steps: fresh, open: this.start === null ? [...open, LOST] : open }
+    const { start, isOver } = this
+    const open = start === null ? [...(plan.open ?? []), LOST] : (plan.open ?? [])
+    // Only a reading that goes on has to know where.
+    if (isOver) return { ...plan, steps: fresh, open }
+    const read = [...this.known, ...plan.steps.slice(start ?? 0, (start ?? 0) + this.taken)].map(markOf)
+    return { ...plan, steps: fresh, open, read }
   }
 }

@@ -20,7 +20,7 @@ const planOf = (steps: PlanStep[], questions: string[] = []): Plan => ({
 })
 
 /** A text that is read when the test says so. */
-function open(known?: PlanStep[]) {
+function open(known?: Plan['read']) {
   let write!: (plan: Plan) => void
   let end!: (plan: Plan) => void
   let fail!: (error: Error) => void
@@ -57,6 +57,17 @@ it('hands over each step once, and waits for the next one', async () => {
   expect(await take()).toBe('')
 })
 
+it('does not hand over messages alone at the start, because nothing can be built from them', async () => {
+  const hint = planStep({ id: 'm', action: 'message', label: 'Hint', name: 'Hint', source: 'Click New' })
+  const { take, write } = open()
+  write(planOf([hint]))
+  const first = take()
+  write(planOf([hint, STEPS[0]!]))
+  expect(await first).toBe('ma')
+  write(planOf([hint, STEPS[0]!, { ...hint, id: 'n', source: 'Click OK' }]))
+  expect(await take()).toBe('n')
+})
+
 it('gives what was read before it says that the reading failed', async () => {
   const { take, write, fail } = open()
   write(planOf(STEPS.slice(0, 1)))
@@ -77,6 +88,24 @@ it('goes on after the last known step when a text is read again, also where a li
     end(planOf(STEPS))
     expect(await take()).toBe(rest)
   }
+})
+
+it('goes on where it stopped, whatever became of the steps meanwhile', async () => {
+  const { reading, write } = open()
+  write(planOf(STEPS.slice(0, 2)))
+  const { read: first } = await reading.take()
+  write(planOf(STEPS.slice(0, 4)))
+  const { read } = await reading.take()
+  expect([first, read].map(marks => marks?.map(({ source }) => source.slice(6)))).toEqual([
+    ['New', 'Save and Exit'],
+    ['New', 'Save and Exit', 'OK', 'Save and Exit'],
+  ])
+  const again = open(read)
+  again.end(planOf(STEPS))
+  const { steps, read: rest } = await again.reading.take()
+  expect(steps.map(({ id }) => id)).toEqual(['e'])
+  // The text is read to its end, so nobody has to know any more.
+  expect(rest).toBeUndefined()
 })
 
 it('says so when the place where it stopped is not found again', async () => {

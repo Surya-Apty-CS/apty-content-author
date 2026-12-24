@@ -4,14 +4,7 @@ import type { Target } from '../app/screen.js'
 import { HandedBack } from '../core/control.js'
 import type { StepRecord } from '../core/ledger.js'
 import { isMadeUp, type PlanStep } from '../core/plan.js'
-import {
-  AuthoringError,
-  StoppedError,
-  ValueRefused,
-  type ElementInfo,
-  type Outcome,
-  type WatchedEvents,
-} from '../core/types.js'
+import { AuthoringError, StoppedError, ValueRefused, type ElementInfo, type Outcome } from '../core/types.js'
 import { poll } from '../core/wait.js'
 import { isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
@@ -163,26 +156,19 @@ export class RunState extends RunRecords {
   async leaveToPerson(step: PlanStep, target: Target, why: string): Promise<Work['events'] | 'left'> {
     const { app } = this.context
     let live = target
-    const wasUsed = (events: WatchedEvents) => events.mousedown + events.enterOrSpace > 0
     const isPressed = async (): Promise<boolean> => {
       const now = await app.renew(live)
-      const { frame, info } = live
-      try {
-        const events = await app.frames.call(frame, 'events', info.id)
-        // A new page in the same frame knows nothing of the control: the press has led there.
-        if (!events || wasUsed(events)) return true
-      } catch (error) {
-        if (isGone(error)) return true
-        if (error instanceof SilentFrame) return false
-        throw error
-      }
+      if (await this.pressOf(live)) return true
       // It can be away for a while, for example while the person looks something up. That alone is no press.
-      if (now && (now.info.id !== info.id || now.frame !== frame)) await app.watch((live = now))
+      if (now && (now.info.id !== live.info.id || now.frame !== live.frame)) await app.watch((live = now))
       return false
     }
-    live = await app.show(target)
-    await app.watch(live)
-    await app.mark([live])
+    const shown = await app.renew(target)
+    if (shown) {
+      live = await app.show(shown)
+      await app.watch(live)
+      await app.mark([live])
+    }
     const { option } = await this.askFor(
       {
         stepId: step.id,
@@ -206,8 +192,22 @@ export class RunState extends RunRecords {
     if (option === 'stop') throw new StoppedError()
     await app.clearPointer()
     if (option !== 'done') return 'left'
-    const events = await app.events(live)
-    return events && wasUsed(events) ? events : null
+    return (await this.pressOf(live))?.events ?? null
+  }
+
+  /**
+   * How a watched control was pressed, or null as long as it was not. Nothing is known of what it received when
+   * its page went with the press, also when another one was loaded in the same frame.
+   */
+  async pressOf({ frame, info }: Target): Promise<{ events: Work['events'] } | null> {
+    try {
+      const events = await this.context.app.frames.call(frame, 'events', info.id)
+      return !events || events.mousedown + events.enterOrSpace > 0 ? { events } : null
+    } catch (error) {
+      if (isGone(error)) return { events: null }
+      if (error instanceof SilentFrame) return null
+      throw error
+    }
   }
 
   /** Whether this is a plain "Save" that the settings let a person allow, and none was pressed yet. */

@@ -60,6 +60,9 @@ describe('consequenceOf', () => {
     expect(consequenceOf(info({ label: '', code: 'std-edit.new' }), ln)).toBe('none')
     expect(consequenceOf(info({ label: '???', code: 'std-file.save_and_print' }), ln)).toBe('final')
     expect(consequenceOf(info({ label: '???', code: 'std-file.saved' }), ln)).toBe('none')
+    // Not among the final ones, but nobody would call it harmless.
+    expect(consequenceOf(info({ label: '', code: 'form-order.close_and_save' }), ln)).toBe('unclear')
+    expect(consequenceOf(info({ label: 'Close', code: 'form-order.close_and_save' }), ln)).toBe('none')
   })
 
   it('takes a tree entry for a screen, and is not sure about pop-up menus, links and nameless buttons', () => {

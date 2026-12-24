@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { allowHost, chooseApplication, loadConfig, parseConfig, readJson } from '../../src/core/config.js'
-import { Ledger } from '../../src/core/ledger.js'
+import { Ledger, redact } from '../../src/core/ledger.js'
 import { cleanProcedure, procedureIn } from '../../src/core/procedure.js'
 import { outcomeOf } from '../../src/orchestrator/state.js'
 import { freshRecord } from '../../src/orchestrator/records.js'
@@ -122,17 +122,18 @@ describe('ledger', () => {
 
   it('hides a password that a text names, and leaves the words around it', () => {
     const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
-    for (const said of [
-      'Password: Ex4mple!',
-      'log on with password ex-4mple',
-      'Das Passwort lautet Ex4mple',
-    ]) {
-      const kept = ledger.hideSamples(said)
-      expect(kept).not.toMatch(/4mple/)
-      expect(kept).toContain('[hidden]')
-    }
+    for (const said of ['Password: Ex4mple!', "password ex-4m'ple", 'Passwort lautet "Ex4 ple"'])
+      expect(ledger.hideSamples(said)).toMatch(/\[hidden\]$/)
     for (const said of ['Enter the password in the field', 'Password required', 'Click "Reset password"'])
       expect(ledger.hideSamples(said)).toBe(said)
+  })
+
+  it('leaves nothing over where a sample and a secret overlap', () => {
+    expect(redact('password=Ex4mple Office', ['Ex4mple Office'])).toBe('password=[sample]')
+    expect(redact('at ?key=abc-Example-123', ['Example'])).toBe('at ?key=[hidden]')
+    expect(redact('Example Bikes, Bikes Ltd', ['Bikes Ltd', 'Example Bikes', 'Bikes'])).toBe(
+      '[sample], [sample]',
+    )
   })
 
   it('hides samples and secrets in what was said to the AI as well', () => {

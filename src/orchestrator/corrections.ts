@@ -78,13 +78,14 @@ export interface Progress {
   currentId: string | null
   /** How a new step looks unless something else is said. */
   style: Style
+  /** Every ID a step of this run ever had, also of steps that were taken out. */
+  used: ReadonlySet<string>
 }
 
-const freeId = (plan: Plan, prefix: string): string => {
-  for (let number = 1; ; number++) {
-    const id = `${prefix}${number}`
-    if (!plan.steps.some(step => step.id === id)) return id
-  }
+const freeId = (used: ReadonlySet<string>, prefix: string): string => {
+  let number = 1
+  while (used.has(`${prefix}${number}`)) number++
+  return `${prefix}${number}`
 }
 
 /** Puts a step into the plan. `prefix` keeps the IDs of steps from different origins apart. */
@@ -93,8 +94,9 @@ export function insertStep(
   step: PlanStep,
   at: number,
   prefix: string,
+  used: ReadonlySet<string>,
 ): { plan: Plan; id: string } {
-  const id = freeId(plan, prefix)
+  const id = freeId(used, prefix)
   let { name } = step
   for (let copy = 2; plan.steps.some(other => normalise(other.name) === normalise(name)); copy++)
     name = `${step.name.slice(0, 74)} (${copy})`
@@ -198,7 +200,7 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
       own: [],
       branch: null,
     }
-    const { plan: next, id } = insertStep(plan, step, at, 'p')
+    const { plan: next, id } = insertStep(plan, step, at, 'p', progress.used)
     const added = next.steps.find(other => other.id === id)!
     const valueMissing = reviewPlan(next, progress.procedure).some(
       ({ stepId, problem }) => stepId === id && problem.includes('needs a sample value'),
@@ -214,7 +216,7 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
     if (unsaid) return no(inOwnWords(unsaid.trim()))
     const at = afterStepId ? numberOf(afterStepId) : steps.length
     const step = { ...branchStep(plan, wayFrom(plan, target, rule)), source: said }
-    const { plan: next, id } = insertStep(plan, step, at, 'b')
+    const { plan: next, id } = insertStep(plan, step, at, 'b', progress.used)
     return checked(next, id, `New branch after step ${at}: ${step.text}`, { kind: 'plan-only' })
   }
 

@@ -1,4 +1,4 @@
-import type { Assistant } from '../ai/assistant.js'
+import type { Assistant, Choice } from '../ai/assistant.js'
 import type { AppDriver, Marked } from '../app/driver.js'
 import type { Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
@@ -41,16 +41,13 @@ export const place = ({ info }: Target): string =>
     .join(' ')
 
 /** Whether the AI may hear of it. What a list offers or shows as chosen are values, often the names of records. */
-const mayBeTold = ({ info }: Target): boolean => !info.isRecordData && info.labelSource !== CHOSEN_VALUE
+const mayBeTold = ({ info }: Target): boolean =>
+  !info.isRecordData && info.kind !== 'option' && info.labelSource !== CHOSEN_VALUE
 
 /** What else could carry out the action, for when the labels alone settle nothing. */
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {
   const others = wanted.filter(
-    item =>
-      !offered.includes(item) &&
-      (item.info.label || item.info.beside) &&
-      item.info.kind !== 'option' &&
-      fits(step.action, item.info),
+    item => !offered.includes(item) && (item.info.label || item.info.beside) && fits(step.action, item.info),
   )
   return [...offered, ...others].filter(mayBeTold).slice(0, MAX_CANDIDATES)
 }
@@ -82,6 +79,21 @@ export async function lookAhead(step: PlanStep, app: AppDriver, assistant: Assis
   // With nothing like it on this screen, the step belongs to another one.
   if (decision.kind !== 'unsure') return
   await askAbout(assistant, step, candidatesFor(step, items, decision.items), await nameOf(app))
+}
+
+/** An AI that is busy or away has no advice. That is no reason to end a run in which a person can answer. */
+function forgiving(assistant: Assistant, onTrouble: (message: string) => void): Assistant {
+  const none = (error: unknown): Choice => {
+    if (!(error instanceof AuthoringError)) throw error
+    onTrouble(error.message)
+    return { choice: null, reason: '' }
+  }
+  const { choose, wayTo } = assistant
+  return {
+    ...assistant,
+    choose: (...about) => choose(...about).catch(none),
+    ...(wayTo ? { wayTo: (...about) => wayTo(...about).catch(none) } : {}),
+  }
 }
 
 interface Advice {
@@ -150,8 +162,11 @@ const optionsFor = (
  * Finds the one element a step means, or what has to be opened to get to it, or lets a person say so.
  * Returns null when the step is skipped.
  */
-export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | WayThere | null> {
-  const { app } = deps
+export async function find(step: PlanStep, given: FinderDeps): Promise<Found | WayThere | null> {
+  const { app } = given
+  let trouble = ''
+  const assistant = given.assistant && forgiving(given.assistant, message => (trouble = message))
+  const deps = { ...given, assistant }
   let outdated = 0
   for (let attempt = 0; ; attempt++) {
     await app.settle()
@@ -171,7 +186,6 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
 
     let suggestion: Target | null = null
     let offered: Target[] = 'items' in decision ? decision.items : []
-    const { assistant } = deps
     if (decision.kind !== 'twins' && assistant) {
       const candidates = candidatesFor(step, wanted, offered)
       const before = await stateOf(app)
@@ -205,7 +219,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
     const question: HumanQuestion = {
       stepId: step.id,
       title: `Where is "${step.label}"?`,
-      detail: why,
+      detail: trouble ? `${why} The AI could not help: ${trouble}` : why,
       options: [
         ...options,
         { id: 'retry', label: 'Look again' },
@@ -213,6 +227,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
         { id: 'stop', label: 'Stop the run' },
       ],
     }
+    trouble = ''
     const answer = await deps.ask(question).finally(() => app.clearPointer())
     if (answer === 'stop') throw new StoppedError()
     if (answer === 'skip') return null
