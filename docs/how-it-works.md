@@ -4,7 +4,8 @@ The AI proposes, the code decides, and a person approves and publishes.
 
 ```mermaid
 flowchart LR
-  P[Procedure or wish] --> R[AI: plan] --> A{You approve}
+  P[Document or wish] --> R[AI: plan] --> A{You approve}
+  H[Your rules] --> R
   A --> O[Orchestrator]
   O --> F[Find the control]
   F --> G[Policy gate]
@@ -25,6 +26,7 @@ flowchart LR
 | `src/studio`       | Drives the Studio window. Every name it relies on is in `markers.ts`                             |
 | `src/profiles`     | What is special about each application, as data                                                  |
 | `src/policy`       | What may be pressed                                                                              |
+| `src/documents`    | Reads the text out of documents                                                                  |
 | `src/checker`      | The checks on selector, trigger and saved draft                                                  |
 | `src/ai`           | The providers and the questions asked of them                                                    |
 | `src/orchestrator` | The order of things, corrections, repairs, preview and resuming                                  |
@@ -50,6 +52,16 @@ will show, so it can grow on the way:
 
 Sample values come from you or the procedure. One that the AI made up is shown as a proposal and isn't used until you take it.
 
+## Your rules
+
+A rule is read by the AI once, when its words are new, and becomes a setting with the steps it is for: the kind of control, the
+action, one label, or the first or last step. Rules about wording go along when a plan is made. Every line is answered for: used, or not
+used and why. A line that asks for something forbidden is refused before the AI sees it.
+
+A setting is worked out in this order, and the later one wins: what Studio does by itself, `steps` in the settings, the
+rules for all steps, the rules for some steps, what was said about this very step. Until a control has been seen, its kind is a guess, so the
+rules are applied again when it has been found. The rules are part of the approved plan, so a run that is resumed keeps them.
+
 ## You and the tool share the application
 
 - Your click or key press counts as taking over. The tool knows its own presses by counting them, stops, and goes on only
@@ -59,7 +71,7 @@ Sample values come from you or the procedure. One that the AI made up is shown a
 - A preview that something else ended says nothing about a step, good or bad. It is played again.
 - While Studio waits for a pick, the page holds back a press that Studio does not take. If your click ends the picking,
   the tool's own click can't reach the application instead.
-- What you type is turned into one of a few kinds of change: wording, sample value, another control, another trigger, a
+- What you type is turned into one of a few kinds of change: wording, sample value, another control, a
   setting, a new step, a branch, a step less. Rules and content must be named in your own words. There is no kind for publishing, for switching off a check or for pressing a final button.
 
 ## Finding a control
@@ -75,7 +87,8 @@ if the labels support it too. What the application shows is passed to the AI as 
 3. **Only one**: it finds nothing else that is visible, in any frame
 4. **Right place**: the frame, shadow root and screen are right, and no frame is named by something that changes
 5. **Lasting**: it uses nothing that changes, such as counters, hover or animation classes, or positions
-6. **Trigger**: the event that moves the guide on was seen to happen
+6. **Trigger**: a click on a button, link, menu entry, tab or row moves the guide on, a field does with **Next**, and a
+   checkbox with its change. The event was seen to happen, or **Next** is used instead
 7. **Saved**: the server stored what was asked
 8. **Preview**: the step showed on the right element in a fresh session
 9. **Balloon**: nothing covers it. If something does, another side is chosen and saved
@@ -139,9 +152,11 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 - A workflow that this run did not make is never changed. Steps that somebody added to its draft in the meantime are only
   taken out after you say so.
 - The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
-  in a frame of a host that isn't listed, and a question about a missing control names that host. A frame without an address
+  in a frame of a host that nobody allowed. A person is asked about each new host of the application, once. A frame without an address
   counts to the page around it only if the browser lets that page reach into it.
-- The AI gets the procedure or wish, what you type, and the labels, kinds and sections of controls. It gets no field values,
+- What a reader of a document would not see is not read either: hidden words, rows, sheets and slides. You see the text
+  before it goes to the AI.
+- The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.

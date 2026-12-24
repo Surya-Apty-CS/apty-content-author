@@ -1,10 +1,11 @@
 # Apty content author
 
-Give it a written procedure, or one sentence that says what to show, and a test system. It builds the workflow in Apty
-Studio 5.x as a **draft** while you watch, checks every step, plays the draft back, and tells you which steps are ready
-and which need you. It never publishes.
+Upload a document that describes a task, or say in one sentence what to show. The tool does the clicks in your test
+system, builds the workflow in Apty Studio 5.x as a **draft** while you watch, sets up each step by the kind of control it
+finds, checks it, and plays the draft back. Then it tells you which steps are ready and which need you. It never publishes.
 
-> So far it has only run on copies made for the tests, not on the real Studio or a real LN.
+> This is a release candidate. `doctor --live` finds everything it needs in the real Studio 5.2.6 with a real Infor LN. A
+> whole workflow has been built on copies of the applications, and not yet on the real system.
 > See [what has been tested, and what has not](docs/tested.md).
 
 ## What you need
@@ -23,40 +24,37 @@ npm run build
 npm run author -- init
 ```
 
-Fill in `author.config.json`:
+`init` asks which AI you use, for the **name** of the environment variable that holds its key, for the address of the test
+system, and for the folder of the unpacked Studio extension. It checks each answer and writes `author.config.json`. Never
+type a key into it.
 
-| Setting                                | Meaning                                                                                                   |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `ai.provider`, `ai.model`              | Which AI to use. `npm run author -- models` lists the models it offers                                    |
-| `ai.apiKeyEnv`                         | The **name** of the environment variable that holds the key, never the key                                |
-| `studio.extensionPath`                 | Folder of the unpacked extension: the one with `manifest.json` in it                                      |
-| `studio.application`                   | The application's name, exactly as Studio shows it. If it is wrong, the tool lists the names Studio has   |
-| `application.startUrl`, `allowedHosts` | Where to start, and every host the application uses, also inside its frames. Nothing is done on any other |
-| `application.testSystem`               | Set to `true` yourself, to confirm this is a test system                                                  |
+The rest is asked when it is needed, and remembered:
+
+- **Which application in Studio it is.** You choose it from Studio's own list.
+- **Other addresses of the application.** Large applications such as Infor LN show their screens from a second address. You
+  are asked once whether it belongs to the test system. Nothing is done on an address you did not allow.
 
 All Infor applications are reached through one portal and share its address. The tool goes by the application's type in
 Apty (Infor LN, Infor M3 and so on) and by what is on the screen, and asks you to open the application if it is not there yet. So
 set the type in Apty Admin.
 
-These may be left out:
+You can change `author.config.json` by hand, too. These may be left out:
 
-| Setting                 | Default    | Meaning                                                                                                               |
-| ----------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
-| `application.allowSave` | `"never"`  | `"once"`: when the steps after a plain **Save** need it, you are asked whether it may be pressed, one time in the run |
-| `live.speed`            | `"normal"` | `"watch"` is slow enough to follow, `"fast"` does without the pointer's way. The checks are the same                  |
-| `live.pointer`          | `"page"`   | `"panel"` draws the pointer and the frames on the panel's picture only                                                |
-| `steps`                 | none       | How every step looks unless its plan says otherwise: `highlight`, `colour`, `side`, `scroll`, `offScreen`, `wait`     |
-| `live.picture`          | `true`     | Shows the application in the panel. The picture stays on your computer, is not saved, and never goes to the AI        |
+| Setting                    | Default              | Meaning                                                                                                                            |
+| -------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `application.allowSave`    | `"never"`            | `"once"`: when the steps after a plain **Save** need it, you are asked whether it may be pressed, one time in the run              |
+| `live.speed`               | `"normal"`           | `"watch"` is slow enough to follow, `"fast"` does without the pointer's way. The checks are the same                               |
+| `live.pointer`             | `"page"`             | `"panel"` draws the pointer and the frames on the panel's picture only                                                             |
+| `application.allowedHosts` | none                 | More addresses the tool may work on. `*.example.com` stands for all below example.com                                              |
+| `steps`                    | none                 | How every step looks where neither a rule nor the plan says anything: `highlight`, `colour`, `side`, `scroll`, `offScreen`, `wait` |
+| `rulesFile`                | `"author.rules.txt"` | Where your rules are kept. A team can share one file                                                                               |
+| `live.picture`             | `true`               | Shows the application in the panel. The picture stays on your computer, is not saved, and never goes to the AI                     |
 
 Behind a company proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1` so that the AI can be reached. This needs Node 22.21
 or newer.
 
-Then check it all. The second command opens Studio on your application, looks for everything the tool works with, and
-names what is missing. It saves nothing. Run it once for each new version of Studio.
-
-```bash
-npm run author -- doctor
-```
+Then check it all. This opens Studio on your application, looks for everything the tool works with, and names what is
+missing. It saves nothing. Run it once for each new version of Studio.
 
 ```bash
 npm run author -- doctor --live
@@ -64,21 +62,14 @@ npm run author -- doctor --live
 
 ## Build a workflow
 
-From a procedure:
-
 ```bash
-npm run author -- run procedure.docx
+npm run author -- run
 ```
 
-From a wish:
+A panel opens in your browser. Drop a document in it, or type what the workflow should show.
 
-```bash
-npm run author -- run --wish "Show how to create a business partner in LN"
-```
-
-Or without either, and you type or drop it in the panel.
-
-1. A panel opens in your browser. The AI makes a plan, one step per line.
+1. The panel shows the text of the document. Take out what does not belong to the task. The AI then makes a plan, one step
+   per line, and names the lines that no step covers.
 2. You read the plan, correct it, and approve it. Nothing happens in the application before that.
 3. A browser opens. Sign in to the application and to Studio when asked. Passwords are never read or stored. If your
    application belongs to another account, the tool waits while you switch Studio to it. Studio remembers that for the next run.
@@ -87,6 +78,25 @@ Or without either, and you type or drop it in the panel.
 5. It asks when it cannot be certain. Controls that look the same are framed and numbered on the page.
 6. For a wish, it shows you the list of steps it really found before it plays them back.
 7. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
+
+Without the panel's first page, it is `npm run author -- run document.docx` or
+`npm run author -- run --wish "Show how to create a business partner in LN"`.
+
+### Your rules
+
+Under **Your rules** you write what should count for every step, one rule per line, in your own words:
+
+```text
+Each step should have a highlight
+Buttons go on with the click, input fields with the Next button
+The balloon of an input field stands on the right
+The last step blinks
+Write short sentences and say "please"
+```
+
+The AI reads each rule once, and the panel shows what was understood and what cannot be a rule. After that, code applies them, so
+every step gets them, also those that are added on the way. They are kept for all later runs. What the document or you say
+about one step wins over them. Rules can't publish, press final buttons, switch off a check, or add and leave out steps.
 
 ### While it works
 
@@ -102,9 +112,16 @@ Corrections are written as you would say them: _use "Partner name" as the wordin
 Example Bikes_, _that is the wrong Settings, take the one in the menu_, _add a step that opens Addresses_, _leave this
 out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the workflow if the rule "User is new" holds_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to that is no.
 
-### Writing a procedure
+### The document
 
-It can be a Word, PDF, Markdown or text file, or pasted text. Save text files as UTF-8.
+| Kind         | Files                                                                           |
+| ------------ | ------------------------------------------------------------------------------- |
+| Text         | Word (`.docx`, `.docm`), PDF, OpenDocument, rich text, web page, Markdown, text |
+| Spreadsheet  | Excel (`.xlsx`, `.xlsm`), OpenDocument, CSV. One row is usually one step        |
+| Presentation | PowerPoint (`.pptx`), OpenDocument                                              |
+
+Pictures are not read. A scanned PDF has no text in it, so the tool says so and asks for the text. Save old `.doc`, `.xls`
+and `.ppt` files in the new format first. Hidden words, rows, sheets and slides are left out.
 
 A good procedure names each control as the screen shows it and gives a sample value for each field:
 
@@ -123,20 +140,21 @@ a menu that must be open first or a mandatory field. Values the AI makes up are 
 
 ### How a step looks and behaves
 
-Each step in the plan has a part **How it looks and behaves**. The procedure can say these things too, and you can change
-them while the run works.
+Each step in the plan has a part **How it looks and behaves**. Your rules and the document can say these things too, and
+you can change them while the run works.
 
-| Setting                                | Notes                                                                                  |
-| -------------------------------------- | -------------------------------------------------------------------------------------- |
-| Highlight and its colour               | Highlighted, blinking, or in focus with the rest of the screen dark                    |
-| Side and distance of the balloon       | Left to Apty unless you choose                                                         |
-| Scroll to the control                  | On, as in Studio                                                                       |
-| Show the balloon off the screen        | Off, as in Studio                                                                      |
-| Optional, and how long to wait for it  | In seconds                                                                             |
-| Entry point, and starting by itself    | By the name of a rule in Studio's library. Entry points go in after the preview        |
-| Extra buttons and links in the balloon | Open a workflow, video, link, image, document or layout that is in Studio, by its name |
-| Messages without a control             | At one of nine places on the screen                                                    |
-| Branches                               | While a rule holds, go to a later step, end the workflow, or go on in another workflow |
+| Setting                                | Notes                                                                                         |
+| -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| When the next step appears             | By the kind of control: with the click for buttons, links and menus, with **Next** for fields |
+| Highlight and its colour               | Highlighted, blinking, or in focus with the rest of the screen dark                           |
+| Side and distance of the balloon       | Left to Apty unless you choose                                                                |
+| Scroll to the control                  | On, as in Studio                                                                              |
+| Show the balloon off the screen        | Off, as in Studio                                                                             |
+| Optional, and how long to wait for it  | In seconds                                                                                    |
+| Entry point, and starting by itself    | By the name of a rule in Studio's library. Entry points go in after the preview               |
+| Extra buttons and links in the balloon | Open a workflow, video, link, image, document or layout that is in Studio, by its name        |
+| Messages without a control             | At one of nine places on the screen                                                           |
+| Branches                               | While a rule holds, go to a later step, end the workflow, or go on in another workflow        |
 
 Rules and content must be there already. The tool uses them by name and never makes or changes any. If one is missing, it
 asks you. Custom scripts are left out on purpose.

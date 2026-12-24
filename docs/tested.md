@@ -60,6 +60,15 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - All five, against a local server that answers in their form
 - An answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
 
+**Documents, rules and the setup**
+
+- Word with numbered lists and tables, Excel with dates, formulas and joined cells, PowerPoint, PDF, OpenDocument, rich text, CSV and
+  web pages; files made by LibreOffice and two other programs were read by hand as well, but none from Microsoft Office itself
+- Hidden words, rows, sheets and slides, files that unpack to far more than they seem, and files with the wrong ending
+- Rules for all steps, for a kind of control, for one label and for the last step, in a run from start to end; rules that
+  cannot be carried out, and rules that ask for something forbidden
+- The guided setup with wrong answers and a pasted key; choosing the application from Studio's list; allowing a second address
+
 **Files and the panel**
 
 - Damaged Word and PDF files, text in other encodings, broken settings and plan files, a run record that ends in half a line
@@ -108,8 +117,8 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 
 ## Not tested
 
-- **A whole run with the real server and a real LN.** Start here, with a short procedure that has no Save.
-- A real AI provider: how good its plans, choices and readings of corrections are, and how long they take. The tests use
+- **A whole run with the real server and a real LN**, from the document to the end of the preview. Start here, with a short procedure that has no Save.
+- A real AI provider: how good its plans, choices and readings of rules and corrections are, and how long they take. The tests use
   answers written for them.
 - The question about the application's own preset for balloons
 - **Settings, messages and branches with the real server.** `doctor --live` opens each of these forms, so run it before
@@ -120,25 +129,27 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 
 ## Seen on the real system
 
-With Studio 5.2.6 on a Mac: Studio opens in the tool's browser, the tool notices that the person has signed in, and it
-reads the list of applications. In a real LN, `doctor --live` recognised the application and its type, picked an element, and
-found 65 of 70 things before it ended early. What was missing has been corrected since, and not been run there again.
+With Studio 5.2.6 on a Mac and a real Infor LN, `doctor --live` recognised the application and its type and found **99 of 99**
+things, with every form opened and nothing saved. Studio opens in the tool's browser, the tool notices that the person has signed in, and it
+reads the list of applications.
+
+A first whole run ended before its first click, because LN shows its screens from a second address that the settings did not
+name. Since then the tool asks about such an address. That has not been run there again yet.
 
 ## The first real run
 
 Go on only when a point is fine.
 
-1. `doctor` is green.
-2. `doctor --live` names the right type for the application, such as `INFOR_LN`, and finds everything. If it names something, that version of Studio differs. Its names are in
+1. `doctor --live` names the right type for the application, such as `INFOR_LN`, and finds everything. If it names something, that version of Studio differs. Its names are in
    `src/studio/markers.ts`.
-3. `inspect` lists the LN menu and form with `ok`.
-4. Run a short procedure without Save, with `--speed watch`. Studio attaches to the application tab, and captured steps
+2. `inspect` lists the LN menu and form with `ok`.
+3. Run a short procedure without Save, with `--speed watch`. Studio attaches to the application tab, and captured steps
    appear in its list.
-5. In that procedure, give one step a blinking highlight and an extra button, and add a message and a branch. Compare
+4. In that procedure, give one step a blinking highlight and an extra button, and add a message and a branch. Compare
    each with what Studio shows.
-6. Click into the application in the middle of a step. The tool stops, and Studio's list holds no extra step.
-7. Type a correction to a step that is saved already, and look at it in Studio.
-8. Sign out and in again and resume. The report shows the same selectors.
-9. Check whether **New** in LN leaves an empty record behind. If so, end the test by closing without saving.
-10. `blockedPublishes` in `report.json` is 0, and Studio shows the workflow as a draft.
-11. Only then try a wish, and after that `allowSave: "once"`.
+5. Click into the application in the middle of a step. The tool stops, and Studio's list holds no extra step.
+6. Type a correction to a step that is saved already, and look at it in Studio.
+7. Sign out and in again and resume. The report shows the same selectors.
+8. Check whether **New** in LN leaves an empty record behind. If so, end the test by closing without saving.
+9. `blockedPublishes` in `report.json` is 0, and Studio shows the workflow as a draft.
+10. Only then try a wish, and after that `allowSave: "once"`.
