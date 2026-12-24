@@ -68,18 +68,23 @@ npm run author -- run
 
 A panel opens in your browser. Drop a document in it, or type what the workflow should show.
 
-1. The panel shows the text of the document. Take out what does not belong to the task. The AI then makes a plan, one step
-   per line, and names the lines that no step covers.
-2. The plan is drawn from start to end, as Studio draws a workflow. Choose a step to change it, press **+** to add a
-   message or a branch, and approve. What is still open is counted at the bottom, and **Show it** leads to it. Nothing
-   happens in the application before you approve.
-3. A browser opens. Sign in to the application and to Studio when asked. Passwords are never read or stored. If your
-   application belongs to another account, the tool waits while you switch Studio to it. Studio remembers that for the next run.
-4. The tool does each step once: finds the control, captures it in Studio, checks it, and goes on. The panel says what it
-   does and why, and a pointer and a frame show where.
+1. The panel shows the text of the document. Take out what does not belong to the task, and press **Build the workflow**.
+   That is your go-ahead: from here the tool clicks in your test system without asking you to approve a plan first.
+2. Studio opens on your application while the AI is still reading. Sign in to both when asked. Passwords are never read or
+   stored. If your application belongs to another account, the tool waits while you switch Studio to it. Studio remembers
+   that for the next run.
+3. The tool does each step once, as soon as it has been read: finds the control, captures it in Studio, sets it up by its
+   kind and your rules, checks it, and goes on. The panel says what it does and why, and a pointer and a frame show where.
+4. At a final button such as **Save and Exit** it is your turn. The tool captures the button and frames it, but never
+   presses it. Press it yourself, and the work goes on by itself.
 5. It asks when it cannot be certain. Controls that look the same are framed and numbered on the page.
-6. For a wish, it shows you the list of steps it really found before it plays them back.
-7. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
+6. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
+
+What the text leaves open does not hold the work up. Missing sample values are made up, a line such as "If there are more
+contacts" is passed over, and the report lists each of these under **What the text left open**.
+
+To look through the steps before anything is clicked, switch on **Show me the steps before the work begins**, or start with
+`--check`. The steps are then drawn as Studio draws a workflow, and you can change them, add a message or a branch, and approve.
 
 Without the panel's first page, it is `npm run author -- run document.docx` or
 `npm run author -- run --wish "Show how to create a business partner in LN"`.
@@ -134,16 +139,20 @@ A good procedure names each control as the screen shows it and gives a sample va
 4. Click Save.
 ```
 
-A branch ("if the partner exists…") is stopped in the plan. There you add a branch by the name of a rule that is in
-Studio already, or choose one path and take the line out.
+A button without a name is known by its field: "click the magnifying glass next to Address". A menu that is not named in
+the text, but has to be open first, gets a step of its own on the way. So does a mandatory field, after asking you.
 
-A wish is quicker to write, but its first plan is a guess. Steps that turn out to be missing are added on the way, such as
-a menu that must be open first or a mandatory field. Values the AI makes up are only used if you accept them.
+Where the text has no value, a made-up one is typed in. If the application does not take it, the field is left as it is,
+and the report says so. In fields that only take certain values, use the ones your test system knows.
+
+A branch ("if the partner exists…") is not followed. The workflow goes straight on, and the report names the line. To have
+one, type it while the tool works, with the name of a rule that is in Studio already.
+
+A wish is quicker to write, but its first plan is a guess, so it grows on the way.
 
 ### How a step looks and behaves
 
-Each step in the plan has a part **How it looks and behaves**. Your rules and the document can say these things too, and
-you can change them while the run works.
+Your rules and the document can say these things, and you can change them while the run works.
 
 | Setting                                | Notes                                                                                         |
 | -------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -177,9 +186,10 @@ These stay with you, in Studio:
 `report.html` and `report.json` hold no sample values. In the same folder, `procedure.txt` and `plan.json` hold what you
 gave as you wrote it, so leave those two out when you pass a run on.
 
-Final buttons (Save, Submit, Delete, Approve and the like) are captured but **not pressed**. The one exception is a
-plain Save with `allowSave: "once"` and your yes at that moment. The trigger of a button that wasn't pressed is reported
-as "not tested", so look at those steps in Studio.
+Final buttons (Save, Submit, Delete, Approve and the like) are captured but **not pressed** by the tool. If steps come after
+one, you are asked to press it, once while the steps are made and once more for the preview. The second press makes a second
+record. If you don't want that, choose **Go on without it**: the preview then ends there, and the report says which steps
+it did not reach. The one exception is a plain Save with `allowSave: "once"` and your yes at that moment.
 
 ## See what the tool can read
 

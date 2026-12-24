@@ -1,12 +1,12 @@
 # How it works
 
-The AI proposes, the code decides, and a person approves and publishes.
+The AI reads, the code decides, and a person presses what is final and publishes.
 
 ```mermaid
 flowchart LR
-  P[Document or wish] --> R[AI: plan] --> A{You approve}
+  P[Document or wish] --> R[AI: steps, one by one] --> E[Settle what is open]
   H[Your rules] --> R
-  A --> O[Orchestrator]
+  E --> O[Orchestrator]
   O --> F[Find the control]
   F --> G[Policy gate]
   G --> S[Capture in Studio]
@@ -41,6 +41,24 @@ itself and doesn't wait for a fixed time. The AI is asked only for the plan, for
 way to a control that isn't on the screen, and for the meaning of what you type. An answer about a screen that has
 changed in the meantime is thrown away.
 
+## Reading while clicking
+
+The AI writes the steps one after the other, and each one is used as soon as it is complete (`reading.ts`). Studio opens in
+the meantime, so the first click does not wait for the end of a long document. Code settles what a plan leaves open
+(`settle.ts`), and writes down each decision for the panel and the report:
+
+| What is open                                          | What happens                                         |
+| ----------------------------------------------------- | ---------------------------------------------------- |
+| No sample value                                       | The AI's made-up one is used, or "Example", or today |
+| A made-up value the application does not take         | The field is left as it is                           |
+| A question, or a line with a choice ("If there are…") | The workflow goes straight on                        |
+| A quote that is not exact                             | The step belongs to the line that is most like it    |
+| A step the text does not ask for                      | It is left out                                       |
+| Two steps with one name                               | The second one gets a number                         |
+
+Each part passes the same gate as a whole plan before any of it is carried out (`assertReady`). If the reading breaks off,
+the steps made so far are kept, and `resume` reads the text again and goes on after the last one it knows.
+
 ## A procedure or a wish
 
 Both become the same plan. A procedure is followed word for word. The first plan of a wish is a guess at what the screens
@@ -49,9 +67,7 @@ will show, so it can grow on the way:
 - If a control isn't on the screen, the tool may open a closed menu, tab or section that the plan or the AI names. The
   gate decides whether it may, and after three in a row it asks you.
 - An empty mandatory field that no step fills in is a question to you.
-- Before the preview you see the list of steps that came out of it, and can change it.
-
-Sample values come from you or the procedure. One that the AI made up is shown as a proposal and isn't used until you take it.
+- If you asked to see the steps first, you also see the list that came out of it before the preview, and can change it.
 
 ## Your rules
 
@@ -61,7 +77,7 @@ used and why. A line that asks for something forbidden is refused before the AI 
 
 A setting is worked out in this order, and the later one wins: what Studio does by itself, `steps` in the settings, the
 rules for all steps, the rules for some steps, what was said about this very step. Until a control has been seen, its kind is a guess, so the
-rules are applied again when it has been found. The rules are part of the approved plan, so a run that is resumed keeps them.
+rules are applied again when it has been found. The rules are part of the plan, so a run that is resumed keeps them.
 
 ## You and the tool share the application
 
@@ -70,6 +86,8 @@ rules are applied again when it has been found. The rules are part of the approv
 - Every action waits at one gate for the go-ahead, so pausing works in every phase. Only the few moments in which Studio
   would be left half-way, such as a save, are finished first.
 - A preview that something else ended says nothing about a step, good or bad. It is played again.
+- After a repair, the preview is played again only until the repaired step has proved itself, so that nobody has to press
+  the final buttons after it once more.
 - While Studio waits for a pick, the page holds back a press that Studio does not take. If your click ends the picking,
   the tool's own click can't reach the application instead.
 - What you type is turned into one of a few kinds of change: wording, sample value, another control, a
@@ -77,7 +95,8 @@ rules are applied again when it has been found. The rules are part of the approv
 
 ## Finding a control
 
-Labels decide first. One control with exactly the asked label, in the asked place, is used. Two equal ones are a question
+Labels decide first. One control with exactly the asked label, in the asked place, is used. A lookup button is known by the
+label of the field it stands beside, because its own name is missing or the same everywhere. Two equal ones are a question
 for you. When no label fits, the AI picks from the list of controls on the screen, and its pick is used without asking only
 if the labels support it too. What the application shows is passed to the AI as data, without the contents of fields or records.
 
@@ -149,6 +168,11 @@ asked for it. It asks for that in its own browser while the editor is open, and 
   something else is in its place, the press is held back. A frame created in that very instant can still take it, which is reported.
 - One exception, off by default: with `allowSave: "once"`, you can allow one press of a plain Save. The permission is for
   that button at that moment, is used up before the press, and stays used up when the run is resumed.
+- If steps come after a final button, the person is asked to press it. The tool watches the button, but `leaveToPerson` has
+  no way to press it. In that time, what the person does in the application is not taken for a take-over.
+- Without `--check`, nobody approves the steps beforehand. What protects the test system then is all of the above and below:
+  each step must be asked for by the text, final buttons are left to the person, doubtful ones are asked about, and
+  nothing is done outside of the allowed addresses.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
 - A workflow that this run did not make is never changed. Steps that somebody added to its draft in the meantime are only
   taken out after you say so.

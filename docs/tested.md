@@ -21,15 +21,22 @@ pick, and takes no other pick for a while in frames within frames of another sit
 
 **Building and checking**
 
-- From a procedure file to a report, and from a wish to a report, each with the built program and its panel
-- A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview
+- From a procedure file to a report, and from a wish to a report, each with the built program and its panel, without a press
+  in between and with a look at the steps first
+- Clicking the first steps while the rest of the text is still being read; a reading that breaks off, and the rest of it
+  when the run is resumed
+- A person pressing Save in the middle, in the first pass and in the preview; a person who does not want to press it
+- Made-up values, also one that the application refuses; lookup buttons known only by the field beside them; a record in a
+  list, named with and without saying that it is one
+- A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview if asked to
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
 - Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
-  draft; Ctrl+C in the middle of a run
+  draft
 - A step that cannot be carried out in the preview, which must not count as passed
+- A preview that is played again after a repair, only as far as it has to be
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
 - A page that is too busy to answer for a moment, and every menu of Studio, and the button of a rule, gone right before the press
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
@@ -41,6 +48,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
   entry points put in after the preview, also when a run is resumed; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
+- Ctrl+C and closing the terminal window in the middle of a run
 - Ctrl+C in `doctor --live` and `inspect`, asked or not; text pasted while nothing is asked is not taken for an answer
 
 **Working together**
@@ -82,19 +90,21 @@ pick, and takes no other pick for a while in frames within frames of another sit
 ## Tried on a build of the real Studio
 
 By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real Chromium, with a made-up server and the copies of
-the applications. Each run went from an empty Studio to the end of the preview, without a question unless the table says so, and nothing
-was published.
+the applications. Each run went from an empty Studio to the end of the preview, without a question unless the table says so, and nothing was published.
 
-| What                                                                                                                  | Result                                                   |
-| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `doctor --live` on the LN copy                                                                                        | 100 of 100 found                                         |
-| The built program from a Word file, a PDF and an Excel file: upload, rules, plan, 6 or 7 steps in the LN copy, report | All played, about 140 seconds each                       |
-| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named                       | All played, 113 seconds; the two questions came as meant |
-| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                                                 | All played, 140 seconds                                  |
-| 4 steps on a page without frames                                                                                      | All played, 45 seconds                                   |
-| A message, an extra button, colour, side, distance, a branch and an entry point                                       | Played both ways, 58 seconds                             |
+| What                                                                                                                                                                                                | Result                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doctor --live` on the LN copy                                                                                                                                                                      | 100 of 100 found                                                                                                                               |
+| The built program from a Word file, a PDF and an Excel file: upload, rules, plan, 6 or 7 steps in the LN copy, report                                                                               | All played, about 140 seconds each                                                                                                             |
+| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named                                                                                                     | All played, 113 seconds; the two questions came as meant                                                                                       |
+| The built program from a Word file of 19 lines, with a rule for highlights: 25 steps with lookups, lists, a closed menu and two times **Save and Exit** in the middle, pressed by a stand-in person | All ready, 430 seconds, no retry. The first click came after 14 seconds, while the text was still being read. Each **OK** was asked about once |
+| 13 steps in the LN copy, with a record of a list named in three ways, three runs at the same time                                                                                                   | All played, 224 to 244 seconds                                                                                                                 |
+| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                                                                                                                               | All played, 140 seconds                                                                                                                        |
+| 4 steps on a page without frames                                                                                                                                                                    | All played, 45 seconds                                                                                                                         |
+| A message, an extra button, colour, side, distance, a branch and an entry point                                                                                                                     | Played both ways, 58 seconds                                                                                                                   |
 
-In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN.
+In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN:
+in the long run, a step took 10 to 11 seconds, of which the tool itself needed about 8. In the preview it was 1 to 2 seconds.
 
 ## How fast it is on the copies
 
@@ -103,7 +113,7 @@ Measured one after another on a small computer, with no AI call in the steps. Th
 | What                                                 | Aim          | On the copies              |
 | ---------------------------------------------------- | ------------ | -------------------------- |
 | Noticing a change of the screen                      | 0.25 seconds | Within the aim, tested     |
-| First line in the panel after the approval           | 1 second     | At once                    |
+| First line in the panel after the start              | 1 second     | At once                    |
 | Pausing, or giving way to a person                   | 0.3 seconds  | Within the aim, tested     |
 | A step with a clear label, without saving, `normal`  | 5 seconds    | 1.1 to 3.6 seconds         |
 | A step with an AI answer                             | 10 seconds   | **Not measured**           |
