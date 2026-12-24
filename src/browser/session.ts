@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { chromium, type BrowserContext, type Page, type Worker } from 'playwright'
 import { AuthoringError } from '../core/types.js'
 import { poll } from '../core/wait.js'
@@ -35,6 +36,12 @@ export const isPublish = (method: string, url: string): boolean =>
 export async function startSession(options: BrowserOptions): Promise<Session> {
   if (options.extensionPath && !existsSync(options.extensionPath)) {
     throw new AuthoringError(`There is no Studio extension at ${options.extensionPath}.`)
+  }
+  if (options.extensionPath && !existsSync(join(options.extensionPath, 'manifest.json'))) {
+    throw new AuthoringError(
+      `The folder ${options.extensionPath} is not an unpacked extension.`,
+      'It has to hold a file "manifest.json". Unpack the ZIP file, or name the folder inside this one.',
+    )
   }
   mkdirSync(options.profileDir, { recursive: true })
   const extension = options.extensionPath

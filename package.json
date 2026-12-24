@@ -5,7 +5,7 @@
   "description": "Turns a written procedure into a checked draft workflow in Apty Studio 5.x",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "bin": {
     "apty-author": "dist/cli.js"
