@@ -32,7 +32,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - A step that cannot be carried out in the preview, which must not count as passed
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
-  too late for Studio
+  too late for Studio; a preview that Studio ends itself in the moment the tool wants to end it
 - Studio in a wide and in a narrow window
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
@@ -78,14 +78,16 @@ pick, and takes no other pick for a while in frames within frames of another sit
 ## Tried on a build of the real Studio
 
 By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real Chromium, with a made-up server and the copies of
-the applications. Each run went from an empty Studio to the end of the preview without a question, and nothing was published.
+the applications. Each run went from an empty Studio to the end of the preview, without a question unless the table says so, and nothing
+was published.
 
-| What                                                                            | Result                       |
-| ------------------------------------------------------------------------------- | ---------------------------- |
-| `doctor --live` on the LN copy                                                  | 100 of 100 found             |
-| 7 steps in the LN copy: portal, frame within a frame, menu tree, form           | All played, 134 seconds      |
-| 4 steps on a page without frames                                                | All played, 45 seconds       |
-| A message, an extra button, colour, side, distance, a branch and an entry point | Played both ways, 57 seconds |
+| What                                                                                            | Result                                                   |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `doctor --live` on the LN copy                                                                  | 100 of 100 found                                         |
+| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named | All played, 119 seconds; the two questions came as meant |
+| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                           | All played, 134 seconds                                  |
+| 4 steps on a page without frames                                                                | All played, 45 seconds                                   |
+| A message, an extra button, colour, side, distance, a branch and an entry point                 | Played both ways, 57 seconds                             |
 
 In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN.
 
