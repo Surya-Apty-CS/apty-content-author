@@ -89,7 +89,10 @@ export class StudioDriver extends Drawing {
       if ((await option.count()) === 0) {
         // The logo in front can be made of letters, too. The name is on the last line.
         const texts = await options.allInnerTexts()
-        listed = texts.map(text => squash(text.trim().split('\n').at(-1) ?? '')).filter(Boolean)
+        listed = texts
+          .map(text => squash(text.trim().split('\n').at(-1) ?? ''))
+          // The search box is among the options, with an invisible character for a text.
+          .filter(text => /[\p{L}\p{N}]/u.test(text))
         await this.popup.keyboard.press('Escape')
         return false
       }

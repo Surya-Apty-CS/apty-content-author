@@ -75,6 +75,13 @@ const choices = (names, action) =>
   el(
     'div',
     { role: 'listbox' },
+    // As in Studio, the search box counts as an option, and all its text is one invisible character.
+    el(
+      'div',
+      { role: 'option' },
+      el('span', {}, '\u200b'),
+      el('input', { placeholder: 'Search by name...' }),
+    ),
     ...names.map((name, index) =>
       el(
         'div',
