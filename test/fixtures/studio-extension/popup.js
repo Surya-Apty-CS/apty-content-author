@@ -16,7 +16,9 @@ const TILES = {
 
 let config
 let screen = 'home'
-let application = 'Choose'
+let account = 0
+let application = 'No applications'
+let loading = false
 let hostTab = null
 let connected = false
 let listing = []
@@ -62,41 +64,55 @@ const change = () => {
   dirty = true
 }
 
+const show = what => {
+  menu = what
+  draw()
+}
+/** The names of the applications in each account. */
+const accounts = () => config.accounts ?? [['Other application', config.application]]
+/** Each choice has to be confirmed. */
+const choices = (names, action) =>
+  el(
+    'div',
+    { role: 'listbox' },
+    ...names.map((name, index) =>
+      el('div', { role: 'option', onclick: () => show(action(index, name)) }, el('span', {}, name)),
+    ),
+  )
+
 const screens = {
-  signin: () => [
-    button('sign-in', 'Sign in', () => {
-      screen = 'home'
-      draw()
-    }),
-  ],
+  signin: () => [button('sign-in', 'Sign in', goHome)],
   home: () => [
     el(
       'button',
       {
         role: 'combobox',
         'aria-label': 'Application',
-        onclick: () => {
-          menu = 'apps'
-          draw()
-        },
+        // Whatever Studio opens on top hides the rest from assistive technology.
+        'aria-hidden': menu ? 'true' : null,
+        onclick: () => show('apps'),
       },
       application,
     ),
-    menu === 'apps'
-      ? el(
-          'div',
-          { role: 'listbox' },
-          ...['Other application', config.application].map(name =>
-            el('div', { role: 'option', onclick: () => chooseApp(name) }, el('span', {}, name)),
-          ),
+    menu === 'apps' ? choices(accounts()[account], (_, name) => () => chooseApp(name)) : null,
+    connected ? el('span', { 'data-qa': `${H}connection-status-connected` }, 'Connected') : null,
+    el('button', { 'aria-label': 'Account', onclick: () => show('accounts') }, 'JE'),
+    menu === 'accounts'
+      ? choices(
+          accounts().map((_, index) => `Account ${index + 1}`),
+          index => () => chooseAccount(index),
         )
       : null,
-    connected ? el('span', { 'data-qa': `${H}connection-status-connected` }, 'Connected') : null,
-    el(
-      'div',
-      { 'data-qa': `${H}content-type-grid` },
-      button(`${H}workflow-content-card`, 'Workflow', openList),
-    ),
+    typeof menu === 'function'
+      ? el('div', { role: 'dialog' }, 'Any unsaved changes will be lost.', button('switch', 'Switch', menu))
+      : null,
+    loading
+      ? null
+      : el(
+          'div',
+          { 'data-qa': `${H}content-type-grid` },
+          button(`${H}workflow-content-card`, 'Workflow', openList),
+        ),
   ],
   list: () => [
     button(`${F}back-button`, 'Back', () => {
@@ -319,13 +335,34 @@ const rows = () => {
   document.getElementById('rows').replaceChildren(...(found.length > 0 ? found : [none]))
 }
 
+/** Like Studio: it always has an application, starts with the first one, and opens the tab of each. */
+function goHome() {
+  screen = 'home'
+  return chooseApp(accounts()[account][0])
+}
+async function chooseAccount(index) {
+  account = index
+  application = 'No applications'
+  connected = false
+  loading = true
+  show(null)
+  await new Promise(resolve => setTimeout(resolve, 500))
+  await goHome()
+}
 async function chooseApp(name) {
   application = name
-  menu = null
+  connected = false
+  hostTab = null
+  loading = true
+  show(null)
+  const isWanted = name === config.application
+  // Another application has another page, and another host than a run may use.
+  const url = new URL(isWanted ? config.url : '/office?wait=1500', config.url)
+  if (!isWanted) url.hostname = 'other.localhost'
+  hostTab = (await chrome.tabs.create({ url: url.href })).id
+  if (isWanted && config.opensTwice) await chrome.tabs.create({ url: config.url, active: false })
+  loading = false
   draw()
-  if (name !== config.application) return
-  hostTab = (await chrome.tabs.create({ url: config.url })).id
-  if (config.opensTwice) await chrome.tabs.create({ url: config.url, active: false })
 }
 async function openList() {
   listing = await api('GET', '/workflow/content/items')
@@ -487,6 +524,7 @@ fetch(chrome.runtime.getURL('config.json'))
   .then(answer => answer.json())
   .then(found => {
     config = found
-    screen = config.signedOut ? 'signin' : 'home'
+    if (!config.signedOut) return goHome()
+    screen = 'signin'
     draw()
   })

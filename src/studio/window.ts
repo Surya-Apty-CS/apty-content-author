@@ -62,6 +62,7 @@ export class StudioWindow {
     what: string,
     ask: () => Promise<boolean>,
     timeout = this.timing.screen,
+    advice?: string,
   ): Promise<void> {
     const reached = await poll(
       async () => {
@@ -72,7 +73,7 @@ export class StudioWindow {
       },
       { timeout, interval: 150, signal: this.signal },
     )
-    if (!reached) throw new AuthoringError(`Studio did not get to this point: ${what}.`)
+    if (!reached) throw new AuthoringError(`Studio did not get to this point: ${what}.`, advice)
   }
 
   protected async click(marker: string, root?: Page | Locator): Promise<void> {

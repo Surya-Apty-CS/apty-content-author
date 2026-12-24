@@ -27,16 +27,28 @@ export type Shield = (press: () => Promise<void>) => Promise<void>
 /** Works Studio through its own screens. There is no publish function here, and there must never be one. */
 export class StudioDriver extends Drawing {
   /** Tabs from before Studio opened the application. */
-  private readonly earlier: ReadonlySet<Page>
+  private earlier: ReadonlySet<Page> = new Set()
 
   constructor(popup: Page, timing: StudioTiming, signal: AbortSignal, control?: RunControl) {
     super(popup, timing, signal, control)
-    this.earlier = new Set(
-      popup
-        .context()
-        .pages()
-        .filter(page => !/^https?:/.test(page.url())),
-    )
+    const isBlank = (page: Page) => !/^https?:/.test(page.url())
+    this.earlier = new Set(popup.context().pages().filter(isBlank))
+  }
+
+  /** Chrome has a tab at once, but Playwright only lists it when its page answers. This waits for the slow ones. */
+  private async listTabs(): Promise<Page[]> {
+    const pages = () => this.popup.context().pages()
+    const opened = await this.popup.evaluate(async () => (await chrome.tabs.query({})).length).catch(() => 0)
+    await poll(async () => pages().length >= opened, { timeout: this.timing.screen, signal: this.signal })
+    return pages()
+  }
+
+  /** Notes the tabs that are open, so that none of them passes for the next application's. Tells whether one is new. */
+  private async rememberTabs(): Promise<boolean> {
+    const open = await this.listTabs()
+    const hasNew = open.some(page => !this.earlier.has(page))
+    this.earlier = new Set(open)
+    return hasNew
   }
 
   isSignedIn(): Promise<boolean> {
@@ -48,31 +60,70 @@ export class StudioDriver extends Drawing {
     await this.until('signed in, with the home screen open', () => this.isSignedIn(), this.timing.signIn)
   }
 
-  async chooseApplication(name: string): Promise<void> {
-    const switcher = this.popup.getByRole('combobox', { name: 'Application', exact: true })
-    const current = async () => squash(await switcher.innerText({ timeout: 2_000 }).catch(() => ''))
-    await this.until('the application list is loaded', async () => {
-      const text = await current()
-      return text !== '' && text !== 'No applications'
-    })
-    if ((await current()) === name) return
-    await switcher.click({ timeout: this.timing.action })
-    const option = this.popup.getByRole('option').filter({ has: this.popup.getByText(name, { exact: true }) })
-    const found = await poll(async () => (await option.count()) > 0, { timeout: 5_000, signal: this.signal })
-    if (!found) {
-      await this.popup.keyboard.press('Escape')
-      throw new AuthoringError(
-        `Studio has no application named "${name}".`,
-        'Check the name in the settings.',
+  /**
+   * Studio lists the applications of one account at a time. When this one is not among them, `onMissing` is told, and a
+   * person gets the time to switch the account.
+   */
+  async chooseApplication(name: string, onMissing: () => void = () => undefined): Promise<void> {
+    const switcher = (includeHidden: boolean) =>
+      this.popup.getByRole('combobox', { name: 'Application', exact: true, includeHidden })
+    const current = async () =>
+      squash(
+        await switcher(true)
+          .innerText({ timeout: 2_000 })
+          .catch(() => ''),
       )
+    const isLoaded = (text: string) => text !== '' && text !== 'No applications'
+    /** An open menu or dialog hides the rest of Studio, so nothing is pressed while a person is using one. */
+    const isFree = async () => (await this.isSignedIn()) && (await switcher(false).count()) > 0
+
+    const select = async (): Promise<boolean> => {
+      await switcher(false).click({ timeout: this.timing.action })
+      const options = this.popup.getByRole('option')
+      await poll(async () => (await options.count()) > 0, { timeout: 5_000, signal: this.signal })
+      const option = options.filter({ has: this.popup.getByText(name, { exact: true }) })
+      if ((await option.count()) === 0) {
+        await this.popup.keyboard.press('Escape')
+        return false
+      }
+      await option.first().click({ timeout: this.timing.action })
+      const confirm = this.popup.getByRole('dialog').getByRole('button', { name: 'Switch', exact: true })
+      await this.until(`"${name}" is the chosen application`, async () => {
+        if (await confirm.isVisible().catch(() => false))
+          await confirm.click({ timeout: 2_000 }).catch(() => undefined)
+        // Studio shows its home screen again only after it has opened the application's tab.
+        return (await current()) === name && (await isFree())
+      })
+      return true
     }
-    await option.first().click({ timeout: this.timing.action })
-    const confirm = this.popup.getByRole('dialog').getByRole('button', { name: 'Switch', exact: true })
-    await this.until(`"${name}" is the chosen application`, async () => {
-      if (await confirm.isVisible().catch(() => false))
-        await confirm.click({ timeout: 2_000 }).catch(() => undefined)
-      return (await current()) === name && (await this.isSignedIn())
+
+    await poll(async () => isLoaded(await current()) && (await isFree()), {
+      timeout: this.timing.action,
+      signal: this.signal,
     })
+    for (;;) {
+      const before = await current()
+      if (before === name) return this.until(`"${name}" is open`, () => this.isSignedIn())
+      await this.rememberTabs()
+      if (isLoaded(before) && (await isFree()) && (await select())) return
+      onMissing()
+      let hasMoved = false
+      const hasSwitched = async () => {
+        const text = await current()
+        if (text !== name) {
+          // The tabs Studio has opened up to now belong to other applications. Such a tab also shows a switch to an
+          // account whose first application has the same name.
+          const hasNewTab = await this.rememberTabs()
+          hasMoved ||= hasNewTab || text !== before
+        }
+        return (hasMoved || text === name) && isLoaded(text) && (await isFree())
+      }
+      if (!(await poll(hasSwitched, { timeout: this.timing.signIn, signal: this.signal })))
+        throw new AuthoringError(
+          `Studio has no application named "${name}".`,
+          'Check the name in the settings, and the account in Studio.',
+        )
+    }
   }
 
   /**
@@ -85,32 +136,38 @@ export class StudioDriver extends Drawing {
     /** Asked before a second tab of the application is closed, because a person can have opened it. */
     mayClose: (page: Page) => Promise<boolean> = async () => true,
   ): Promise<Page> {
-    const tabs = () => {
-      const open = this.popup
+    const tabs = () =>
+      this.popup
         .context()
         .pages()
-        .filter(page => !page.isClosed() && page !== this.popup && /^https?:/.test(page.url()))
-      return open.toSorted((a, b) => Number(isApplication(b.url())) - Number(isApplication(a.url())))
-    }
+        .filter(page => !page.isClosed() && page !== this.popup)
     /** The first tab that is new is Studio's own, even when one that came later has loaded sooner. */
-    const first = () => {
-      const opened = this.popup
-        .context()
-        .pages()
-        .find(page => !page.isClosed() && page !== this.popup && !this.earlier.has(page))
-      return (opened ? tabs().find(page => page === opened) : tabs()[0]) ?? null
+    const first = async () => {
+      const opened = tabs().find(page => !this.earlier.has(page))
+      if (opened) return /^https?:/.test(opened.url()) ? opened : null
+      // Studio opens none when a tab shows the application already, and connects to that one.
+      if (!(await this.isShown(MARKERS.home.connected))) return null
+      return tabs().find(page => isApplication(page.url())) ?? null
     }
-    let found = await poll(async () => first(), { timeout: 8_000, signal: this.signal })
+    await this.listTabs()
+    let found = await poll(first, { timeout: 8_000, signal: this.signal })
     if (!found && (await this.isShown(MARKERS.home.launchHost))) {
       await this.click(MARKERS.home.launchHost)
-      found = await poll(async () => first(), { timeout: this.timing.screen, signal: this.signal })
+      found = await poll(first, { timeout: this.timing.screen, signal: this.signal })
     }
     if (!found) throw new AuthoringError('Studio did not open the application.')
     await ready(found)
     for (const extra of tabs())
       if (extra !== found && isApplication(extra.url()) && (await mayClose(extra))) await extra.close()
     this.host = found
-    await this.until('connected to the application', () => this.isShown(MARKERS.home.connected))
+    // Studio only connects to the tab in front, and signing in can have put another one there.
+    await this.bringToFront(found)
+    await this.until(
+      'connected to the application',
+      () => this.isShown(MARKERS.home.connected),
+      this.timing.screen,
+      'Check that the address saved for this application in Studio is the one you see in the browser.',
+    )
     return found
   }
 

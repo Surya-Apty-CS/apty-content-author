@@ -89,8 +89,12 @@ export async function startFixtureApps(): Promise<FixtureApps> {
         `<!doctype html><title>Changing</title><h1>Changing</h1><button id="${++visits > 2 ? 'beta' : 'alpha'}" name="go">Go on</button>`,
     }
     const page = pages[url.pathname]
-    response.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' })
-    response.end(page?.() ?? 'not found')
+    const answer = () => {
+      response.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' })
+      response.end(page?.() ?? 'not found')
+    }
+    // A real application takes a while to answer.
+    setTimeout(answer, Number(url.searchParams.get('wait') ?? 0))
   })
   await new Promise<void>(resolve => server.listen(0, resolve))
   const { port } = server.address() as AddressInfo

@@ -67,7 +67,12 @@ export async function connect<Driver extends StudioDriver>(
     human.tell('Sign in to Studio in its window. The run goes on by itself.')
   }
   await studio.waitForSignIn()
-  await studio.chooseApplication(config.studio.application)
+  const { application } = config.studio
+  await studio.chooseApplication(application, () =>
+    human.tell(
+      `Studio does not list "${application}" in this account. In the Studio window, press your initials at the top right and choose the right account under "Account". The run goes on by itself. If it is the name that is wrong, stop here and correct "studio.application" in the settings.`,
+    ),
+  )
   const page = await studio.adoptHost(
     url => hostAllowed(url, config.application.allowedHosts),
     tab => waitForApplication(tab, options),
