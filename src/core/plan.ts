@@ -103,7 +103,8 @@ export interface PlanProblem {
   stepId: string | null
   problem: string
   blocking: boolean
-  /** The line of the procedure that needs a branch. */
+  /** What a line of the procedure lacks, and the line itself. */
+  lacks?: 'branch' | 'step'
   line?: string
 }
 
@@ -112,10 +113,19 @@ export const isDrawn = ({ action }: Pick<PlanStep, 'action'>): boolean =>
   action === 'message' || action === 'branch'
 
 export const NEEDS_DATA: ReadonlySet<ActionKind> = new Set(['type', 'select', 'date', 'lookup'])
-const BRANCH = /^\s*(?:[-*•\d.)]+\s*)?(?:if|when|unless|otherwise|in case|depending on|else)\b/i
+const BRANCH = /^[-*•\d.)|\s]*(?:if|when|unless|otherwise|in case|depending on|else)\b/i
 const OPTIONAL_ONLY = /\b(?:optional(?:ly)?|if (?:needed|required|applicable|necessary))\b/i
 const NOT_A_STEP =
-  /^(?:note|tip|warning|caution|purpose|scope|prerequisite|procedure|steps?|result|overview)\b/i
+  /^#|^(?:note|tip|warning|caution|purpose|scope|prerequisite|procedure|steps?|result|overview)\b/i
+/** What the columns of a table with steps are called. */
+const COLUMN =
+  /^(?:#|no|nr|number|steps?|step (?:no|number|name)|screens?|pages?|menu(?: path)?|path|actions?|tasks?|activity|descriptions?|details?|instructions?|fields?(?: name)?|controls?|elements?|types?|values?|(?:sample |test |example )?(?:data|values?)|expected results?|results?|notes?|comments?|remarks?)?$/i
+
+/** The first row of a table, which names its columns. */
+function isHeader(line: string): boolean {
+  const cells = line.split('|').map(cell => cell.trim())
+  return cells.length > 1 && cells.every(cell => COLUMN.test(cell.replace(/[.:]$/, '')))
+}
 
 /** What is wrong with where a step says it comes from, or null. */
 function originProblem({ origin, source, reason }: PlanStep, wanted: string): string | null {
@@ -154,8 +164,12 @@ function procedureLines(procedure: string): string[] {
 /** What code can check about a plan without looking at the application. */
 export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
   const problems: PlanProblem[] = []
-  const add = (stepId: string | null, problem: string, blocking: boolean, line?: string) =>
-    problems.push({ stepId, problem, blocking, ...(line ? { line } : {}) })
+  const add = (
+    stepId: string | null,
+    problem: string,
+    blocking: boolean,
+    about: Pick<PlanProblem, 'lacks' | 'line'> = {},
+  ) => problems.push({ stepId, problem, blocking, ...about })
   const wanted = normalise(procedure)
 
   for (const question of plan.questions) add(null, question, true)
@@ -224,15 +238,16 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
           null,
           `The procedure branches: "${line}". Add a branch with a rule from Studio, or choose one path and take the line out.`,
           true,
-          line,
+          { lacks: 'branch', line },
         )
       continue
     }
     if (
       !NOT_A_STEP.test(line) &&
+      !isHeader(line) &&
       !covered.some(source => source && (text.includes(source) || source.includes(text)))
     ) {
-      add(null, `No step covers this line: "${line}"`, false)
+      add(null, `No step covers this line: "${line}"`, false, { lacks: 'step', line })
     }
   }
   return problems

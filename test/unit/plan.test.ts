@@ -36,7 +36,29 @@ describe('reviewPlan', () => {
 
   it('points out lines that no step covers', () => {
     expect(reviewPlan(plan([planStep()]), 'Click New\nEnter the name')).toMatchObject([
-      { problem: 'No step covers this line: "Enter the name"', blocking: false },
+      { problem: 'No step covers this line: "Enter the name"', blocking: false, lacks: 'step' },
+    ])
+  })
+
+  it('reads the rows of a table, and takes neither its header nor a title for a step', () => {
+    const table = [
+      '# Create supplier',
+      'No. | Screen | Action | Sample value | Expected result',
+      '1 | Suppliers | Click New | | An empty form opens',
+      '2 | Suppliers | Click Save',
+    ].join('\n')
+    expect(reviewPlan(plan([planStep()]), table)).toEqual([
+      {
+        stepId: null,
+        problem: 'No step covers this line: "2 | Suppliers | Click Save"',
+        blocking: false,
+        lacks: 'step',
+        line: '2 | Suppliers | Click Save',
+      },
+    ])
+    const branch = '3 | If the supplier exists, open it'
+    expect(reviewPlan(plan([planStep()]), `Click New\n${branch}`)).toMatchObject([
+      { blocking: true, lacks: 'branch', line: branch },
     ])
   })
 })

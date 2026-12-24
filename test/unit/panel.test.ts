@@ -215,13 +215,15 @@ describe('live panel', () => {
     expect((await waiting).text).toBe('1. Klicken Sie auf Übernehmen')
   })
 
-  it('reads a dropped file, and only the kinds it knows', async () => {
+  it('reads a dropped file, and says so when it cannot', async () => {
     panel = await startPanel()
     const data = Buffer.from('1. Click New\n2. Enter the name').toString('base64')
     expect(await (await post(panel, '/api/file', { name: 'steps.md', data })).json()).toEqual({
       text: '1. Click New\n2. Enter the name',
     })
-    expect((await post(panel, '/api/file', { name: 'steps.exe', data })).status).toBe(400)
+    const program = Buffer.from([0x4d, 0x5a, 0x90, 0]).toString('base64')
+    const refused = await post(panel, '/api/file', { name: 'steps.exe', data: program })
+    expect([refused.status, await refused.text()]).toEqual([400, expect.stringContaining('cannot be read')])
   })
 
   it('takes a wish in place of a procedure', async () => {

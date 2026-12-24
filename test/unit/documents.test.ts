@@ -1,0 +1,177 @@
+import { strToU8, zipSync } from 'fflate'
+import { describe, expect, it } from 'vitest'
+import { documentText } from '../../src/documents/index.js'
+
+const zip = (parts: Record<string, string>): Uint8Array =>
+  zipSync(Object.fromEntries(Object.entries(parts).map(([path, text]) => [path, strToU8(text)])))
+const read = (name: string, data: Uint8Array | string) =>
+  documentText(name, typeof data === 'string' ? strToU8(data) : data)
+
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+const PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships'
+const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+
+function word(body: string): Uint8Array {
+  return zip({
+    '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/numbering" Target="numbering.xml"/></Relationships>`,
+    'word/numbering.xml': `<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+    'word/document.xml': `<w:document ${W}><w:body>${body}</w:body></w:document>`,
+  })
+}
+const paragraph = (text: string, properties = '') =>
+  `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}<w:r><w:t>${text}</w:t></w:r></w:p>`
+const NUMBERED = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+const wordTable = (...rows: string[][]) =>
+  `<w:tbl>${rows.map(cells => `<w:tr>${cells.map(cell => `<w:tc>${paragraph(cell)}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`
+
+interface Sheet {
+  name: string
+  state?: string
+  rows: string
+  before?: string
+}
+function workbook(sheets: Sheet[], more: { strings?: string; properties?: string } = {}): Uint8Array {
+  const parts: Record<string, string> = {
+    'xl/workbook.xml': `<workbook xmlns:r="${OFFICE}"><workbookPr ${more.properties ?? ''}/><sheets>${sheets
+      .map(
+        ({ name, state }, at) =>
+          `<sheet name="${name}" sheetId="${at + 1}" ${state ? `state="${state}"` : ''} r:id="r${at}"/>`,
+      )
+      .join('')}</sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships>${sheets
+      .map((_, at) => `<Relationship Id="r${at}" Target="worksheets/sheet${at}.xml"/>`)
+      .join('')}</Relationships>`,
+    'xl/styles.xml': `<styleSheet><numFmts><numFmt numFmtId="200" formatCode="dd/mm/yyyy hh:mm"/><numFmt numFmtId="201" formatCode="&quot;days&quot; 0.00"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="200"/><xf numFmtId="201"/></cellXfs></styleSheet>`,
+    'xl/sharedStrings.xml': `<sst>${more.strings ?? ''}</sst>`,
+  }
+  for (const [at, { rows, before = '' }] of sheets.entries())
+    parts[`xl/worksheets/sheet${at}.xml`] = `<worksheet>${before}<sheetData>${rows}</sheetData></worksheet>`
+  return zip(parts)
+}
+const inline = (at: string, text: string) => `<c r="${at}" t="inlineStr"><is><t>${text}</t></is></c>`
+
+describe('Word', () => {
+  it('keeps the numbers of the steps, and a row of a table on one line', async () => {
+    const document = word(
+      paragraph('Only on the test system') +
+        paragraph('Open Common', NUMBERED) +
+        paragraph('Click New', NUMBERED) +
+        wordTable(['Step', 'Action', 'Value'], ['3', 'Enter the name', 'Example'], ['4', 'Save', '']),
+    )
+    expect((await read('steps.docx', document)).trim().split('\n')).toEqual([
+      'Only on the test system',
+      '1. Open Common',
+      '2. Click New',
+      'Step | Action | Value',
+      '3 | Enter the name | Example',
+      '4 | Save',
+    ])
+  })
+})
+
+describe('Excel', () => {
+  it('reads each sheet a person sees, with its name, and leaves out what is hidden', async () => {
+    const book = workbook(
+      [
+        {
+          name: 'Create supplier',
+          before: '<cols><col min="4" max="4" hidden="1"/></cols>',
+          rows: `<row r="1">${inline('B1', 'Action')}${inline('C1', 'Value')}${inline('D1', 'secret')}</row>
+            <row r="2" hidden="1">${inline('B2', 'hidden row')}</row>
+            <row r="4"><c r="B4" t="s"><v>0</v></c><c r="C4"><v>0.30000000000000004</v></c></row>`,
+        },
+        { name: 'Notes', state: 'hidden', rows: `<row>${inline('A1', 'hidden sheet')}</row>` },
+        { name: 'Empty', rows: '' },
+        { name: 'Second', rows: `<row>${inline('A1', 'Click Save')}</row>` },
+      ],
+      { strings: '<si><r><t>Enter </t></r><r><t>the rate</t></r><rPh><t>phonetic</t></rPh></si>' },
+    )
+    expect(await read('steps.xlsx', book)).toBe(
+      '# Create supplier\nAction | Value\nEnter the rate | 0.3\n\n# Second\nClick Save',
+    )
+  })
+
+  it('shows dates as dates, and a number with a unit as a number', async () => {
+    const rows = `<row r="1"><c r="A1" s="1"><v>46112</v></c><c r="B1" s="2"><v>46112.5</v></c><c r="C1" s="3"><v>46112</v></c><c r="D1" t="b"><v>1</v></c></row>`
+    expect(await read('a.xlsx', workbook([{ name: 'S', rows }]))).toBe(
+      '# S\n2026-03-31 | 2026-03-31 12:00 | 46112 | TRUE',
+    )
+    const old = workbook([{ name: 'S', rows: '<row><c s="1"><v>0</v></c></row>' }], {
+      properties: 'date1904="1"',
+    })
+    expect(await read('a.xlsx', old)).toBe('# S\n1904-01-01')
+  })
+})
+
+describe('other kinds', () => {
+  it('reads slides in the order they are shown in', async () => {
+    const slide = (text: string, more = '') =>
+      `<p:sld xmlns:p="p" xmlns:a="a" ${more}><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:sld>`
+    const deck = zip({
+      'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${OFFICE}"><p:sldIdLst><p:sldId id="1" r:id="b"/><p:sldId id="2" r:id="c"/><p:sldId id="3" r:id="a"/></p:sldIdLst></p:presentation>`,
+      'ppt/_rels/presentation.xml.rels':
+        '<Relationships><Relationship Id="a" Target="slides/slide1.xml"/><Relationship Id="b" Target="/ppt/slides/slide2.xml"/><Relationship Id="c" Target="slides/slide3.xml"/></Relationships>',
+      'ppt/slides/slide1.xml': slide('Click Save'),
+      'ppt/slides/slide2.xml': slide('Open Common'),
+      'ppt/slides/slide3.xml': slide('not shown', 'show="0"'),
+    })
+    expect(await read('a.pptx', deck)).toBe('# Slide 1\nOpen Common\n\n# Slide 3\nClick Save')
+  })
+
+  it('reads the files of LibreOffice, without sheets that are hidden', async () => {
+    const names = 'xmlns:office="o" xmlns:text="t" xmlns:table="b" xmlns:style="s"'
+    const text = zip({
+      mimetype: 'application/vnd.oasis.opendocument.text',
+      'content.xml': `<office:document-content ${names}><office:body><office:text><text:h text:outline-level="2">Create</text:h><text:list><text:list-item><text:p>Click <text:s text:c="2"/>New</text:p></text:list-item></text:list></office:text></office:body></office:document-content>`,
+    })
+    expect(await read('a.odt', text)).toBe('## Create\n- Click   New')
+    const row = (words: string) =>
+      `<table:table-row><table:table-cell><text:p>${words}</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16000"/></table:table-row>`
+    const sheet = zip({
+      mimetype: 'application/vnd.oasis.opendocument.spreadsheet',
+      'content.xml': `<office:document-content ${names}><style:style style:name="off"><style:table-properties table:display="false"/></style:style><office:body><office:spreadsheet><table:table table:name="One">${row('Click New')}</table:table><table:table table:name="Two" table:style-name="off">${row('hidden')}</table:table></office:spreadsheet></office:body></office:document-content>`,
+    })
+    expect(await read('a.ods', sheet)).toBe('# One\nClick New')
+  })
+
+  it('reads rich text with its letters, and nothing that is only for programs', async () => {
+    const rtf = String.raw`{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Helvetica;}}{\*\expandedcolortbl;;}\f0 1. Click \'dcbernehmen\
+2. Enter \u8222 ?Name\u8220 ?\par {\b Save} \{it\}}`
+    expect(await read('steps.rtf', rtf)).toBe('1. Click Übernehmen\n2. Enter „Name“\nSave {it}')
+  })
+
+  it('reads lists of values with either separator, and quotes with commas and line ends', async () => {
+    expect(await read('a.csv', 'Step;Action\r\n1;"Click New; then\nwait"\r\n;\r\n2;Say ""hi""')).toBe(
+      'Step | Action\n1 | Click New; then / wait\n2 | Say ""hi""',
+    )
+    expect(await read('a.csv', 'Step,Action\n1,"Click ""New"""')).toBe('Step | Action\n1 | Click "New"')
+  })
+
+  it('reads a web page as it is seen', async () => {
+    const page =
+      '<!doctype html><title>x</title><script>no()</script><h1>Create</h1><p hidden>secret</p><ol start="4"><li><p>Click New</p><ul><li>Wait</li></ul></li><li>Save</li></ol><p>a<br>b</p>'
+    expect((await read('page.txt', page)).trim()).toBe('# Create\n4. Click New\n  - Wait\n5. Save\na\nb')
+  })
+})
+
+describe('files that cannot be read', () => {
+  const office = Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1)
+  it.each([
+    ['old.xls', office, 'old version of Office'],
+    ['scan.png', Uint8Array.of(0x89, 0x50, 0x4e, 0x47), 'picture'],
+    ['steps.docx', strToU8('plain text'), 'cannot be opened'],
+    ['steps.pdf', strToU8('%PDF-broken'), 'cannot be opened'],
+    ['photos.zip', zip({ 'a.xml': '<a/>' }), 'no document'],
+    ['steps.xlsx', zip({ 'xl/workbook.xml': '<broken' }), 'cannot be opened'],
+    ['tool.exe', Uint8Array.of(0x4d, 0x5a, 0x90, 0x00), 'cannot be read'],
+  ])('says what is wrong with %s', async (name, data, message) => {
+    await expect(documentText(name, data)).rejects.toThrow(message)
+  })
+
+  it('goes by what is in a file, not by its name', async () => {
+    const book = workbook([{ name: 'S', rows: `<row>${inline('A1', 'Click New')}</row>` }])
+    expect(await read('steps.pdf', book)).toBe('# S\nClick New')
+  })
+})
