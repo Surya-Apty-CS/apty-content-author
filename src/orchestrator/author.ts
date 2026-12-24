@@ -1,4 +1,4 @@
-import type { Target } from '../app/driver.js'
+import type { Target } from '../app/screen.js'
 import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
 import { HandedBack } from '../core/control.js'
@@ -10,7 +10,8 @@ import { applyCorrections } from './apply.js'
 import { commit, insertDrawn } from './commit.js'
 import { insertStep, renamed } from './corrections.js'
 import { find, lookAhead, place, type Found, type WayThere } from './finder.js'
-import { CORRECTED, settingsOf, type RunState, type Work } from './state.js'
+import type { RunState } from './state.js'
+import { CORRECTED, settingsOf, type Work } from './records.js'
 
 /** Menus and tabs opened in a row without getting on with the plan. After that, a person has to say. */
 const MAX_OPENED = 3

@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { allowHost, chooseApplication, loadConfig, parseConfig, readJson } from '../../src/core/config.js'
 import { Ledger } from '../../src/core/ledger.js'
 import { cleanProcedure, procedureIn } from '../../src/core/procedure.js'
-import { freshRecord, outcomeOf } from '../../src/orchestrator/state.js'
+import { outcomeOf } from '../../src/orchestrator/state.js'
+import { freshRecord } from '../../src/orchestrator/records.js'
 import { planStep } from './make.js'
 
 const settings = (application: Record<string, unknown> = {}) => ({

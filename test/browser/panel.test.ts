@@ -5,7 +5,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { openRules } from '../../src/orchestrator/house-rules.js'
 import { startPanel } from '../../src/panel/server.js'
-import { freshRecord } from '../../src/orchestrator/state.js'
+import { freshRecord } from '../../src/orchestrator/records.js'
 import { planStep } from '../unit/make.js'
 
 const chooseStep = (page: Page, number: number) =>

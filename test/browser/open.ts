@@ -1,5 +1,6 @@
 import { chromium, type Browser } from 'playwright'
-import { AppDriver, DEFAULT_TIMING, type Target } from '../../src/app/driver.js'
+import { AppDriver } from '../../src/app/driver.js'
+import { DEFAULT_TIMING, type Target } from '../../src/app/screen.js'
 
 export const launch = (): Promise<Browser> => chromium.launch()
 

@@ -1,6 +1,7 @@
 import type { Page } from 'playwright'
 import { remembering, type Assistant } from '../ai/assistant.js'
-import { AppDriver, DEFAULT_TIMING } from '../app/driver.js'
+import { AppDriver } from '../app/driver.js'
+import { DEFAULT_TIMING } from '../app/screen.js'
 import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
@@ -18,7 +19,8 @@ import { addEntryRules } from './commit.js'
 import { previewAll } from './preview.js'
 import { catchUp } from './resume.js'
 import { productOf, StartScreen } from './start.js'
-import { firstLine, outcomeOf, RunState, type RunListener } from './state.js'
+import { firstLine, outcomeOf, RunState } from './state.js'
+import type { RunListener } from './records.js'
 
 export interface RunOptions {
   config: Config

@@ -1,5 +1,6 @@
 import type { Page } from 'playwright'
-import { AppDriver, DEFAULT_TIMING, type Target } from '../app/driver.js'
+import { AppDriver } from '../app/driver.js'
+import { DEFAULT_TIMING, type Target } from '../app/screen.js'
 import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
 import { RunControl } from '../core/control.js'

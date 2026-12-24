@@ -1,11 +1,12 @@
-import type { Target } from '../app/driver.js'
+import type { Target } from '../app/screen.js'
 import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
 import { isDrawn, type Plan, type PlanStep } from '../core/plan.js'
 import { AuthoringError } from '../core/types.js'
 import { commit, savedCheck } from './commit.js'
 import { revise, type Effect, type Pending } from './corrections.js'
-import { settingsOf, type RunState, type Work } from './state.js'
+import type { RunState } from './state.js'
+import { settingsOf, type Work } from './records.js'
 import { decide, rank } from './target.js'
 
 /**

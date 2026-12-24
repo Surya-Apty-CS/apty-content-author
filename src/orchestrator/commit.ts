@@ -13,7 +13,8 @@ import { getProfile } from '../profiles/index.js'
 import type { BranchWay } from '../studio/drawing.js'
 import type { StoredStep, StoredWorkflow } from '../studio/stored.js'
 import { NotInStudio } from '../studio/window.js'
-import { settingsOf, type RunState, type Work } from './state.js'
+import type { RunState } from './state.js'
+import { settingsOf, type Work } from './records.js'
 
 const ROUNDS = 3
 

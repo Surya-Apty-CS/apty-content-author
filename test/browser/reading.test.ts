@@ -1,6 +1,7 @@
 import type { Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { AppDriver, Target } from '../../src/app/driver.js'
+import type { AppDriver } from '../../src/app/driver.js'
+import type { Target } from '../../src/app/screen.js'
 import { SilentFrame } from '../../src/app/frames.js'
 import { lastingProblems } from '../../src/checker/selection.js'
 import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'

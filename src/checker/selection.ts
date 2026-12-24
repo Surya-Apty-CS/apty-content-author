@@ -1,4 +1,5 @@
-import type { AppDriver, StoredLookup, Target } from '../app/driver.js'
+import type { AppDriver } from '../app/driver.js'
+import type { StoredLookup, Target } from '../app/screen.js'
 import type { CheckResult, SelectorProblem, StoredSelection } from '../core/types.js'
 import { isPassingFrame } from '../page/selectors.js'
 import { getProfile, type ProfileOverrides } from '../profiles/index.js'

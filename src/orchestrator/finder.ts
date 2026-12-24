@@ -1,5 +1,6 @@
 import type { Assistant } from '../ai/assistant.js'
-import type { AppDriver, Marked, Target } from '../app/driver.js'
+import type { AppDriver, Marked } from '../app/driver.js'
+import type { Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
 import { AuthoringError, StoppedError, type ElementInfo } from '../core/types.js'

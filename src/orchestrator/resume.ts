@@ -3,7 +3,8 @@ import type { StepRecord } from '../core/ledger.js'
 import { isDrawn, type PlanStep } from '../core/plan.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import type { StoredStep } from '../studio/stored.js'
-import { freshRecord, settingsOf, type RunState, type Work } from './state.js'
+import type { RunState } from './state.js'
+import { freshRecord, settingsOf, type Work } from './records.js'
 import { sameControl } from './target.js'
 
 /** A step as Studio has to have it. Without a name, the step was being changed when the run was stopped. */

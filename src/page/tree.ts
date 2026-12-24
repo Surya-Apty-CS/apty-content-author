@@ -168,3 +168,14 @@ export function visibleText(element: Element, { skip, limit = 400 }: TextOptions
   read(element)
   return parts.join('').replace(/\s+/g, ' ').trim().slice(0, limit)
 }
+
+/** What is at this point of the window, inside every component around it. */
+export function deepestAt(x: number, y: number): Element | null {
+  let found = document.elementFromPoint(x, y)
+  for (;;) {
+    const shadow = found ? shadowOf(found) : null
+    const inner: Element | null = shadow ? shadow.elementFromPoint(x, y) : null
+    if (!inner || inner === found) return found
+    found = inner
+  }
+}

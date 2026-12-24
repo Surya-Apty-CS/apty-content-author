@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Target } from '../../src/app/driver.js'
+import type { Target } from '../../src/app/screen.js'
 import type { LedgerEvent } from '../../src/core/ledger.js'
 import { AuthoringError, StoppedError, type ElementInfo } from '../../src/core/types.js'
 import type { HumanQuestion } from '../../src/orchestrator/human.js'
-import { freshRecord, RunState, type RunContext } from '../../src/orchestrator/state.js'
+import { RunState } from '../../src/orchestrator/state.js'
+import { freshRecord, type RunContext } from '../../src/orchestrator/records.js'
 import { sameControl } from '../../src/orchestrator/target.js'
 import { info, planStep } from './make.js'
 
