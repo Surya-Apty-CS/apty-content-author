@@ -52,7 +52,7 @@ export function judge({
   if (!hostAllowed(frameUrl, allowedHosts)) {
     return {
       kind: 'refuse',
-      reason: `"${info.label}" is in a part of the page that comes from ${hostOf(frameUrl) || 'nowhere'}. If that belongs to the application, add it to "application.allowedHosts".`,
+      reason: `"${info.label}" is in a part of the page that comes from ${hostOf(frameUrl) || 'an unknown address'}. If that belongs to the application, add it to "application.allowedHosts".`,
     }
   }
   if (info.type === 'password') return { kind: 'refuse', reason: 'This tool never fills in passwords.' }

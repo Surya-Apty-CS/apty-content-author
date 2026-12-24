@@ -4,6 +4,8 @@ import type { Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppDriver } from '../../src/app/driver.js'
 import type { ElementInfo } from '../../src/core/types.js'
+import { frameUrl } from '../../src/app/frames.js'
+import { hostOf } from '../../src/policy/gate.js'
 import { launch, named, open } from './open.js'
 
 let browser: Browser
@@ -142,4 +144,46 @@ describe('large pages', () => {
     const [small, large] = [await open(browser, of(700)), await open(browser, of(2_800))]
     expect((await time(large)) / (await time(small))).toBeLessThan(9)
   })
+})
+
+it('knows who controls a frame that has no address of its own', async () => {
+  const elsewhere = (body: string) => page(body).replace('127.0.0.1', 'localhost')
+  const moved = elsewhere(`<script>
+    location.href = URL.createObjectURL(new Blob(['<button>B</button>'], { type: 'text/html' }))</script>`)
+  const emptied = elsewhere(`<script>location.href = 'about:blank'</script>`)
+  const app = await open(
+    browser,
+    page(`<iframe name="plain" src="${elsewhere('<button>A</button>')}"></iframe>
+      <iframe name="moved" src="${moved}"></iframe><iframe name="emptied" src="${emptied}"></iframe>
+      <iframe name="data" src="data:text/html,<button>C</button>"></iframe>
+      <iframe name="written"></iframe><iframe name="srcdoc" srcdoc="<button>D</button>"></iframe>
+      <script>frames.written.document.body.innerHTML = '<button>E</button>'</script>`),
+  )
+  const from = async (name: string) => {
+    const frame = app.page.frame({ name })!
+    return hostOf(frameUrl(frame, (await app.frames.call(frame, 'identity')).origin)).split(':')[0]
+  }
+  await expect.poll(() => app.page.frame({ name: 'moved' })!.url()).toMatch(/^blob:/)
+  await expect.poll(() => app.page.frame({ name: 'emptied' })!.url()).toBe('about:blank')
+  expect(await from('plain')).toBe('localhost')
+  expect(await from('moved')).toBe('localhost')
+  expect(await from('emptied')).toBe('localhost')
+  expect(await from('data')).toBe('')
+  expect(await from('written')).toBe('127.0.0.1')
+  expect(await from('srcdoc')).toBe('127.0.0.1')
+})
+
+it('takes the button below a ServiceNow form for the same as the one above it', async () => {
+  const app = await open(
+    browser,
+    page(`<now-root></now-root><button id="sysverb_update">Keep</button>
+      <button id="sysverb_update_bottom">Keep it</button>
+      <button id="sysverb_insert_and_stay_bottom">Keep a copy</button>`),
+  )
+  const found = (await app.inventory()).map(({ info }) => [info.code, info.consequence])
+  expect(found).toEqual([
+    ['sysverb_update', 'final'],
+    ['sysverb_update', 'final'],
+    ['sysverb_insert_and_stay', 'final'],
+  ])
 })

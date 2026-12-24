@@ -331,13 +331,13 @@ export class RunState {
 
   private async judged(step: PlanStep, target: Target, saveAllowed = false): Promise<Verdict> {
     const { app, config } = this.context
-    const { profileId } = await app.frames.call(target.frame, 'identity')
+    const { profileId, origin } = await app.frames.call(target.frame, 'identity')
     const verdict = judge({
       step,
       info: target.info,
       profile: getProfile(profileId, config.profiles),
       pageUrl: app.page.url(),
-      frameUrl: frameUrl(target.frame),
+      frameUrl: frameUrl(target.frame, origin),
       allowedHosts: config.application.allowedHosts,
       saveAllowed,
     })

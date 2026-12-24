@@ -16,6 +16,8 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
     ...(apiKey ? { apiKey } : {}),
     // Said here, so that a variable of the environment cannot send the procedure elsewhere.
     baseURL: baseUrl ?? 'https://api.anthropic.com',
+    // Neither the key nor the procedure must follow to another place.
+    fetchOptions: { redirect: 'error' },
   })
   const explain = (error: unknown): unknown => {
     if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {

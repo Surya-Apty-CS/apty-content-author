@@ -57,11 +57,17 @@ async function inTime<T>(work: Promise<T>, patience = PATIENCE): Promise<T> {
   }
 }
 
-/** The address a frame's content comes from. Frames that were filled by script belong to the page around them. */
-export function frameUrl(frame: Frame): string {
-  let current: Frame | null = frame
-  while (current?.parentFrame() && !/^https?:/.test(current.url())) current = current.parentFrame()
-  return (current ?? frame).url()
+/**
+ * The address a frame's content comes from. An empty frame has none, and is controlled by whoever emptied it. Only the
+ * frame itself knows who that is: its `origin`. Where that is not given, it counts to the page around it.
+ */
+export function frameUrl(frame: Frame, origin?: string): string {
+  const url = frame.url()
+  if (url.startsWith('blob:')) return new URL(url).origin
+  const isEmpty = url === '' || /^about:blank\b/.test(url)
+  if (isEmpty && origin !== undefined) return origin
+  const parent = frame.parentFrame()
+  return parent && (isEmpty || url === 'about:srcdoc') ? frameUrl(parent) : url
 }
 
 /** A frame as a person would name it, for reports. Addresses are left out because they hold session IDs. */

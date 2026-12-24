@@ -85,7 +85,7 @@ export interface Pulse {
 export interface PageAgent {
   configure(settings: Settings): void
   /** Which application and screen this is. Reads none of the controls, unlike `summary`. */
-  identity(): Pick<FrameSummary, 'profileId' | 'screenToken'>
+  identity(): Pick<FrameSummary, 'profileId' | 'screenToken'> & { origin: string }
   summary(): FrameSummary
   inventory(): ElementInfo[]
   describe(id: number): ElementInfo | null
@@ -428,7 +428,7 @@ function createAgent(): PageAgent {
 
     identity() {
       const current = profile()
-      return { profileId: current.id, screenToken: screenTokenOf(current) }
+      return { profileId: current.id, screenToken: screenTokenOf(current), origin: self.origin }
     },
 
     summary: inOneGo(() => {

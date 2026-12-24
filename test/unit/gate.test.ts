@@ -37,7 +37,8 @@ describe('consequenceOf', () => {
   it('knows the buttons of ServiceNow that store a record, and settings cannot make it forget them', () => {
     const update = info({ label: 'Update', code: 'sysverb_update' })
     expect(consequenceOf(update, getProfile('servicenow'))).toBe('final')
-    const changed = getProfile('servicenow', { servicenow: { finalCodes: ['sysverb_close'] } })
+    const changed = getProfile('servicenow', { servicenow: { finalCodes: ['SysVerb_Close'], codes: [] } })
+    expect(changed.codes).toEqual(getProfile('servicenow').codes)
     expect(consequenceOf(update, changed)).toBe('final')
     expect(consequenceOf(info({ label: 'Close', code: 'sysverb_close' }), changed)).toBe('final')
   })

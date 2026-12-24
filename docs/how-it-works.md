@@ -132,7 +132,8 @@ What starts by itself isn't tested either, because the preview is started by han
   in a frame of a host that isn't listed, and a question about a missing control names that host.
 - The AI gets the procedure or wish, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
-- The key goes only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along to another one.
+- The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
+  to another one.
 - The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`
   and `plan.json` hold your text as you wrote it.
 
@@ -159,4 +160,5 @@ it from afar, and a shared store for runs and keys.
 
 Profiles are data. Change one without touching code under `profiles` in the settings, by its name: `infor-ln`,
 `infor-m3`, `infor-csi`, `infor-onramp`, `infor-fsm`, `infor-hrt`, `infor-csd`, `infor-portal`, `athena`, `salesforce`,
-`workday`, `dynamics-365`, `servicenow`, `oracle-fusion`, or `generic`. See `src/profiles/types.ts` for what each entry means.
+`workday`, `dynamics-365`, `servicenow`, `oracle-fusion`, or `generic`. Settings can add to `finalCodes` and
+`codes`, which say what is never pressed, but can't take anything away from them. See `src/profiles/types.ts` for what each entry means.

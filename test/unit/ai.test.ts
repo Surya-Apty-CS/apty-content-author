@@ -148,22 +148,25 @@ describe('the way to a provider', () => {
     )
   })
 
-  it('does not take a key along to another place', async () => {
-    const elsewhere = await serve([{ body: {} }])
-    const first = server!
-    const redirecting = createServer((_, response) =>
-      response.writeHead(307, { location: elsewhere.url }).end(),
-    )
-    await new Promise<void>(resolve => redirecting.listen(0, resolve))
-    try {
-      const url = `http://localhost:${(redirecting.address() as AddressInfo).port}`
-      await expect(assistantFor('gemini', url).choose()).rejects.toThrow('cannot be reached')
-      expect(elsewhere.seen).toEqual([])
-    } finally {
-      redirecting.close()
-      first.closeAllConnections()
-    }
-  })
+  it.each(['gemini', 'anthropic'] as const)(
+    'does not take a key along to another place: %s',
+    async provider => {
+      const elsewhere = await serve([{ body: {} }])
+      const first = server!
+      const redirecting = createServer((_, response) =>
+        response.writeHead(307, { location: elsewhere.url }).end(),
+      )
+      await new Promise<void>(resolve => redirecting.listen(0, resolve))
+      try {
+        const url = `http://localhost:${(redirecting.address() as AddressInfo).port}`
+        await expect(assistantFor(provider, url).choose()).rejects.toThrow('cannot be reached')
+        expect(elsewhere.seen).toEqual([])
+      } finally {
+        redirecting.close()
+        first.closeAllConnections()
+      }
+    },
+  )
 
   it('stops at once while it waits for another try', async () => {
     const { url } = await serve([{ status: 503, body: {} }])

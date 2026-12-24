@@ -100,7 +100,10 @@ export const serviceNow = profile({
   busy: ['now-loader', '.loading-indicator'],
   overlays: ['now-modal[opened]', '.modal.in'],
   recordRows: ['tr.list_row', '.list2_body tr'],
-  codes: [{ match: '[id^="sysverb_"]', attribute: 'id', pattern: '^(sysverb_[a-z_]+)' }],
+  // The same buttons are repeated below the form, with an ending of their own.
+  codes: [
+    { match: '[id^="sysverb_"]', attribute: 'id', pattern: '^(sysverb_[a-z_]+?)(?:_bottom)?(?![a-z_])' },
+  ],
   finalCodes: [
     'sysverb_insert',
     'sysverb_insert_and_stay',
