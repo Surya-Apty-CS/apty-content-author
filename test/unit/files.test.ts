@@ -122,7 +122,13 @@ describe('ledger', () => {
 
   it('hides a password that a text names, and leaves the words around it', () => {
     const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
-    for (const said of ['Password: Ex4mple!', "password ex-4m'ple", 'Passwort lautet "Ex4 ple"'])
+    for (const said of [
+      'Password: Ex4mple!',
+      "password ex-4m'ple",
+      'Passwort lautet "Ex4 ple"',
+      'password "Ex4mple',
+      `password "Ex4mple'`,
+    ])
       expect(ledger.hideSamples(said)).toMatch(/\[hidden\]$/)
     for (const said of ['Enter the password in the field', 'Password required', 'Click "Reset password"'])
       expect(ledger.hideSamples(said)).toBe(said)

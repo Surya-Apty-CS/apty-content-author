@@ -63,6 +63,10 @@ describe('consequenceOf', () => {
     // Not among the final ones, but nobody would call it harmless.
     expect(consequenceOf(info({ label: '', code: 'form-order.close_and_save' }), ln)).toBe('unclear')
     expect(consequenceOf(info({ label: 'Close', code: 'form-order.close_and_save' }), ln)).toBe('none')
+    // A name from beside it can only make it worse.
+    const beside = { labelSource: 'nearby text' as const, code: 'form-order.apply' }
+    expect(consequenceOf(info({ ...beside, label: 'Delete' }), ln)).toBe('final')
+    expect(consequenceOf(info({ ...beside, label: 'Address' }), ln)).toBe('unclear')
   })
 
   it('takes a tree entry for a screen, and is not sure about pop-up menus, links and nameless buttons', () => {

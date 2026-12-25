@@ -182,7 +182,8 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 - The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
   in a frame of a host that nobody allowed. A person is asked about each new host of the application, once. A frame without an address
   counts to the page around it only if the browser lets that page reach into it.
-- What a reader of a document would not see is not read either: hidden words, rows, sheets, slides and text boxes. On the
+- What a reader of a document would not see is not read either: hidden words, rows, sheets, slides and
+  text boxes, and copies that a file keeps for older programs. On the
   first page of the panel you see the text before it goes to the AI. A document named on the command line goes there at once.
 - The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.

@@ -46,6 +46,26 @@ export const everyOf = (element: Element, name: string): Element[] =>
 export const childOf = (element: Element | undefined, name: string): Element | undefined =>
   element && childrenOf(element).find(child => nameOf(child) === name)
 
+/** What Office programs of today know, so that they show it and not the copy for older ones. */
+const KNOWN = /^(?:http:\/\/schemas\.(?:microsoft\.com|openxmlformats\.org)\/|urn:schemas-microsoft-com:)/
+
+/** Some content is there twice, the second time for older programs. Only what a person sees today is kept. */
+export function keepWhatIsShown(root: Element): void {
+  for (const both of everyOf(root, 'AlternateContent')) {
+    const isKnown = (choice: Element) =>
+      (attribute(choice, 'Requires') ?? '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .every(prefix => KNOWN.test(choice.lookupNamespaceURI(prefix) ?? ''))
+    const ways = childrenOf(both)
+    const shown =
+      ways.find(way => nameOf(way) === 'Choice' && isKnown(way)) ??
+      ways.find(way => nameOf(way) === 'Fallback')
+    for (const part of shown ? childrenOf(shown) : []) both.parentNode?.insertBefore(part, both)
+    both.parentNode?.removeChild(both)
+  }
+}
+
 /** What styles say about hiding, by name. A name can be there more than once, and then each of them counts. */
 export type Styles = Map<string, Array<{ parent: string | null; isHidden: boolean | null }>>
 

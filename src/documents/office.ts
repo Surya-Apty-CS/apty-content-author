@@ -12,6 +12,7 @@ import {
   firstOf,
   isHiddenBy,
   isMarkedHidden,
+  keepWhatIsShown,
   nameOf,
   parseXml,
   type Element,
@@ -115,9 +116,6 @@ function slideLines(element: Element): string[] {
         return tableLines(
           allOf(child, 'tr').map(row => allOf(row, 'tc').map(cell => slideLines(cell).join('\n'))),
         )
-      // The same content once more, for older programs.
-      case 'Fallback':
-        return []
       default:
         return slideLines(child)
     }
@@ -135,6 +133,7 @@ export function textOfSlides(parts: Parts): string {
   return slides
     .flatMap((slide, index) => {
       if (!slide || attribute(slide, 'show') === '0') return []
+      keepWhatIsShown(slide)
       const lines = slideLines(slide)
         .filter(line => line.trim())
         .map(count)

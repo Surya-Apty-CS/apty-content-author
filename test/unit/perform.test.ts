@@ -92,6 +92,22 @@ describe('acting on the application', () => {
     expect(run.questions).toBe(3)
   })
 
+  it('does not take a control for the same one because both labels hold a sample value', () => {
+    const { run, step } = runWith({})
+    const hideSamples = (text: string) => text.replace(/Berlin|Paris/, '[sample]')
+    run.context.ledger.hideSamples = hideSamples
+    const isKnown = (label: string, now: string) => {
+      const target = { ...info({ label }), place: '' }
+      run.records.set(step.id, { ...freshRecord(step.id), target })
+      return run.isTargetOf(step.id, info({ label: now }))
+    }
+    expect(isKnown('Open Berlin', 'Open Berlin')).toBe(true)
+    expect(isKnown('Open Berlin', 'Open Paris')).toBe(false)
+    // Read back from the disk.
+    expect(isKnown('Open [sample]', 'Open Berlin')).toBe(true)
+    expect(isKnown('Open [sample]', 'Close Berlin')).toBe(false)
+  })
+
   it('does not press what the page put in its place after the approval', async () => {
     const now: Partial<ElementInfo> = { label: '', consequence: 'unclear' }
     const { run, page, perform, step, target } = runWith(now)

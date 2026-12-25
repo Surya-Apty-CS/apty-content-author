@@ -3,12 +3,14 @@ import { textOfHtml } from './html.js'
 import type { Parts } from './office.js'
 import {
   addStyle,
+  allOf,
   attribute,
   childrenOf,
   DEFAULT_STYLE,
   everyOf,
   isHiddenBy,
   isMarkedHidden,
+  keepWhatIsShown,
   nameOf,
   parseXml,
   writeXml,
@@ -60,19 +62,23 @@ const takeOut = (element: Element): void => void element.parentNode?.removeChild
 
 const SHAPES = ['shape', 'rect', 'roundrect', 'oval', 'group']
 
-/** Text boxes and other objects that are switched off, each with the copy of it for older programs. */
+/** Text boxes and other objects that are switched off. */
 function takeOutHiddenShapes(root: Element): void {
-  for (const properties of ['docPr', 'cNvPr'].flatMap(name => everyOf(root, name))) {
-    if (!isMarkedHidden(properties)) continue
-    let shape = properties.parentNode as Element
-    for (const around of ['drawing', 'Choice', 'AlternateContent']) {
-      const parent = shape.parentNode as Element | null
-      if (parent && nameOf(parent) === around) shape = parent
-    }
-    takeOut(shape)
-  }
+  for (const properties of ['docPr', 'cNvPr'].flatMap(name => everyOf(root, name)))
+    if (isMarkedHidden(properties)) takeOut(properties.parentNode as Element)
   for (const shape of SHAPES.flatMap(name => everyOf(root, name)))
     if (/visibility\s*:\s*hidden/i.test(attribute(shape, 'style') ?? '')) takeOut(shape)
+}
+
+/** The converter knows the text of a box only where older versions of Word have it. */
+function unwrapTextBoxes(root: Element): void {
+  for (const drawing of everyOf(root, 'drawing').filter(isWord)) {
+    const texts = allOf(drawing, 'txbxContent')
+    if (texts.length === 0) continue
+    const box = drawing.ownerDocument!.createElementNS(drawing.namespaceURI, 'w:pict')
+    for (const text of texts) box.appendChild(text)
+    drawing.parentNode?.replaceChild(box, drawing)
+  }
 }
 
 /** Takes out the words that Word does not show, so that nobody is steered by what they cannot see. */
@@ -108,7 +114,9 @@ export async function textOfWord(parts: Parts): Promise<string> {
   const styles: Styles = new Map()
   for (const [, root] of roots) addStyles(root, styles)
   const cleaned = roots.map(([path, root]) => {
+    keepWhatIsShown(root)
     takeOutHiddenShapes(root)
+    unwrapTextBoxes(root)
     takeOutHidden(root, styles)
     return [path, strToU8(writeXml(root))] as const
   })

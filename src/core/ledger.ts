@@ -65,7 +65,7 @@ const SECRETS = [
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
   /([?&](?:[\w-]*(?:token|session|key|code|auth)[\w-]*)=)[^&\s"]+/gi,
   // Only what looks like one: "Enter the password in the field" stays as it is.
-  /(\b(?:password|passcode|passwort|kennwort|mot de passe|contraseña|wachtwoord|senha)["']?(?:\s*[:=]\s*|\s+(?:(?:is|ist|lautet|est|es)\s+)?))(?:"(?=[^"]*[\d!@#$%^&*])[^"]{4,}"|'(?=[^']*[\d!@#$%^&*])[^']{4,}'|(?=\S*[\d!@#$%^&*])[^\s"']\S{3,})/gi,
+  /(\b(?:password|passcode|passwort|kennwort|mot de passe|contraseña|wachtwoord|senha)["']?(?:\s*[:=]\s*|\s+(?:(?:is|ist|lautet|est|es)\s+)?))(?:"(?=[^"]*[\d!@#$%^&*])[^"]{4,}"|'(?=[^']*[\d!@#$%^&*])[^']{4,}'|(?=\S*[\d!@#$%^&*])["']?[^\s"']\S{3,})/gi,
 ]
 
 /** Everything is looked for in the text as it was: a key that holds a sample value is still a key, and the other way round. */

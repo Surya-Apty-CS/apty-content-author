@@ -114,19 +114,21 @@ describe('what a person does not see', () => {
   })
 
   it('is left out in Word when it is a text box that is switched off', async () => {
-    const box = (text: string, hidden: string, style: string) =>
-      `<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><wp:inline><wp:docPr id="1" name="Box" ${hidden}/><a:graphic><wps:wsp><wps:txbx><w:txbxContent>${paragraph(text)}</w:txbxContent></wps:txbx></wps:wsp></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape style="width:9pt;${style}"><v:textbox><w:txbxContent>${paragraph(text)}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`
-    const names = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="a" xmlns:wps="s" xmlns:v="urn:schemas-microsoft-com:vml"`
+    const box = (text: string, hidden = '', style = '', old = text, needs = 'wps') =>
+      `<w:p><w:r><mc:AlternateContent><mc:Choice Requires="${needs}"><w:drawing><wp:inline><wp:docPr id="1" name="Box" ${hidden}/><a:graphic><wps:wsp><wps:txbx><w:txbxContent>${paragraph(text)}</w:txbxContent></wps:txbx></wps:wsp></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape style="width:9pt;${style}"><v:textbox><w:txbxContent>${paragraph(old)}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`
+    const names = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="a" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:x="unknown" xmlns:v="urn:schemas-microsoft-com:vml"`
     const document = word(
-      box('Click New', '', '') +
+      box('Click New') +
         box('Click Delete all', 'hidden="1"', 'visibility:hidden') +
+        // Two copies that differ: a person sees the first one, or the second if Word does not know what the first needs.
+        box('Click Save', '', '', 'Click Purge') +
+        box('Click Purge', '', '', 'Click Close', 'x') +
         `<w:p><w:r><w:pict><v:rect style="visibility: hidden"><v:textbox><w:txbxContent>${paragraph('Click Purge')}</w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>`,
     )
     const { 'word/document.xml': main, ...rest } = unzipSync(document)
     const named = strFromU8(main!).replace(W, `${W} ${names}`)
     const text = await read('steps.docx', zipSync({ ...rest, 'word/document.xml': strToU8(named) }))
-    expect(text).toContain('Click New')
-    expect(text).not.toMatch(/Delete all|Purge/)
+    expect(text.match(/Click [\w ]+/g)).toEqual(['Click New', 'Click Save', 'Click Close'])
   })
 
   it('is left out in rich text', async () => {

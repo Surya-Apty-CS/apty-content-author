@@ -184,10 +184,10 @@ export class RunRecords {
    * "[sample]" where the label holds a sample value.
    */
   isTargetOf(stepId: string, info: Pick<ElementInfo, 'label' | 'kind' | 'isRecordData'>): boolean {
-    const { ledger } = this.context
-    const hidden = <T extends { label: string }>(of: T): T => ({ ...of, label: ledger.hideSamples(of.label) })
     const { target } = this.record(stepId)
-    return sameControl(hidden(info), target && hidden(target))
+    if (sameControl(info, target)) return true
+    const isHidden = /\[(?:sample|hidden)\]/.test(target?.label ?? '')
+    return isHidden && sameControl({ ...info, label: this.context.ledger.hideSamples(info.label) }, target)
   }
 
   planned(stepId: string): PlanStep {

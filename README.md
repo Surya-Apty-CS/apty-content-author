@@ -128,7 +128,7 @@ out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the 
 | Presentation | PowerPoint (`.pptx`), OpenDocument                                              |
 
 Pictures are not read. A scanned PDF has no text in it, so the tool says so and asks for the text. Save old `.doc`, `.xls`
-and `.ppt` files in the new format first. Hidden words, rows, sheets and slides are left out.
+and `.ppt` files in the new format first. Hidden words, rows, sheets, slides and text boxes are left out.
 
 A good procedure names each control as the screen shows it and gives a sample value for each field:
 
