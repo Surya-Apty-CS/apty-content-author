@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, zipSync } from 'fflate'
+import { strToU8, zipSync } from 'fflate'
 import { textOfHtml } from './html.js'
 import type { Parts } from './office.js'
 import {
@@ -12,7 +12,6 @@ import {
   isMarkedHidden,
   keepWhatIsShown,
   nameOf,
-  parseXml,
   writeXml,
   type Element,
   type Styles,
@@ -112,26 +111,30 @@ function takeOutHidden(root: Element, styles: Styles): void {
   }
 }
 
-const looksLikeXml = (data: Uint8Array): boolean => /^\uFEFF?\s*</.test(strFromU8(data.subarray(0, 200)))
+/** Leads the converter to the text that Word opens, and to no other. */
+const startAt = (path: string): string =>
+  `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/${path}"/></Relationships>`
 
 /** Word: numbered steps keep their numbers, and a row of a table stays on one line. */
-export async function textOfWord(parts: Parts): Promise<string> {
+export async function textOfWord(parts: Parts, path: string): Promise<string> {
   const { default: mammoth } = await import('mammoth')
   // Where the words are is for the file to say. So all parts are cleaned, and nothing else goes on.
-  const roots = Object.entries(parts)
-    .filter(([, data]) => looksLikeXml(data))
-    .map(([path, data]) => [path, parseXml(strFromU8(data).replace(/^\uFEFF/, ''))] as const)
+  const roots = parts.paths
+    .filter(name => /^\s*</.test(parts.text(name)))
+    .map(name => [name, parts.parse(name)!] as const)
   const styles: Styles = new Map()
   for (const [, root] of roots) addStyles(root, styles)
-  const cleaned = roots.map(([path, root]) => {
-    keepWhatIsShown(root, 'word')
+  const cleaned = roots.map(([name, root]) => {
+    // First, because two copies count as the same if a person sees the same in both.
     takeOutHiddenShapes(root)
+    takeOutHidden(root, styles)
+    keepWhatIsShown(root, 'word')
     unwrapTextBoxes(root)
     writeOutSymbols(root)
-    takeOutHidden(root, styles)
-    return [path, strToU8(writeXml(root))] as const
+    return [name, strToU8(writeXml(root))] as const
   })
-  const buffer = Buffer.from(zipSync(Object.fromEntries(cleaned), { level: 0 }))
+  const files = { ...Object.fromEntries(cleaned), '_rels/.rels': strToU8(startAt(path)) }
+  const buffer = Buffer.from(zipSync(files, { level: 0 }))
   const convertImage = mammoth.images.imgElement(() => Promise.resolve({ src: '' }))
   const { value } = await mammoth.convertToHtml({ buffer }, { convertImage })
   return textOfHtml(value)

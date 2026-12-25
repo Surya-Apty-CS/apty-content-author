@@ -123,6 +123,7 @@ describe('what a person does not see', () => {
         // Two copies: a person sees the first one, or the second if Word does not know what the first needs.
         box('Click Save', '', '', 'Click Purge') +
         box('Click Close', '', '', 'Click Close', 'x') +
+        box('Click Delete', 'hidden="1"', '', 'Click Delete', 'x') +
         // Nobody can tell which of these two is seen.
         box('Click Purge', '', '', 'Click Delete', 'x') +
         box('Click Purge', '', '', 'Click Delete', 'wps later') +
@@ -164,9 +165,12 @@ describe('what a person does not see', () => {
 describe('Excel', () => {
   it('is read although parts of it that hold no steps are huge', async () => {
     const styles = strToU8(
-      `<styleSheet><cellXfs><xf numFmtId="0"/></cellXfs>${`<x>${'y'.repeat(200)}</x>`.repeat(60_000)}</styleSheet>`,
+      `<styleSheet><cellXfs><xf numFmtId="0"/></cellXfs>${`<x y="${'y'.repeat(200)}"/>`.repeat(60_000)}</styleSheet>`,
     )
-    const book = workbook([{ name: 'S', rows: `<row>${inline('A1', 'Click New')}</row>` }])
+    const book = workbook([
+      { name: 'S', rows: `<row>${inline('A1', 'Click New')}</row>` },
+      { name: 'Data', state: 'hidden', rows: `<row>${'<c><v>1</v></c>'.repeat(200_000)}</row>` },
+    ])
     const records = strToU8(`<r>${'<n v="1"/>'.repeat(600_000)}</r>`)
     const parts = {
       ...unzipSync(book),
@@ -197,9 +201,13 @@ describe('Excel', () => {
       `<Relationship Id="r" Type="${type}/officeDocument" Target="xl/other.xml" ${more}/>`
     const withLinks = (...links: string[]) =>
       read('a.xlsx', zipSync({ ...book, ...unzipSync(zip({ '_rels/.rels': `<r>${links.join('')}</r>` })) }))
-    expect(await withLinks(start(OFFICE, 'TargetMode="External"'))).toBe('# S\nClick New')
     expect(await withLinks(start('http://other.test'))).toBe('# S\nClick New')
-    await expect(withLinks(start(OFFICE), start(OFFICE))).rejects.toThrow('cannot be opened')
+    const unclear = [
+      [start(OFFICE, 'TargetMode="External"')],
+      [start(OFFICE), start(OFFICE).replace('"r"', '"s"')],
+      [start('http://other.test'), start(OFFICE)],
+    ]
+    for (const links of unclear) await expect(withLinks(...links)).rejects.toThrow('cannot be opened')
   })
 
   it('gives up on a small file that repeats one text until the memory is full', async () => {
@@ -314,7 +322,8 @@ describe('files that cannot be read', () => {
   it('gives up at once on a small file that holds a huge one', async () => {
     const empty = '<w:p/>'.repeat(600_000)
     const wordy = `<w:p ${'a="" '.repeat(1_600_000)}/>`
-    for (const body of [paragraph('a').repeat(300_000), empty, wordy]) {
+    const plain = [paragraph('>'.repeat(38_000_000)), `<w:p><![CDATA[${'a '.repeat(3_000_000)}]]></w:p>`]
+    for (const body of [paragraph('a').repeat(300_000), empty, wordy, ...plain]) {
       const document = word(body)
       expect(document.length).toBeLessThan(200_000)
       await expect(read('steps.docx', document)).rejects.toThrow('too large')

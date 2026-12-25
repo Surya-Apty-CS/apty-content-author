@@ -9,6 +9,7 @@ import {
   attribute,
   childOf,
   childrenOf,
+  everyOf,
   firstOf,
   isHiddenBy,
   isMarkedHidden,
@@ -21,21 +22,64 @@ import {
 
 /** Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one. */
 const MOST_UNPACKED = 40_000_000
-/** Memory goes by the number of tags and attributes, some 2 KB for a tag. A long procedure has less than 100,000. */
-const MOST_MARKS = { '<': 500_000, '=': 1_500_000 }
+/** Memory goes by what is parsed, some 2 KB for a tag. A long procedure has less than 100,000 of them. */
+const MOST_PARSED = { tags: 500_000, attributes: 1_500_000, text: 5_000_000 }
 
 /** Parts without any text that is read here. They can be far larger than the text itself. Word files are read whole. */
 const UNREAD =
   /^(?:customXml|xl\/(?:pivot\w+|charts\w*|drawings|externalLinks|queryTables|calcChain)|ppt\/(?:slide(?:Layout|Master)s|notes\w+|charts\w*|diagrams))\b/i
 
-/** The parts of an Office file, by their path. */
-export type Parts = Record<string, Uint8Array>
+const tooLarge = () =>
+  new AuthoringError('This file is too large.', 'Copy the part you need into a new file.')
+
+const [EQUALS, OPENS, CLOSES, BANG] = [...'=<>!'].map(sign => sign.charCodeAt(0))
+
+/** The parts of an Office file, by their path. Only what is parsed counts, so a huge part that nobody reads is fine. */
+export class Parts {
+  private readonly parsed = { tags: 0, attributes: 0, text: 0 }
+
+  constructor(private readonly files: Readonly<Record<string, Uint8Array>>) {}
+
+  get paths(): string[] {
+    return Object.keys(this.files)
+  }
+
+  has(path: string): boolean {
+    return path in this.files
+  }
+
+  text(path: string): string {
+    return strFromU8(this.files[path] ?? new Uint8Array()).replace(/^\uFEFF/, '')
+  }
+
+  parse(path: string): Element | null {
+    const data = this.files[path]
+    if (!data) return null
+    this.count(data)
+    return parseXml(this.text(path))
+  }
+
+  private count(data: Uint8Array): void {
+    const { parsed } = this
+    let isInTag = false
+    for (let at = 0; at < data.length; at++) {
+      const sign = data[at]
+      if (sign === EQUALS) parsed.attributes++
+      if (sign === OPENS) {
+        parsed.tags++
+        // What follows "<!" can be text as well.
+        isInTag = data[at + 1] !== BANG
+      } else if (!isInTag) parsed.text++
+      else if (sign === CLOSES) isInTag = false
+    }
+    for (const kind of ['tags', 'attributes', 'text'] as const)
+      if (parsed[kind] > MOST_PARSED[kind]) throw tooLarge()
+  }
+}
 
 export function unpack(data: Uint8Array): Parts {
-  const tooLarge = () =>
-    new AuthoringError('This file is too large.', 'Copy the part you need into a new file.')
   let size = 0
-  const parts = unzipSync(data, {
+  const files = unzipSync(data, {
     filter: ({ name, originalSize }) => {
       if (!/\.(?:xml|rels)$|^mimetype$/i.test(name) || UNREAD.test(name)) return false
       size += originalSize
@@ -43,18 +87,8 @@ export function unpack(data: Uint8Array): Parts {
       return true
     },
   })
-  for (const [mark, most] of Object.entries(MOST_MARKS)) {
-    const byte = mark.charCodeAt(0)
-    let count = 0
-    for (const part of Object.values(parts))
-      for (let at = part.indexOf(byte); at >= 0; at = part.indexOf(byte, at + 1))
-        if (++count > most) throw tooLarge()
-  }
-  return parts
+  return new Parts(files)
 }
-
-const partOf = (parts: Parts, path: string): Element | null =>
-  parts[path] ? parseXml(strFromU8(parts[path])) : null
 
 /** The two names under which Office writes what a link leads to. */
 const KIND =
@@ -65,18 +99,26 @@ interface Links {
   byKind: Map<string, string>
 }
 
+/** There is one of each of these. With two, nobody can tell which one Office takes. */
+const SINGLE = new Set(['officeDocument', 'sharedStrings', 'styles'])
+
 /** Where the parts are that a part refers to, by the ID it uses for them and by what they are. */
 function linksOf(parts: Parts, path: string): Links {
-  const rels = partOf(parts, posix.join(posix.dirname(path), '_rels', `${posix.basename(path)}.rels`))
+  const rels = parts.parse(posix.join(posix.dirname(path), '_rels', `${posix.basename(path)}.rels`))
   const links: Links = { byId: new Map(), byKind: new Map() }
   for (const link of rels ? childrenOf(rels) : []) {
-    if (attribute(link, 'TargetMode') === 'External') continue
-    const target = attribute(link, 'Target') ?? ''
-    const at = target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target)
+    const id = attribute(link, 'Id') ?? ''
     const kind = KIND.exec(attribute(link, 'Type') ?? '')?.[1] ?? ''
-    if (kind === 'officeDocument' && links.byKind.has(kind)) throw new Error('This file has two beginnings.')
-    links.byId.set(attribute(link, 'Id') ?? '', at)
-    links.byKind.set(kind, at)
+    const isOutside = attribute(link, 'TargetMode') === 'External'
+    const isTwice = links.byId.has(id) || links.byKind.has(kind)
+    if (links.byId.has(id) || (SINGLE.has(kind) && (isOutside || isTwice)))
+      throw new Error('It is not clear which parts of this file belong to it.')
+    const target = attribute(link, 'Target') ?? ''
+    links.byId.set(
+      id,
+      isOutside ? '' : target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target),
+    )
+    if (!isOutside) links.byKind.set(kind, links.byId.get(id)!)
   }
   return links
 }
@@ -85,7 +127,7 @@ const USUAL = ['word/document.xml', 'xl/workbook.xml', 'ppt/presentation.xml']
 
 /** The part that Office opens first. A file can hold another one in the usual place, which nobody sees. */
 export const mainPartOf = (parts: Parts): string | undefined =>
-  linksOf(parts, '').byKind.get('officeDocument') ?? USUAL.find(path => parts[path])
+  linksOf(parts, '').byKind.get('officeDocument') ?? USUAL.find(path => parts.has(path))
 
 /** The ID of a relation, and not the element's own ID beside it. */
 const linkId = (element: Element): string => {
@@ -95,9 +137,9 @@ const linkId = (element: Element): string => {
 
 /** Excel: each sheet that can be seen, one line per row. */
 export function textOfWorkbook(parts: Parts, path: string): string {
-  const workbook = partOf(parts, path)!
+  const workbook = parts.parse(path)!
   const links = linksOf(parts, path)
-  const linked = (kind: string) => partOf(parts, links.byKind.get(kind) ?? `xl/${kind}.xml`)
+  const linked = (kind: string) => parts.parse(links.byKind.get(kind) ?? `xl/${kind}.xml`)
   const strings = linked('sharedStrings')
   const shared = strings
     ? childrenOf(strings).map(item =>
@@ -113,7 +155,7 @@ export function textOfWorkbook(parts: Parts, path: string): string {
   )
   const count = counter()
   const texts = sheets.flatMap(sheet => {
-    const content = partOf(parts, links.byId.get(linkId(sheet)) ?? '')
+    const content = parts.parse(links.byId.get(linkId(sheet)) ?? '')
     const lines = content ? tableLines(readSheet(content, shared, style)).map(count) : []
     return lines.length > 0 ? [`# ${attribute(sheet, 'name') ?? 'Sheet'}\n${lines.join('\n')}`] : []
   })
@@ -131,15 +173,16 @@ const paragraph = (element: Element): string =>
     })
     .join('')
 
-/** Hidden by the eye in PowerPoint's list of objects. */
-const isHiddenShape = (shape: Element): boolean =>
-  childrenOf(shape)
-    .filter(child => /^nv\w*Pr$/.test(nameOf(child)))
-    .some(properties => isMarkedHidden(childOf(properties, 'cNvPr')))
+/** Takes out what is hidden by the eye in PowerPoint's list of objects. */
+function takeOutHiddenShapes(slide: Element): void {
+  for (const properties of everyOf(slide, 'cNvPr').filter(isMarkedHidden)) {
+    const shape = properties.parentNode?.parentNode
+    shape?.parentNode?.removeChild(shape)
+  }
+}
 
 function slideLines(element: Element): string[] {
   return childrenOf(element).flatMap(child => {
-    if (isHiddenShape(child)) return []
     switch (nameOf(child)) {
       case 'p':
         return [paragraph(child)]
@@ -156,13 +199,14 @@ function slideLines(element: Element): string[] {
 /** PowerPoint: the slides in their order, without the ones that are not shown. */
 export function textOfSlides(parts: Parts, path: string): string {
   const links = linksOf(parts, path)
-  const slides = allOf(partOf(parts, path)!, 'sldId').map(slide =>
-    partOf(parts, links.byId.get(linkId(slide)) ?? ''),
+  const slides = allOf(parts.parse(path)!, 'sldId').map(slide =>
+    parts.parse(links.byId.get(linkId(slide)) ?? ''),
   )
   const count = counter()
   return slides
     .flatMap((slide, index) => {
       if (!slide || attribute(slide, 'show') === '0') return []
+      takeOutHiddenShapes(slide)
       keepWhatIsShown(slide, 'powerpoint')
       const lines = slideLines(slide)
         .filter(line => line.trim())
@@ -250,8 +294,8 @@ function openTable(table: Element, lines: (cell: Element) => string[]): string[]
 
 /** Text, sheets and slides of LibreOffice and others. */
 export function textOfOpenDocument(parts: Parts): string {
-  const content = partOf(parts, 'content.xml')!
-  const isHidden = whatIsHidden([partOf(parts, 'styles.xml'), content])
+  const content = parts.parse('content.xml')!
+  const isHidden = whatIsHidden([parts.parse('styles.xml'), content])
   const count = counter()
   const isSheet = Boolean(firstOf(content, 'spreadsheet'))
 

@@ -1,5 +1,4 @@
 import { extname } from 'node:path'
-import { strFromU8 } from 'fflate'
 import { clip, squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
 import { textOfCsv } from './csv.js'
@@ -53,12 +52,12 @@ function readText(data: Uint8Array): string {
 async function readZip(data: Uint8Array): Promise<string> {
   const parts = unpack(data)
   const main = mainPartOf(parts)
-  if (main && parts[main]) {
-    if (main.startsWith('word/')) return textOfWord(parts)
+  if (main && parts.has(main)) {
+    if (main.startsWith('word/')) return textOfWord(parts, main)
     if (main.startsWith('xl/')) return textOfWorkbook(parts, main)
     if (main.startsWith('ppt/')) return textOfSlides(parts, main)
   }
-  if (parts['content.xml'] && /opendocument/.test(parts.mimetype ? strFromU8(parts.mimetype) : ''))
+  if (parts.has('content.xml') && parts.text('mimetype').includes('opendocument'))
     return textOfOpenDocument(parts)
   throw new AuthoringError(
     'There is no document in this file that can be read.',
