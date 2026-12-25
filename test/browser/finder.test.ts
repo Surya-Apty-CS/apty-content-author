@@ -453,7 +453,9 @@ it('tells the AI of controls, and not of what they show', async () => {
       <tr><td><input type="checkbox"></td><td>Jane Example</td><td><input></td></tr></table>
     <table><tr><td>Customer <input></td><td>Kind <select><option>All</option></select></td></tr>
       <tr><td>Jane Example</td><td><input></td></tr></table>
-    <div role="grid"><div role="row"><div role="gridcell">Jane Example</div><div role="gridcell"><input></div></div></div>
+    <table><tr><td> <b>  Customer</b></td><td><button aria-haspopup="listbox">Status</button></td></tr>
+      <tr><td>Jane Example</td><td><input></td></tr></table>
+    ${['grid', 'table'].map(role => `<div role="${role}"><div role="row"><div role="cell">Jane Example</div><div role="cell"><input></div></div></div>`).join('')}
     <table><tr><td>Number</td><td>10</td></tr><tr><td>Address five:</td><td><input></td></tr></table>
     <table><tr><td>Address six</td><td><input></td><td>Address seven</td><td><select></select></td></tr>
       <tr><td>Address eight</td><td><input></td></tr></table>

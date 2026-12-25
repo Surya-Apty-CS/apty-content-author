@@ -266,13 +266,14 @@ const TO_FILL_IN = 'input:not([type="hidden"], [type="checkbox"], [type="radio"]
  * headings. What stands before the field is then the record.
  */
 function canBeInList(field: Element): boolean {
-  if (closest(field, '[role="grid"], [role="treegrid"]')) return true
+  if (closest(field, '[role="row"], [role="table"], [role="grid"], [role="treegrid"]')) return true
   const row = closest(field, 'tr') as HTMLTableRowElement | null
   const table = row?.closest('table')
   if (!row || !table) return false
   const above = Array.from({ length: Math.min(3, row.rowIndex) }, (_, at) => [...table.rows[at]!.cells])
   return above.some(cells => {
-    const isNamed = (cell: Element): boolean => nameIn(cell, 1) !== ''
+    const isNamed = (cell: Element): boolean =>
+      visibleText(cell, { limit: 80, skip: inner => inner.matches(VALUES) }) !== ''
     // In a form, a field has its words in the cell before it. The filter of a column has them in its own.
     return (
       cells.filter(isNamed).length > 1 &&
