@@ -114,6 +114,7 @@ describe('judge', () => {
     'Terminate Contract',
     'Cancel Order',
     'Close Order',
+    'Cancel order (Esc)',
     'Close order Details cannot be changed any more',
   ])('never presses "%s", also when the plan does not call it final', label => {
     expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('capture-only')

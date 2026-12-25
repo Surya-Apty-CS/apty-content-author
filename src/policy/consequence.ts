@@ -82,7 +82,7 @@ const FINAL_PHRASES = [
 ]
 /** These phrases only open or tidy something. What is left of a label without them still counts. */
 const HARMLESS =
-  /\b(?:save as$|post codes?|remove filters?|clear filters?|send to back|release notes?|(?:(?:close|cancel) order(?: (?:details?|panel|window|dialog|view|form|list|search|entry|esc))+|create invoice(?: (?:reports?|templates?))+)$)\b/g
+  /\b(?:save as$|post codes?|remove filters?|clear filters?|send to back|release notes?|(?:(?:close|cancel) order(?: (?:details?|panel|window|dialog|view|form|list|search|entry))+(?: esc)?|create invoice(?: (?:reports?|templates?))+)$)\b/g
 
 const FINAL = new Set(FINAL_WORDS)
 const DOUBTFUL = new Set(DOUBTFUL_WORDS)
