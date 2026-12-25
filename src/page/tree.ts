@@ -140,7 +140,8 @@ export function isSeen(element: Element): boolean {
   if (isRendered(element)) return true
   const { display, visibility } = getComputedStyle(element)
   const outer = display === 'contents' && visibility === 'visible' ? parentOf(element) : null
-  return outer !== null && isSeen(outer)
+  if (!outer || getComputedStyle(outer).contentVisibility === 'hidden') return false
+  return (element.localName === 'summary' || !outer.matches('details:not([open])')) && isSeen(outer)
 }
 
 const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]'

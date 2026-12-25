@@ -113,6 +113,8 @@ export type Decision<T> =
 
 export const MAX_CANDIDATES = 40
 
+/** So much more makes one control the better one, such as the kind that the plan names. */
+const CLEAR = 0.04
 const PRESSED: ReadonlySet<ElementKind> = new Set(['button', 'link', 'menu-item', 'tab'])
 /** Whether the name of a step can mean the one as well as the other. A tick box is not a link of that name. */
 const isAlike = (a: ElementKind, b: ElementKind): boolean => a === b || (PRESSED.has(a) && PRESSED.has(b))
@@ -123,12 +125,14 @@ export function decide<T>(ranked: readonly Ranked<T>[]): Decision<T> {
   const best = exact[0]
   if (exact.length > 1 && best) {
     // The kind the plan names settles it, if it singles one out.
-    const clear = exact.filter(entry => best.score - entry.score < 0.04)
+    const clear = exact.filter(entry => best.score - entry.score < CLEAR)
     if (clear.length === 1) exact = clear
   }
   const [only] = exact
   if (only && exact.length === 1) {
-    const held = ranked.filter(({ isHeld, info }) => isHeld && isAlike(info.kind, only.info.kind))
+    const held = ranked.filter(
+      ({ isHeld, info, score }) => isHeld && isAlike(info.kind, only.info.kind) && only.score - score < CLEAR,
+    )
     if (held.length === 0) return { kind: 'certain', item: only.item }
     exact = [only, ...held]
   }

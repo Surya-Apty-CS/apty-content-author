@@ -143,12 +143,21 @@ it('lets a person choose between a row and a cell that say the same', async () =
 
 const opened = (form: string) => `<table><thead>${CITIES}</thead><tr><td>Riverton</td><td>1</td></tr>
   <tr><td colspan="2">${form}</td></tr><tr><td>Lakeside</td><td>2</td></tr></table>`
+const NEXT_TO_FIELD = `<span>Active</span> ${TICK}`
 const OPENED = opened(
   `<table><tr><td>Name</td><td><input></td></tr><tr><td>Active</td><td>${TICK}</td></tr></table>`,
 )
 it.each([
   ['a form below an opened record', OPENED],
-  ['such a form without a table', opened(`<div>Name <input></div><div><span>Active</span> ${TICK}</div>`)],
+  ['such a form without a table', opened(`<div>Name <input></div><div>${NEXT_TO_FIELD}</div>`)],
+  ['such a form with a single field', opened(NEXT_TO_FIELD)],
+  [
+    'such a form below an empty column',
+    opened(`<div>Name <input></div><div>${NEXT_TO_FIELD}</div>`).replace(
+      '<td colspan',
+      '<td></td><td colspan',
+    ),
+  ],
   [
     'a form in a cell of a record',
     `<table>${CITIES}<tr><td>Riverton</td><td><table><tr><td>Active</td><td>${TICK}</td></tr></table></td></tr></table>`,
@@ -157,6 +166,39 @@ it.each([
   const { text, questions } = await search('Active', {}, page)
   expect(text).toBeNull()
   expect(questions).toHaveLength(1)
+})
+
+it.each([
+  [
+    'a list with all cells of a row in one box',
+    `<div role="grid"><div role="row"><div><span role="columnheader">City</span></div></div>
+      <div role="row"><div><span role="gridcell">${TICK}</span><span role="gridcell">Riverton</span>
+      <span role="gridcell"><input></span></div></div></div>`,
+  ],
+  [
+    'a list with one column',
+    `<table><tr><th>City</th></tr><tr><td>${TICK} Riverton <input></td></tr><tr><td>${TICK} Lakeside <input></td></tr></table>`,
+  ],
+  [
+    'a row above a group, with a box to tick all of it',
+    `<table>${CITIES}<tr><td colspan="2">${TICK} Riverton</td></tr><tr><td>1</td><td>2</td></tr></table>`,
+  ],
+])('takes the record in %s without a question', async (_, page) => {
+  const { text, questions } = await search('Riverton', {}, page)
+  expect(questions).toEqual([])
+  expect(text).toContain('Riverton')
+})
+
+it('takes the tab the step names, and not a lookup button beside a field of that name', async () => {
+  const row = (name: string) =>
+    `<tr><td>${name}</td><td><input><button title="Search"><i class="icon-search"></i></button></td></tr>`
+  const page = `<div role="tablist"><button role="tab">General</button><button role="tab">Customer</button></div>
+    <table><tr><th colspan="2">Order</th></tr>${row('Customer')}${row('Site')}</table>`
+  expect(await search('Customer', { kind: 'tab' }, page)).toEqual({
+    text: 'Customer',
+    kind: 'tab',
+    questions: [],
+  })
 })
 
 it('sees that a control in a list has the same name as the one above it', async () => {
@@ -397,6 +439,14 @@ it.each([
       .flatMap(({ label, sectionForAi }) => [label, sectionForAi])
       .join(),
   ).not.toMatch(/Jane|Example/)
+})
+
+it('does not read what stands in a closed part of the page', async () => {
+  const hidden = '<div style="display: contents">Jane Example</div>'
+  const body = `<fieldset><legend>Order <details><summary>More</summary>${hidden}</details></legend><button>Go</button></fieldset>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  const [button] = (await app.inventory()).filter(({ info }) => info.label === 'Go')
+  expect(button!.info.section).toBe('Order More')
 })
 
 it('keeps a family name from the AI in a language without spaces', async () => {

@@ -2,7 +2,7 @@ import { normalise } from '../core/text.js'
 import type { AppProfile } from '../profiles/types.js'
 import { BUTTON_INPUTS, isField, labelsOf, showsValue, shownIn, takesText, VALUES } from './fields.js'
 import { remembering } from './memo.js'
-import { ancestors, closest, contains, drawnIn, isRendered, isSeen, safeQuery } from './tree.js'
+import { ancestors, closest, contains, drawnIn, isRendered, isSeen, safeQuery, textsIn } from './tree.js'
 
 const ROW = '[role="row"], tr'
 const PRESENTATION = '[role="presentation"], [role="none"]'
@@ -254,8 +254,29 @@ const holdsSeveral = remembering(
   cell => safeQuery(cell, 'input:not([type="hidden"]), select, textarea').length > 1,
 )
 
-/** Whether a row has nothing but a form in it, as an opened record often shows one below itself. */
-export const isOpenedForm = (row: Element): boolean => row.childElementCount === 1 && holdsSeveral(row)
+const SETTABLE =
+  'input:not([type="hidden"]), select, textarea, [role="switch"], [role="checkbox"], [role="combobox"]'
+const filledCells = (row: Element): Element[] => [...row.children].filter(cell => !isEmpty(cell))
+
+/** Whether a row of a list has nothing but a form in it, as an opened record often shows one below itself. */
+export function isOpenedForm(row: Element): boolean {
+  const [cell, ...others] = filledCells(row)
+  if (!cell || others.length > 0) return false
+  // Some lists put all cells of a row into one box, and some have a single column.
+  if (safeQuery(cell, CELL).some(inner => closest(inner, ROW) === row)) return false
+  const isWide =
+    (cell instanceof HTMLTableCellElement && cell.colSpan > 1) ||
+    [...(row.parentElement?.children ?? [])].some(
+      other => other.matches(ROW) && filledCells(other).length > 1,
+    )
+  const [field, ...more] = isWide ? safeQuery(cell, SETTABLE) : []
+  // The box that takes a whole group stands before its name.
+  const name = [...textsIn(cell)].find(({ data }) => normalise(data))
+  return (
+    more.length > 0 ||
+    Boolean(field && name && name.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING)
+  )
+}
 
 const FOREIGN = /[^\u0000-\u024f]/
 const HAN_PAIR = /(?=(\p{sc=Han}{2}))/gu

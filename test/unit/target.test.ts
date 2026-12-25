@@ -27,6 +27,7 @@ describe('choosing a control without AI', () => {
       { ...items[1]!, kind: 'button' as const },
     ]
     expect(decided(step, pressed).kind).toBe('twins')
+    expect(decided({ ...step, kind: 'link' }, pressed).kind).toBe('certain')
   })
 
   it('tells two "Master Data" folders apart by their path', () => {
