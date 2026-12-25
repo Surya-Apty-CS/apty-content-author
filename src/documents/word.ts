@@ -112,8 +112,16 @@ function takeOutHidden(root: Element, styles: Styles): void {
 }
 
 /** Leads the converter to the text that Word opens, and to no other. */
-const startAt = (path: string): string =>
-  `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/${path}"/></Relationships>`
+function startAt(path: string): string {
+  const target = path.replace(/[&<"]/g, sign => `&#${sign.charCodeAt(0)};`)
+  return `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/${target}"/></Relationships>`
+}
+
+function stylesIn(roots: Element[]): Styles {
+  const styles: Styles = new Map()
+  for (const root of roots) addStyles(root, styles)
+  return styles
+}
 
 /** Word: numbered steps keep their numbers, and a row of a table stays on one line. */
 export async function textOfWord(parts: Parts, path: string): Promise<string> {
@@ -122,15 +130,19 @@ export async function textOfWord(parts: Parts, path: string): Promise<string> {
   const roots = parts.paths
     .filter(name => /^\s*</.test(parts.text(name)))
     .map(name => [name, parts.parse(name)!] as const)
-  const styles: Styles = new Map()
-  for (const [, root] of roots) addStyles(root, styles)
+  const all = roots.map(([, root]) => root)
+  const inBoth = stylesIn(all)
+  for (const root of all)
+    keepWhatIsShown(root, 'word', copy => {
+      takeOutHiddenShapes(copy)
+      takeOutHidden(copy, inBoth)
+    })
+  const styles = stylesIn(all)
   const cleaned = roots.map(([name, root]) => {
-    // First, because two copies count as the same if a person sees the same in both.
     takeOutHiddenShapes(root)
-    takeOutHidden(root, styles)
-    keepWhatIsShown(root, 'word')
     unwrapTextBoxes(root)
     writeOutSymbols(root)
+    takeOutHidden(root, styles)
     return [name, strToU8(writeXml(root))] as const
   })
   const files = { ...Object.fromEntries(cleaned), '_rels/.rels': strToU8(startAt(path)) }

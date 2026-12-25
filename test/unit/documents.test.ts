@@ -104,8 +104,8 @@ describe('what a person does not see', () => {
   it('is left out in a Word file whose text is in another place than usual', async () => {
     const text = `<w:document ${W}><w:body><w:p>${words(SEEN)}${words(' secret', '<w:vanish/>')}</w:p></w:body></w:document>`
     const parts = {
-      'word/main.XML': text,
-      '_rels/.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/officeDocument" Target="word/main.XML"/></Relationships>`,
+      'word/a&b.XML': text,
+      '_rels/.rels': `<Relationships xmlns="${PACKAGE}"><Relationship Id="r1" Type="${OFFICE}/officeDocument" Target="word/a&amp;b.XML"/></Relationships>`,
       'word/document.xml': `<w:document ${W}><w:body>${paragraph('Not this')}</w:body></w:document>`,
       '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
       'word/media/image1.png': '\u0000PNG',
@@ -124,6 +124,7 @@ describe('what a person does not see', () => {
         box('Click Save', '', '', 'Click Purge') +
         box('Click Close', '', '', 'Click Close', 'x') +
         box('Click Delete', 'hidden="1"', '', 'Click Delete', 'x') +
+        box('Click Delete', 'hidden="1"', 'visibility:hidden', 'Click Delete', 'x') +
         // Nobody can tell which of these two is seen.
         box('Click Purge', '', '', 'Click Delete', 'x') +
         box('Click Purge', '', '', 'Click Delete', 'wps later') +
@@ -133,6 +134,29 @@ describe('what a person does not see', () => {
     const named = strFromU8(main!).replace(W, `${W} ${names}`)
     const text = await read('steps.docx', zipSync({ ...rest, 'word/document.xml': strToU8(named) }))
     expect(text.match(/Click [\w ]+/g)).toEqual(['Click New', 'Click Save', 'Click Close'])
+  })
+
+  it('is left out where Word and PowerPoint say so in two copies', async () => {
+    const MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+    const twice = (needs: string, known: string, old: string) =>
+      `<mc:AlternateContent ${MC} xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><mc:Choice Requires="${needs}">${known}</mc:Choice><mc:Fallback>${old}</mc:Fallback></mc:AlternateContent>`
+    const vanish = twice('w14', '<w:vanish/>', '')
+    const hiding = `<w:styles ${W}><w:style w:type="character" w:styleId="off"><w:rPr>${vanish}</w:rPr></w:style></w:styles>`
+    const body = `<w:p>${words(SEEN)}${words(' secret', vanish)}${words(' secret', '<w:rStyle w:val="off"/>')}</w:p>`
+    expect((await read('a.docx', word(body, { 'word/styles.xml': hiding }))).trim()).toBe(SEEN)
+
+    const shape = (text: string, properties: string) =>
+      `<p:sp><p:nvSpPr>${properties}</p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`
+    const off = '<p:cNvPr id="2" name="x" hidden="1"/>'
+    const on = '<p:cNvPr id="2" name="x"/>'
+    const slide = `<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>${shape(SEEN, on)}${shape('secret', twice('p14', off, on))}${twice('w14', shape('secret', off), shape('secret', on))}</p:spTree></p:cSld></p:sld>`
+    const deck = zip({
+      'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${OFFICE}"><p:sldIdLst><p:sldId id="1" r:id="a"/></p:sldIdLst></p:presentation>`,
+      'ppt/_rels/presentation.xml.rels':
+        '<Relationships><Relationship Id="a" Target="slides/slide1.xml"/></Relationships>',
+      'ppt/slides/slide1.xml': slide,
+    })
+    expect(await read('a.pptx', deck)).toBe(`# Slide 1\n${SEEN}`)
   })
 
   it('keeps the emojis and arrows of a Word text', async () => {

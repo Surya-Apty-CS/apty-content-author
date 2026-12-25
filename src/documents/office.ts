@@ -176,7 +176,9 @@ const paragraph = (element: Element): string =>
 /** Takes out what is hidden by the eye in PowerPoint's list of objects. */
 function takeOutHiddenShapes(slide: Element): void {
   for (const properties of everyOf(slide, 'cNvPr').filter(isMarkedHidden)) {
-    const shape = properties.parentNode?.parentNode
+    let holder = properties.parentNode as Element | null
+    while (holder && !/^nv\w*Pr$/.test(nameOf(holder))) holder = holder.parentNode as Element | null
+    const shape = holder?.parentNode
     shape?.parentNode?.removeChild(shape)
   }
 }
@@ -206,8 +208,8 @@ export function textOfSlides(parts: Parts, path: string): string {
   return slides
     .flatMap((slide, index) => {
       if (!slide || attribute(slide, 'show') === '0') return []
+      keepWhatIsShown(slide, 'powerpoint', takeOutHiddenShapes)
       takeOutHiddenShapes(slide)
-      keepWhatIsShown(slide, 'powerpoint')
       const lines = slideLines(slide)
         .filter(line => line.trim())
         .map(count)

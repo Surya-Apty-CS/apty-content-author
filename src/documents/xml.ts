@@ -83,13 +83,21 @@ function isKnownTo(program: Program, namespace: string | null): boolean {
   return KNOWN.has(namespace ?? '') && (only === undefined || only === program)
 }
 
-const wordsOf = (element: Element | undefined): string => (element?.textContent ?? '').replace(/\s+/g, '')
-
 /**
  * Some content is there twice, the second time for older programs. Only what a person sees today is kept. If the
- * first needs something that is not known here, and the words differ, nobody can tell which are seen. Then none are.
+ * first needs something that is not known here, and the words differ that can be seen, nobody can tell which of
+ * them are. Then none is kept. `takeOutHidden` takes out what cannot be seen.
  */
-export function keepWhatIsShown(root: Element, program: Program): void {
+export function keepWhatIsShown(
+  root: Element,
+  program: Program,
+  takeOutHidden: (copy: Element) => void,
+): void {
+  const seenIn = (way: Element | undefined): string => {
+    const copy = way?.cloneNode(true) as Element | undefined
+    if (copy) takeOutHidden(copy)
+    return (copy?.textContent ?? '').replace(/\s+/g, '')
+  }
   for (const both of everyOf(root, 'AlternateContent')) {
     const isKnown = (choice: Element) => {
       const needs = (attribute(choice, 'Requires') ?? '').split(/\s+/).filter(Boolean)
@@ -98,8 +106,8 @@ export function keepWhatIsShown(root: Element, program: Program): void {
     const choices = childrenOf(both).filter(way => nameOf(way) === 'Choice')
     const older = childOf(both, 'Fallback')
     const known = choices.find(isKnown)
-    const words = known ? '' : wordsOf(older)
-    const shown = known ?? (choices.every(choice => wordsOf(choice) === words) ? older : undefined)
+    const words = known ? '' : seenIn(older)
+    const shown = known ?? (choices.every(choice => seenIn(choice) === words) ? older : undefined)
     for (const part of shown ? childrenOf(shown) : []) both.parentNode?.insertBefore(part, both)
     both.parentNode?.removeChild(both)
   }
