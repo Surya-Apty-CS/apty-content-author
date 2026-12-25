@@ -81,7 +81,6 @@ const FINAL_PHRASES = [
 const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to back|release notes?)/g
 
 const FINAL = new Set(FINAL_WORDS)
-const LONGEST = Math.max(...FINAL_WORDS.map(({ length }) => length))
 const DOUBTFUL = new Set(DOUBTFUL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
 export const BORROWED: ReadonlySet<string> = new Set(['nearby text', MAYBE_RECORD, 'column'])
@@ -99,21 +98,18 @@ export type Pressable = Pick<
 /** Characters that show nothing can stand inside a word or between two, so a label with some is read in every way. */
 const readings = (label: string): string[] => [...new Set([label, legible(label), legible(label, ' ')])]
 
-/** Whether a final word comes out when only some of these characters are taken for a space. */
+/** Finds a final word or phrase with such characters, here all "\0", in it or around it. */
+const FINAL_BETWEEN = new RegExp(
+  `(?:^|[ \\0])(?:${[...FINAL_WORDS, ...FINAL_PHRASES]
+    .map(said => [...said].map(letter => (letter === ' ' ? '[ \\0]' : letter)).join('\\0?'))
+    .join('|')})(?:$|[ \\0])`,
+)
+
+/** Whether something final comes out when only some of these characters are taken for a space. */
 function hidesFinalWord(label: string): boolean {
-  const parts = legible(label, '\0').split('\0')
+  const parts = legible(label, '\0').split('\0').map(normalise).filter(Boolean)
   // With one of them, the readings are all there is.
-  if (parts.length < 3) return false
-  return parts.some((_, from) => {
-    let joined = ''
-    return parts.slice(from).some(part => {
-      if (joined.length > LONGEST) return false
-      joined += part
-      return normalise(joined)
-        .split(' ')
-        .some(word => FINAL.has(word))
-    })
-  })
+  return parts.length > 2 && FINAL_BETWEEN.test(parts.join('\0'))
 }
 
 export const isFinalWord = (label: string): boolean =>
