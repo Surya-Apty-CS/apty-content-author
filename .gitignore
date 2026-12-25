@@ -8,3 +8,14 @@ author.config.json
 studio-5/
 author.rules.txt
 .vitest/
+
+# Settings and documents of a customer, put here by hand
+/*.config.json
+/studio-*/
+/*.doc?
+/*.pdf
+/*.xls?
+/*.ppt?
+/*.od?
+/*.rtf
+/*.csv

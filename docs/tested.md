@@ -1,6 +1,6 @@
 # What has been tested
 
-Run everything with `npm run check`. GitHub runs the same for each change.
+Run everything with `npm run check`. GitHub runs the same tests for each change.
 
 There are four states, and they are kept apart here: **tested on copies**, **tried on a build of the real Studio**, **seen
 on the real system**, and **not tested**.

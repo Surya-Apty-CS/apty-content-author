@@ -44,7 +44,8 @@ changed in the meantime is thrown away.
 ## Reading while clicking
 
 The AI writes the steps one after the other, and each one is used as soon as it is complete (`reading.ts`). Studio opens in
-the meantime, so the first click does not wait for the end of a long document. Code settles what a plan leaves open
+the meantime, so the first click does not wait for the end of a long document. Only Anthropic sends its answer bit by bit. The
+other providers answer in one go, so for a long document `ai.timeoutSeconds` may have to be raised. Code settles what a plan leaves open
 (`settle.ts`), and writes down each decision for the panel and the report:
 
 | What is open                                          | What happens                                         |
@@ -73,8 +74,7 @@ will show, so it can grow on the way:
 ## Your rules
 
 A rule is read by the AI once, when its words are new, and becomes a setting with the steps it is for: the kind of control, the
-action, one label, or the first or last step. Rules about wording go along when a plan is made. Every line is answered for: used, or not
-used and why. A line that asks for something forbidden is refused before the AI sees it.
+action, one label, or the first or last step. Rules about wording go along when a plan is made. Every line is answered for: used, or not used and why, also when there are more than 60 or one is longer than 400 characters. A line that asks for something forbidden is refused before the AI sees it.
 
 A setting is worked out in this order, and the later one wins: what Studio does by itself, `steps` in the settings, the
 rules for all steps, the rules for some steps, what was said about this very step. Until a control has been seen, its kind is a guess, so the
@@ -111,7 +111,8 @@ buttons in a table that is there for the layout, you are asked.
 2. **Identity**: the saved selector finds that very element
 3. **Only one**: it finds nothing else that is visible, in any frame
 4. **Right place**: the frame, shadow root and screen are right, and no frame is named by something that changes
-5. **Lasting**: it uses nothing that changes, such as counters, hover or animation classes, or positions
+5. **Lasting**: it uses nothing that changes, such as counters, hover or animation classes. If there is nothing better than a
+   position, the step passes with a remark, which the report shows at once
 6. **Trigger**: a click on a button, link, menu entry, tab or row moves the guide on, a field does with **Next**, and a
    checkbox with its change. The event was seen to happen, or **Next** is used instead
 7. **Saved**: the server stored what was asked
@@ -183,26 +184,29 @@ asked for it. It asks for that in its own browser while the editor is open, and 
   each step must be asked for by the text, final buttons are left to the person, doubtful ones are asked about, and
   nothing is done outside of the allowed addresses.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
-- A workflow that this run did not make is never changed. Steps that somebody added to its draft in the meantime are only
+- A workflow that this run did not make is never changed. Each save is looked at on its way to the server: if somebody has
+  opened another workflow in Studio in the meantime, it is held back, and the run ends there. Steps that somebody added to its draft in the meantime are only
   taken out after you say so.
 - The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
   in a frame of a host that nobody allowed. A person is asked about each new host of the application, once. A frame without an address
   counts to the page around it only if the browser lets that page reach into it.
-- What a reader of a document would not see is not read either: hidden words, rows, sheets, slides and
-  text boxes, and copies that a file keeps for older programs. On the
+- What a file marks as hidden is not read: words, rows, sheets, slides and text boxes, and copies that it keeps for older
+  programs. Letters that are only hard to see are read, such as white or tiny ones, those of a layer that a PDF does not
+  show, and parts of a web page that a style sheet hides. On the
   first page of the panel you see the text before it goes to the AI. A document named on the command line goes there at once.
 - The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - What stands before a field in a table can be its name or the record of its row. If the table can be a list, those words
   are used on your computer only. A table without any headings looks like a form, and there they count as the name.
-- The words of a control that can belong to a record stay on your computer, too: a name in a list that shares a word with
-  its row, for example "Edit Jane Example", a tooltip that repeats what stands in its field, and the title of a group
+- The words of a control that can belong to a record stay on your computer, too: a name in a list that shares a word with its row, for example "Edit Jane Example" (not with another row, such as one that
+  names a group), a tooltip that repeats what stands in its field, and the title of a group
   inside a row. There are two limits. A link or button outside every list is a control like any other, and the AI gets its
   words, even when they are the name of a record. And a table without headings above its columns can as well be a form.
   There, a name that stands beside a control or in its label counts as the name of the control.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.
-- The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`
+- The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. Values of one or
+  two characters stay, because hiding every "1" would make the report unreadable. `procedure.txt`
   and `plan.json` hold your text as you wrote it.
 
 ## Large pages and long workflows
@@ -226,7 +230,8 @@ it from afar, and a shared store for runs and keys.
 
 ## Changing the code
 
-- `npm run check` does what GitHub does for each change: types, style and all tests. The tests need Chromium, but no key
+- `npm run check` looks at types and style and runs all tests. GitHub does the same for each change, with the oldest and the
+  newest Node, and looks for known problems in the packages. The tests need Chromium, but no key
   and no Studio.
 - `npm run build` has to come before the tests in `test/browser` and `test/e2e`, because they use what was built.
 - The panel's colours, sizes and fonts are variables in `src/panel/web/styles/tokens.css`, each with its light and its dark

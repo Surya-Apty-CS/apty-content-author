@@ -53,8 +53,9 @@ You can change `author.config.json` by hand, too. These may be left out:
 Behind a company proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1` so that the AI can be reached. This needs Node 22.21
 or newer.
 
-Then check it all. This opens Studio on your application, looks for everything the tool works with, and names what is
-missing. It saves nothing. Run it once for each new version of Studio.
+Then check Studio. This opens it on your application, looks for what the tool works with there, and names what is missing. It
+saves nothing, so it cannot look at the preview, which needs a saved draft. Run it once for each new version of Studio, and
+begin with a short workflow then. `npm run author -- doctor` checks the settings, the AI and the browser alone.
 
 ```bash
 npm run author -- doctor --live
@@ -70,7 +71,8 @@ A panel opens in your browser. Drop a document in it, or type what the workflow 
 
 1. The panel shows the text of the document. Take out what does not belong to the task, and press **Build the workflow**.
    That is your go-ahead: from here the tool clicks in your test system without asking you to approve a plan first.
-2. Studio opens on your application while the AI is still reading. Sign in to both when asked. Passwords are never read or
+2. Studio opens on your application while the AI is still reading. With Anthropic, the first click comes before the end of a
+   long document. The other providers answer in one go. Sign in to both when asked. Passwords are never read or
    stored. If your application belongs to another account, the tool waits while you switch Studio to it. Studio remembers
    that for the next run.
 3. The tool does each step once, as soon as it has been read: finds the control, captures it in Studio, sets it up by its
@@ -81,7 +83,7 @@ A panel opens in your browser. Drop a document in it, or type what the workflow 
 6. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
 
 What the text leaves open does not hold the work up. Missing sample values are made up, a line such as "If there are more
-contacts" is passed over, and the report lists each of these under **What the text left open**.
+contacts" is passed over, and so is a line that no step was made of. The report lists each of these under **What the text left open**.
 
 To look through the steps before anything is clicked, switch on **Show me the steps before the work begins**, or start with
 `--check`. The steps are then drawn as Studio draws a workflow, and you can change them, add a message or a branch, and approve.
@@ -107,13 +109,13 @@ about one step wins over them. Rules can't publish, press final buttons, switch 
 
 ### While it works
 
-| You                              | What happens                                                                                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Click or type in the application | It stops at once. Press **Continue** when it should go on. It reads the screen again first                                           |
-| Press **Pause** or F8            | It stops before its next action. F8 again goes on. On a Mac it is fn+F8, and fn+F9 to stop                                           |
-| Press **Stop**, F9 or Ctrl+C     | It ends the run after what is under way, such as a save. `resume` goes on from the last saved step. Ctrl+C once more ends it at once |
-| Type what should be different    | It changes the step, in Studio too if it is saved already, and checks it again                                                       |
-| Change the speed                 | It counts from the next action on                                                                                                    |
+| You                                                        | What happens                                                                                                                         |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Click or type in the application                           | It stops at once. Press **Continue** when it should go on. It reads the screen again first                                           |
+| Press **Pause**, or F8 in the panel                        | It stops before its next action. F8 again goes on. On a Mac it is fn+F8, and fn+F9 to stop                                           |
+| Press **Stop**, F9 in the panel, or Ctrl+C in the terminal | It ends the run after what is under way, such as a save. `resume` goes on from the last saved step. Ctrl+C once more ends it at once |
+| Type what should be different                              | It changes the step, in Studio too if it is saved already, and checks it again                                                       |
+| Change the speed                                           | It counts from the next action on                                                                                                    |
 
 Corrections are written as you would say them: _use "Partner name" as the wording, not "Name"_, _the value should be
 Example Bikes_, _that is the wrong Settings, take the one in the menu_, _add a step that opens Addresses_, _leave this
@@ -128,7 +130,9 @@ out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the 
 | Presentation | PowerPoint (`.pptx`), OpenDocument                                              |
 
 Pictures are not read. A scanned PDF has no text in it, so the tool says so and asks for the text. Save old `.doc`, `.xls`
-and `.ppt` files in the new format first. Hidden words, rows, sheets, slides and text boxes are left out.
+and `.ppt` files in the new format first. What a file marks as hidden is left out: words, rows, sheets, slides and text boxes.
+Letters that are only hard to see, because they are white or tiny, are read. Look through the text in the panel when a
+document comes from outside.
 
 A good procedure names each control as the screen shows it and gives a sample value for each field:
 
@@ -177,13 +181,13 @@ These stay with you, in Studio:
 
 ## What the report says
 
-| Result        | Meaning                                                              |
-| ------------- | -------------------------------------------------------------------- |
-| **Passed**    | Every check that applies passed, and the preview showed the step     |
-| **Repaired**  | The same, after the tool replaced something, such as a poor selector |
-| **Needs you** | Something is wrong or could not be proven. The report says what      |
+| Result        | Meaning                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| **Passed**    | No check failed, and the preview showed the step. A remark marked with **!** is worth a look |
+| **Repaired**  | The same, after the tool replaced something, such as a poor selector                         |
+| **Needs you** | Something is wrong or could not be proven. The report says what                              |
 
-`report.html` and `report.json` hold no sample values. In the same folder, `procedure.txt` and `plan.json` hold what you
+`report.html` and `report.json` hold no sample values, apart from those of one or two characters. In the same folder, `procedure.txt` and `plan.json` hold what you
 gave as you wrote it, so leave those two out when you pass a run on.
 
 Final buttons (Save, Submit, Delete, Approve and the like) are captured but **not pressed** by the tool. If steps come after
