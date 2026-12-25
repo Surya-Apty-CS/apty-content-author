@@ -119,12 +119,15 @@ describe('judge', () => {
     expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('capture-only')
   })
 
-  it.each(['Close order details', 'Cancel order search', 'Create invoice report', 'Post codes'])(
-    'presses "%s", which only opens or closes something',
-    label => {
-      expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('allow')
-    },
-  )
+  it.each([
+    'Close order details',
+    'Close order details panel (Esc)',
+    'Cancel order search',
+    'Create invoice report',
+    'Post codes',
+  ])('presses "%s", which only opens or closes something', label => {
+    expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('allow')
+  })
 
   it('never presses anything for a message or a branch', () => {
     for (const action of ['message', 'branch'] as const)

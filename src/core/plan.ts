@@ -233,7 +233,7 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
       continue
     }
     const isNote = NOT_A_STEP.test(line) && !/^step\s*\d/i.test(line)
-    const isPart = words.includes(' ') && broken.some(source => source.includes(words))
+    const isPart = words.includes(' ') && broken.some(source => source.startsWith(words))
     if (bare && !isNote && !isHeader(line) && !isIn(covered) && !isPart) {
       add(null, `No step covers this line: "${line}"`, false, { lacks: 'step', line })
     }

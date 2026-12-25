@@ -266,13 +266,17 @@ const holdsSeveral = remembering(
 
 const SETTABLE =
   'input:not([type="hidden"]), select, textarea, [role="switch"], [role="checkbox"], [role="combobox"]'
-const NO_NAME = `${SETTABLE}, button, [role="button"], i, [aria-hidden="true"]`
+const NO_NAME = `${SETTABLE}, button, [role="button"], i[class], [aria-hidden="true"]`
 
 /** How many fields have words of their own before them. The box that takes a whole record stands before its name. */
 function namedFields(cell: Element): number {
-  const names = [...textsIn(cell)].filter(text => normalise(text.data) && !holderOf(text).closest(NO_NAME))
+  const isName = (text: Text): boolean => {
+    const other = holderOf(text).closest(NO_NAME)
+    return normalise(text.data) !== '' && !(other && contains(cell, other))
+  }
   const comesBefore = (one: Node, other: Node): boolean =>
     (one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  const names = [...textsIn(cell)].filter(isName)
   const fields = safeQuery(cell, SETTABLE)
   return fields.filter((field, at) => {
     const last = fields[at - 1]
@@ -285,17 +289,24 @@ const spansColumns = (cell: Element): boolean =>
 
 /** Whether a row of a list has nothing but a form in it, as an opened record often shows one below itself. */
 export function isOpenedForm(row: Element): boolean {
-  const filled = [...row.children].filter(cell => !isEmpty(cell))
-  const [cell] = filled
-  if (!cell || filled.length > 1 || (row.childElementCount > 1 && !spansColumns(cell))) return false
+  const [cell, ...others] = [...row.children].filter(part => !isEmpty(part))
   // Some lists put all cells of a row into one box.
-  if (safeQuery(cell, CELL).some(inner => closest(inner, ROW) === row)) return false
+  if (!cell || others.length > 0 || safeQuery(cell, CELL).some(inner => closest(inner, ROW) === row))
+    return false
   const named = namedFields(cell)
-  if (named !== 1) return named > 1
+  if (named === 0 || spansColumns(cell)) return named > 0
+  if (row.childElementCount > 1) return named > 1
   const list = closest(row, TABLE)
-  return (
-    spansColumns(cell) || (list !== null && safeQuery(list, ROW).some(other => other.childElementCount > 1))
+  if (!list) return named > 1
+  const rows = safeQuery(list, ROW).filter(
+    other => closest(other, TABLE) === list && !closest(other, 'tfoot'),
   )
+  if (rows.some(other => other.childElementCount > 1)) return true
+  // In a list with a single column, each record can have fields of its own.
+  const records = rows.filter(
+    other => !isHeadingRow(other) && !other.querySelector(':scope > th:not([scope="row"])'),
+  )
+  return named > 1 && records.some(record => safeQuery(record, SETTABLE).length === 0)
 }
 
 const FOREIGN = /[^\u0000-\u024f]/

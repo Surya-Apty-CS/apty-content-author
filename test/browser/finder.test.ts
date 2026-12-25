@@ -158,6 +158,14 @@ it.each([
       <div><div role="row"><div role="gridcell">${NEXT_TO_FIELD}</div></div></div></div>`,
   ],
   [
+    'such a form beside an empty cell',
+    `<table>${CITIES}<tr><td></td><td>Name <input> ${NEXT_TO_FIELD}</td></tr><tr><td>1</td><td>2</td></tr></table>`,
+  ],
+  [
+    'such a form in a window that is hidden from screen readers',
+    `<div aria-hidden="true">${opened(`<div>Name <input></div><i>Active</i> ${TICK}`)}</div>`,
+  ],
+  [
     'such a form in a list with one column',
     `<table><tr><th>City</th></tr><tr><td>Riverton</td></tr><tr><td>Name <input> ${NEXT_TO_FIELD}</td></tr></table>`,
   ],
@@ -178,6 +186,8 @@ it.each([
   expect(questions).toHaveLength(1)
 })
 
+const CARD = (name: string) =>
+  `<tr><td><span>${name}</span> <div>Quantity <input></div> <div>Price <input></div></td></tr>`
 it.each([
   [
     'a list with all cells of a row in one box',
@@ -188,6 +198,15 @@ it.each([
   [
     'a list with one column',
     `<table><tr><th>City</th></tr><tr><td>${TICK} Riverton <input></td></tr><tr><td>${TICK} Lakeside <input></td></tr></table>`,
+  ],
+  [
+    'a list with one column where each record has two fields',
+    `<table><tr><th>City</th></tr>${['Riverton', 'Lakeside'].map(CARD).join('')}</table>`,
+  ],
+  [
+    'a list with one column and more below it',
+    `<table><tr><th>City</th></tr><tr><td>Riverton <input></td></tr><tr><td>Lakeside <input></td></tr>
+      <tfoot><tr><td>2 rows</td><td><button>Next</button></td></tr></tfoot></table>`,
   ],
   [
     'a row above a group, with a box to tick all of it',
