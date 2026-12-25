@@ -134,6 +134,13 @@ it('asks when a record and a list inside another one say the same', async () => 
   expect(await search('Riverton', {}, page)).toMatchObject({ text: null, questions: [{}] })
 })
 
+it('lets a person choose between a row and a cell that say the same', async () => {
+  const page = `<table>${CITIES}<tr><td>Riverton</td><td>1</td></tr><tr tabindex="0"><td>Springfield</td><td ${POINTER}>
+    <table><tr tabindex="0"><th>Site</th><td role="gridcell">Riverton</td></tr></table></td></tr></table>`
+  const found = await search('City', { kind: 'cell', sampleData: 'Riverton' }, page)
+  expect(found).toMatchObject({ text: null, questions: [{ detail: '2 controls fit equally well.' }] })
+})
+
 const JANE = '<a href="#">Jane Example</a>'
 const EDIT = '<button title="Edit Jane Example"><i class="icon-edit"></i></button>'
 const CUSTOMERS = (name: string) =>
@@ -278,6 +285,20 @@ it.each([
   [
     'a tick box beside the same name in a cell with several fields',
     CUSTOMERS('Jane Example <input><input type="checkbox" title="Jane Example">'),
+  ],
+  ['a field with the name for a label', CUSTOMERS('<label>Jane Example <input></label>')],
+  [
+    'a button beside a field with the name for a label',
+    CUSTOMERS('<label>Jane Example <input></label> <button title="Edit Jane"></button>'),
+  ],
+  [
+    'a list of one column with its heading in a table above it',
+    `<table><tr><th>Customer</th></tr></table><table><tr><td>${JANE} ${EDIT}</td></tr></table>`,
+  ],
+  [
+    'a row with more of the record above it',
+    `<table><tr><th></th><th>Customer</th><th>State</th></tr><tr><td>1</td><td>Jane Example</td><td>Open</td></tr>
+      <tr><td></td><td colspan="2">${EDIT}</td></tr></table>`,
   ],
   ['a field with its value in the tooltip', '<input value="Jane Example" title="Jane Example">'],
   [

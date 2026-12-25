@@ -23,12 +23,13 @@ const hasHeader = remembering(
   table => table.querySelector('thead th, tr > th, [role="columnheader"]') !== null,
 )
 
+const isEmpty = (cell: Element): boolean => cell.childElementCount === 0 && !cell.textContent?.trim()
+
 /** Whether the headings in a row name what stands beside them. One empty cell after several is just a column without a name. */
 function namesItsRow(row: Element): boolean {
   const cells = [...row.children]
   const after = cells.slice(cells.findIndex(cell => cell.localName === 'th') + 1)
   const plain = after.filter(cell => cell.localName === 'td')
-  const isEmpty = (cell: Element): boolean => cell.childElementCount === 0 && !cell.textContent?.trim()
   return plain.some(cell => !isEmpty(cell)) || (plain.length > 0 && cells.length - plain.length < 2)
 }
 
@@ -43,22 +44,23 @@ const hasColumns = remembering(table =>
   }),
 )
 
-/** Whether a table has nothing but headings of columns. A single one is the title of what comes below it. */
-const hasOnlyColumns = (table: Element): boolean =>
-  hasColumns(table) &&
-  table.querySelector(':not(thead) > tr > td') === null &&
-  safeQuery(table, 'tr').some(row => row.childElementCount > 1)
-
-/** Whether the headings of a table are in one of their own right above it, so that they stay while the rows move. */
-const isHeadedAbove = remembering(table => {
+/** The table right above another one, when it has nothing but headings, which stay while the rows below them move. */
+const headAbove = remembering((table): Element | null => {
   let part: Element | null = table
   for (let level = 0; part && level < 3; level++, part = part.parentElement) {
     const above = part.previousElementSibling
     if (!above) continue
     const head = above.matches('table') ? above : above.querySelector('table')
-    return head !== null && hasOnlyColumns(head)
+    return head && hasColumns(head) && !head.querySelector(':not(thead) > tr > td') ? head : null
   }
-  return false
+  return null
+})
+
+/** Whether the columns of a table have their headings above it. A single one over several columns can be the title of a form. */
+const isHeadedAbove = remembering(table => {
+  const head = headAbove(table)
+  const hasSeveral = (part: Element): boolean => safeQuery(part, 'tr').some(row => row.childElementCount > 1)
+  return head !== null && (hasSeveral(head) || !hasSeveral(table))
 })
 
 /** Whether what stands in the rows of a table has to be taken for records. */
@@ -181,6 +183,10 @@ const spansInto = remembering(table => {
 const cellsOfRecord = remembering((row): Element[] => {
   const parts = [row]
   const spans: Element[] = []
+  // A row with one thing in it often shows more of the record above it.
+  const isAlone = [...row.children].filter(cell => !isEmpty(cell)).length === 1
+  const above = isAlone ? row.previousElementSibling : null
+  if (above?.matches(ROW) && !isHeadingRow(above)) parts.push(above)
   const grid = closest(row, GRID)
   const number = numberOf(row)
   if (grid && number) parts.push(...(rowsByNumber(grid).get(number) ?? []))
@@ -269,8 +275,11 @@ function speaksOfRecord(element: Element, name: string, row: Element, isInInnerL
     // The other rows of a list inside the record are records of their own.
     const isAroundList = isInInnerList && contains(cell, element)
     const said = isAroundList ? saidInOwn(cell) : saidInCell(cell)
+    // Several fields in one cell have labels that share words, as in a form.
+    const isForm = holdsSeveral(cell)
     return said.some(
-      piece => piece.field !== element && (piece.isLabel ? like.inTexts(piece) : like.inWords(piece)),
+      piece =>
+        piece.field !== element && (isForm && piece.isLabel ? like.inTexts(piece) : like.inWords(piece)),
     )
   })
 }
@@ -300,7 +309,9 @@ function maySpeakOfRecord(element: Element, name: string, row: Element): boolean
 /** Whether the name of a control, or of the section around it, speaks of the record it belongs to. */
 export function saysRecord(element: Element, label: string, profile: AppProfile): boolean {
   const outer = [...ancestors(element, true)]
-  const isInTable = outer.some(part => part.matches(TABLE) && (isList(part) || hasHeader(part)))
+  const isInTable = outer.some(
+    part => part.matches(TABLE) && (isList(part) || hasHeader(part) || headAbove(part) !== null),
+  )
   if (!isInTable && !rowOf(element, profile)) return false
   const name = normalise(label)
   let isInList = false

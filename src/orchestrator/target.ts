@@ -93,7 +93,8 @@ export function rank<T>(
       score += place * 0.2 - 0.1
       if (place < 0.6) exact = false
     }
-    if (step.kind && step.kind !== info.kind) score -= 0.1
+    // One record is as good as another: whether it is a row or a cell says nothing.
+    if (step.kind && step.kind !== info.kind && !info.isRecordData) score -= 0.1
     if (!info.enabled) score -= 0.02
     ranked.push({ item, info, score, exact })
   }
