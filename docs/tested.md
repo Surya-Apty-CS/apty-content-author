@@ -29,8 +29,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - Taking a record in a list, and not the tick box, dropdown or lookup button beside its name
 - A list inside a table that is there for the layout, or inside a record: its own record is taken, and not the whole area
   around it. The row of a form and a bar of buttons are asked about.
-- Names in lists that say little about themselves: in a box for the look, inside another record, with the headings in a
-  table of their own, or repeated in a tooltip. None of them goes to the AI.
+- Names in lists that say little about themselves: in a box for the look, inside another record, with the headings or the
+  first column in a table of their own, in a picture or a hidden column, or repeated in a tooltip or in the title of a
+  group. None of them goes to the AI.
 - Labels with characters that nobody sees, such as a soft hyphen in "Delete"
 - Made-up values, also one that the application refuses; lookup buttons known only by the field beside them; a record in a
   list, named with and without saying that it is one, below a record with a longer name, and in a list that draws or fetches

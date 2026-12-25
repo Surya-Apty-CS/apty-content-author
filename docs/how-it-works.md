@@ -195,10 +195,11 @@ asked for it. It asks for that in its own browser while the editor is open, and 
   no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - What stands before a field in a table can be its name or the record of its row. If the table can be a list, those words
   are used on your computer only. A table without any headings looks like a form, and there they count as the name.
-- The words of a control that can belong to a record stay on your computer, too: every name in a list that shares a word
-  with its row, for example "Edit Jane Example". There are two limits. A link or button outside every list is a control like
-  any other, and the AI gets its words, even when they are the name of a record. And in a table without headings above its
-  columns, a name that says just what stands beside its control counts as its own, as in a form.
+- The words of a control that can belong to a record stay on your computer, too: a name in a list that shares a word with
+  its row, for example "Edit Jane Example", a tooltip that repeats what stands in its field, and the title of a group
+  inside a row. There are two limits. A link or button outside every list is a control like any other, and the AI gets its
+  words, even when they are the name of a record. And a table without headings above its columns can as well be a form.
+  There, a name that stands beside a control or in its label counts as the name of the control.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.
 - The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`
