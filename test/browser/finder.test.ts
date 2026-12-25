@@ -259,6 +259,26 @@ it.each([
         <td><button title="Copy for Jane"></button></td></tr></table>`,
     ),
   ],
+  [
+    'a list with a title and one cell in each row',
+    `<table>${TITLE}<tr><td>Jane Example ${EDIT}</td></tr></table>`,
+  ],
+  [
+    'a tick box beside the name in a field, in a list with one cell in each row',
+    `<table>${TITLE}<tr><td><input value="Jane Example"> <input type="checkbox" title="Pick Jane Example"></td></tr></table>`,
+  ],
+  [
+    'a button with a part of the name, in a cell with several fields',
+    CUSTOMERS('Jane Example <input><input> <button title="Edit Jane"></button>'),
+  ],
+  [
+    'a button beside the label of a tick box that is the name',
+    CUSTOMERS('<label><input type="checkbox"> Jane Example</label> <button title="Edit Jane"></button>'),
+  ],
+  [
+    'a tick box beside the same name in a cell with several fields',
+    CUSTOMERS('Jane Example <input><input type="checkbox" title="Jane Example">'),
+  ],
   ['a field with its value in the tooltip', '<input value="Jane Example" title="Jane Example">'],
   [
     'a dropdown that says its value',
@@ -386,6 +406,11 @@ it.each([
     `<table><tr><th>Name</th><td><label for="a">First name</label><input id="a"> <label for="b">Last name</label>
       <input id="b"></td></tr></table>`,
     'Last name',
+  ],
+  [
+    'a field in a form below a title in a table of its own',
+    `<table><tr><th>Address</th></tr></table><table><tr><td>${NAMED}</td></tr></table>`,
+    'City',
   ],
   [
     'a dropdown that shows its own name as long as nothing is chosen',

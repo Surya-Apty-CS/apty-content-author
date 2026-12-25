@@ -43,6 +43,12 @@ const hasColumns = remembering(table =>
   }),
 )
 
+/** Whether a table has nothing but headings of columns. A single one is the title of what comes below it. */
+const hasOnlyColumns = (table: Element): boolean =>
+  hasColumns(table) &&
+  table.querySelector(':not(thead) > tr > td') === null &&
+  safeQuery(table, 'tr').some(row => row.childElementCount > 1)
+
 /** Whether the headings of a table are in one of their own right above it, so that they stay while the rows move. */
 const isHeadedAbove = remembering(table => {
   let part: Element | null = table
@@ -50,7 +56,7 @@ const isHeadedAbove = remembering(table => {
     const above = part.previousElementSibling
     if (!above) continue
     const head = above.matches('table') ? above : above.querySelector('table')
-    return head !== null && hasColumns(head) && head.querySelector(':not(thead) > tr > td') === null
+    return head !== null && hasOnlyColumns(head)
   }
   return false
 })
@@ -191,25 +197,32 @@ const cellsOfRecord = remembering((row): Element[] => {
 interface Said {
   text: string
   field: Element | null
+  /** Whether it is the label of a field to fill in. The label of a tick box often is the record. */
+  isLabel: boolean
 }
+
+const isFilledIn = (element: Element): boolean =>
+  showsValue(element) && (!(element instanceof HTMLInputElement) || takesText(element))
 
 /** What an element says, piece by piece, and what stands in its fields. */
 function readPieces(element: Element, isLeftOut: (part: Element) => boolean): Said[] {
   const found: Said[] = []
   // A column can be hidden, and a tooltip still say what stands in it.
   const isHidden = !isRendered(element)
-  const read = (part: Element): void => {
+  const read = (part: Element, isInLabel: boolean): void => {
     if (part.matches('script, style, template') || isLeftOut(part)) return
     if (part.localName !== 'slot' && !isHidden && !isRendered(part)) return
-    if (part instanceof HTMLImageElement) found.push({ text: part.alt, field: null })
+    const field = part instanceof HTMLLabelElement ? part.control : null
+    const isLabel = isInLabel || (field !== null && isFilledIn(field))
+    if (part instanceof HTMLImageElement) found.push({ text: part.alt, field: null, isLabel })
     const isButton = part instanceof HTMLInputElement && BUTTON_INPUTS.has(part.type)
-    if (isField(part)) found.push({ text: shownIn(part), field: isButton ? null : part })
+    if (isField(part)) found.push({ text: shownIn(part), field: isButton ? null : part, isLabel: false })
     else
       for (const node of drawnIn(part))
-        if (node instanceof Element) read(node)
-        else if (node instanceof Text) found.push({ text: node.data, field: null })
+        if (node instanceof Element) read(node, isLabel)
+        else if (node instanceof Text) found.push({ text: node.data, field: null, isLabel })
   }
-  read(element)
+  read(element, false)
   return found.map(said => ({ ...said, text: normalise(said.text) })).filter(({ text }) => text)
 }
 
@@ -224,9 +237,6 @@ const saysJust = (name: string, said: readonly Said[]): boolean =>
 const holdsSeveral = remembering(
   cell => safeQuery(cell, 'input:not([type="hidden"]), select, textarea').length > 1,
 )
-
-const isFilledIn = (element: Element): boolean =>
-  showsValue(element) && (!(element instanceof HTMLInputElement) || takesText(element))
 
 const FOREIGN = /[^\u0000-\u024f]/
 const HAN_PAIR = /(?=(\p{sc=Han}{2}))/gu
@@ -259,8 +269,9 @@ function speaksOfRecord(element: Element, name: string, row: Element, isInInnerL
     // The other rows of a list inside the record are records of their own.
     const isAroundList = isInInnerList && contains(cell, element)
     const said = isAroundList ? saidInOwn(cell) : saidInCell(cell)
-    const isLike = holdsSeveral(cell) && !isAroundList ? like.inTexts : like.inWords
-    return said.some(piece => piece.field !== element && isLike(piece))
+    return said.some(
+      piece => piece.field !== element && (piece.isLabel ? like.inTexts(piece) : like.inWords(piece)),
+    )
   })
 }
 
@@ -270,8 +281,8 @@ function speaksOfRecord(element: Element, name: string, row: Element, isInInnerL
  */
 function maySpeakOfRecord(element: Element, name: string, row: Element): boolean {
   const cells = [...row.children]
-  // One cell alone is there for the layout.
-  if (cells.length < 2) return false
+  // One cell alone around a table is there for the layout.
+  if (cells.length < 2 && row.querySelector(TABLE) !== null) return false
   const like = likenessTo(name)
   const isOfForm = (cell: Element): boolean => holdsSeveral(cell) || cell.querySelector('label') !== null
   const isOwn = [...cells, ...labelsOf(element)].some(part => saysJust(name, saidInOwn(part)))
