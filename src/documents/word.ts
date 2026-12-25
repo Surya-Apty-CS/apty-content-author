@@ -124,7 +124,7 @@ export async function textOfWord(parts: Parts): Promise<string> {
   const styles: Styles = new Map()
   for (const [, root] of roots) addStyles(root, styles)
   const cleaned = roots.map(([path, root]) => {
-    keepWhatIsShown(root)
+    keepWhatIsShown(root, 'word')
     takeOutHiddenShapes(root)
     unwrapTextBoxes(root)
     writeOutSymbols(root)

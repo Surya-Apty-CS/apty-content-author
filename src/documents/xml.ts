@@ -63,8 +63,6 @@ const KNOWN = new Set([
     'word/2023/wordml/word16du',
     'word/2024/wordml/sdtformatlock',
     'drawing/2010/main',
-    'drawing/2012/main',
-    'drawing/2014/main',
     'drawing/2014/chartex',
     'drawing/2015/9/8/chartex',
     'drawing/2015/10/21/chartex',
@@ -75,15 +73,15 @@ const KNOWN = new Set([
     'powerpoint/2012/main',
     'powerpoint/2015/09/main',
   ].map(part => `http://schemas.microsoft.com/office/${part}`),
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
-  'http://schemas.openxmlformats.org/drawingml/2006/main',
-  'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
-  'http://schemas.openxmlformats.org/presentationml/2006/main',
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
-  'http://schemas.openxmlformats.org/officeDocument/2006/math',
   'urn:schemas-microsoft-com:vml',
-  'urn:schemas-microsoft-com:office:office',
 ])
+type Program = 'word' | 'powerpoint'
+
+/** Neither program knows what only the other one has. */
+function isKnownTo(program: Program, namespace: string | null): boolean {
+  const only = /office\/(word|powerpoint)\//.exec(namespace ?? '')?.[1]
+  return KNOWN.has(namespace ?? '') && (only === undefined || only === program)
+}
 
 const wordsOf = (element: Element | undefined): string => (element?.textContent ?? '').replace(/\s+/g, '')
 
@@ -91,16 +89,17 @@ const wordsOf = (element: Element | undefined): string => (element?.textContent 
  * Some content is there twice, the second time for older programs. Only what a person sees today is kept. If the
  * first needs something that is not known here, and the words differ, nobody can tell which are seen. Then none are.
  */
-export function keepWhatIsShown(root: Element): void {
+export function keepWhatIsShown(root: Element, program: Program): void {
   for (const both of everyOf(root, 'AlternateContent')) {
     const isKnown = (choice: Element) => {
       const needs = (attribute(choice, 'Requires') ?? '').split(/\s+/).filter(Boolean)
-      return needs.length > 0 && needs.every(prefix => KNOWN.has(choice.lookupNamespaceURI(prefix) ?? ''))
+      return needs.length > 0 && needs.every(prefix => isKnownTo(program, choice.lookupNamespaceURI(prefix)))
     }
     const choices = childrenOf(both).filter(way => nameOf(way) === 'Choice')
     const older = childOf(both, 'Fallback')
-    const isSame = choices.every(choice => wordsOf(choice) === wordsOf(older))
-    const shown = choices.find(isKnown) ?? (isSame ? older : undefined)
+    const known = choices.find(isKnown)
+    const words = known ? '' : wordsOf(older)
+    const shown = known ?? (choices.every(choice => wordsOf(choice) === words) ? older : undefined)
     for (const part of shown ? childrenOf(shown) : []) both.parentNode?.insertBefore(part, both)
     both.parentNode?.removeChild(both)
   }

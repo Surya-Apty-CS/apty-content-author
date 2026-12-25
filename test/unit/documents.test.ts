@@ -190,6 +190,18 @@ describe('Excel', () => {
     expect(await read('a.xlsx', zipSync({ ...decoy, ...unzipSync(zip(real)) }))).toBe('# T\nClick New')
   })
 
+  it('follows no link out of the file or to something else, and no two beginnings', async () => {
+    const rows = `<row>${inline('A1', 'Click New')}</row>`
+    const book = unzipSync(workbook([{ name: 'S', rows }]))
+    const start = (type: string, more = '') =>
+      `<Relationship Id="r" Type="${type}/officeDocument" Target="xl/other.xml" ${more}/>`
+    const withLinks = (...links: string[]) =>
+      read('a.xlsx', zipSync({ ...book, ...unzipSync(zip({ '_rels/.rels': `<r>${links.join('')}</r>` })) }))
+    expect(await withLinks(start(OFFICE, 'TargetMode="External"'))).toBe('# S\nClick New')
+    expect(await withLinks(start('http://other.test'))).toBe('# S\nClick New')
+    await expect(withLinks(start(OFFICE), start(OFFICE))).rejects.toThrow('cannot be opened')
+  })
+
   it('gives up on a small file that repeats one text until the memory is full', async () => {
     const strings = `<si><t>${'x'.repeat(50_000)}</t></si>`
     const rows = '<row><c t="s"><v>0</v></c></row>'.repeat(100)

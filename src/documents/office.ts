@@ -56,24 +56,36 @@ export function unpack(data: Uint8Array): Parts {
 const partOf = (parts: Parts, path: string): Element | null =>
   parts[path] ? parseXml(strFromU8(parts[path])) : null
 
-/** What a part refers to: the ID it uses for it, what it is, and where it is. */
-function linksOf(parts: Parts, path: string): Array<{ id: string; kind: string; at: string }> {
+/** The two names under which Office writes what a link leads to. */
+const KIND =
+  /^http:\/\/(?:schemas\.openxmlformats\.org\/officeDocument\/2006|purl\.oclc\.org\/ooxml\/officeDocument)\/relationships\/(\w+)$/
+
+interface Links {
+  byId: Map<string, string>
+  byKind: Map<string, string>
+}
+
+/** Where the parts are that a part refers to, by the ID it uses for them and by what they are. */
+function linksOf(parts: Parts, path: string): Links {
   const rels = partOf(parts, posix.join(posix.dirname(path), '_rels', `${posix.basename(path)}.rels`))
-  return (rels ? childrenOf(rels) : []).map(link => {
+  const links: Links = { byId: new Map(), byKind: new Map() }
+  for (const link of rels ? childrenOf(rels) : []) {
+    if (attribute(link, 'TargetMode') === 'External') continue
     const target = attribute(link, 'Target') ?? ''
-    return {
-      id: attribute(link, 'Id') ?? '',
-      kind: posix.basename(attribute(link, 'Type') ?? ''),
-      at: target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target),
-    }
-  })
+    const at = target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target)
+    const kind = KIND.exec(attribute(link, 'Type') ?? '')?.[1] ?? ''
+    if (kind === 'officeDocument' && links.byKind.has(kind)) throw new Error('This file has two beginnings.')
+    links.byId.set(attribute(link, 'Id') ?? '', at)
+    links.byKind.set(kind, at)
+  }
+  return links
 }
 
 const USUAL = ['word/document.xml', 'xl/workbook.xml', 'ppt/presentation.xml']
 
 /** The part that Office opens first. A file can hold another one in the usual place, which nobody sees. */
 export const mainPartOf = (parts: Parts): string | undefined =>
-  linksOf(parts, '').find(({ kind }) => kind === 'officeDocument')?.at ?? USUAL.find(path => parts[path])
+  linksOf(parts, '').byKind.get('officeDocument') ?? USUAL.find(path => parts[path])
 
 /** The ID of a relation, and not the element's own ID beside it. */
 const linkId = (element: Element): string => {
@@ -85,8 +97,7 @@ const linkId = (element: Element): string => {
 export function textOfWorkbook(parts: Parts, path: string): string {
   const workbook = partOf(parts, path)!
   const links = linksOf(parts, path)
-  const linked = (kind: string) =>
-    partOf(parts, links.find(link => link.kind === kind)?.at ?? `xl/${kind}.xml`)
+  const linked = (kind: string) => partOf(parts, links.byKind.get(kind) ?? `xl/${kind}.xml`)
   const strings = linked('sharedStrings')
   const shared = strings
     ? childrenOf(strings).map(item =>
@@ -102,7 +113,7 @@ export function textOfWorkbook(parts: Parts, path: string): string {
   )
   const count = counter()
   const texts = sheets.flatMap(sheet => {
-    const content = partOf(parts, links.find(({ id }) => id === linkId(sheet))?.at ?? '')
+    const content = partOf(parts, links.byId.get(linkId(sheet)) ?? '')
     const lines = content ? tableLines(readSheet(content, shared, style)).map(count) : []
     return lines.length > 0 ? [`# ${attribute(sheet, 'name') ?? 'Sheet'}\n${lines.join('\n')}`] : []
   })
@@ -146,13 +157,13 @@ function slideLines(element: Element): string[] {
 export function textOfSlides(parts: Parts, path: string): string {
   const links = linksOf(parts, path)
   const slides = allOf(partOf(parts, path)!, 'sldId').map(slide =>
-    partOf(parts, links.find(({ id }) => id === linkId(slide))?.at ?? ''),
+    partOf(parts, links.byId.get(linkId(slide)) ?? ''),
   )
   const count = counter()
   return slides
     .flatMap((slide, index) => {
       if (!slide || attribute(slide, 'show') === '0') return []
-      keepWhatIsShown(slide)
+      keepWhatIsShown(slide, 'powerpoint')
       const lines = slideLines(slide)
         .filter(line => line.trim())
         .map(count)
