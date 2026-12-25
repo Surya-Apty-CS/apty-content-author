@@ -135,6 +135,14 @@ export const isRendered = (element: Element): boolean =>
       } as CheckVisibilityOptions)
     : element.getClientRects().length > 0
 
+/** Whether the words in an element are seen. A box with `display: contents` is not drawn itself, but they are. */
+export function isSeen(element: Element): boolean {
+  if (isRendered(element)) return true
+  const { display, visibility } = getComputedStyle(element)
+  const outer = display === 'contents' && visibility === 'visible' ? parentOf(element) : null
+  return outer !== null && isSeen(outer)
+}
+
 const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]'
 
 export interface TextOptions {
@@ -155,7 +163,7 @@ export function visibleText(element: Element, { skip, limit = 400 }: TextOptions
     }
     if (!(node instanceof Element)) return
     if (NOT_CONTENT.has(node.tagName) || node.matches(FIELD) || (node !== element && skip?.(node))) return
-    if (node !== element && !isRendered(node) && node.localName !== 'slot') return
+    if (node !== element && !isSeen(node) && node.localName !== 'slot') return
     parts.push(' ')
     const shadow = shadowOf(node)
     if (shadow) shadow.childNodes.forEach(read)
@@ -175,7 +183,9 @@ export const holderOf = (text: Text): Element =>
 /** Texts for screen readers stand in a box of one pixel. */
 function isSqueezed(element: Element): boolean {
   const { width, height } = element.getBoundingClientRect()
-  return (width <= 1 || height <= 1) && getComputedStyle(element).overflow !== 'visible'
+  if (width > 1 && height > 1) return false
+  const { display, overflow } = getComputedStyle(element)
+  return display !== 'contents' && overflow !== 'visible'
 }
 
 /** What is drawn in an element: in its shadow root, or put into it as a slot. */
@@ -187,7 +197,7 @@ export function drawnIn(element: Element): Node[] {
 /** The pieces of text that are seen in an element, from first to last. */
 export function* textsIn(element: Element): Generator<Text> {
   if (NOT_CONTENT.has(element.tagName) || element.matches(FIELD)) return
-  if (element.localName !== 'slot' && (!isRendered(element) || isSqueezed(element))) return
+  if (element.localName !== 'slot' && (!isSeen(element) || isSqueezed(element))) return
   for (const node of drawnIn(element)) {
     if (node instanceof Text) yield node
     else if (node instanceof Element) yield* textsIn(node)

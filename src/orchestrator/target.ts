@@ -25,6 +25,8 @@ export interface Ranked<T> {
   info: ElementInfo
   score: number
   exact: boolean
+  /** Its name fits just as well, but can be that of a record. */
+  isHeld: boolean
 }
 
 export const fits = (action: ActionKind, info: ElementInfo): boolean => {
@@ -81,6 +83,7 @@ export function rank<T>(
     let exact =
       (own === 1 && (info.labelSource !== MAYBE_RECORD || meansOnly(info.kind))) ||
       (beside === 1 && (!info.besideIsWithheld || meansOnly('button')))
+    let isHeld = !exact && (own === 1 || beside === 1)
     if (step.menuPath.length > 0) {
       if (info.menuPath.length > 0 && !samePath(step.menuPath, info.menuPath)) continue
       if (info.kind !== 'menu-item') score -= 0.15
@@ -91,12 +94,12 @@ export function rank<T>(
         ...info.section.split(' in ').map(part => similarity(step.section!, part)),
       )
       score += place * 0.2 - 0.1
-      if (place < 0.6) exact = false
+      if (place < 0.6) exact = isHeld = false
     }
     // One record is as good as another: whether it is a row or a cell says nothing.
     if (step.kind && step.kind !== info.kind && !info.isRecordData) score -= 0.1
     if (!info.enabled) score -= 0.02
-    ranked.push({ item, info, score, exact })
+    ranked.push({ item, info, score, exact, isHeld })
   }
   return ranked.sort((a, b) => b.score - a.score)
 }
@@ -110,6 +113,10 @@ export type Decision<T> =
 
 export const MAX_CANDIDATES = 40
 
+const PRESSED: ReadonlySet<ElementKind> = new Set(['button', 'link', 'menu-item', 'tab'])
+/** Whether the name of a step can mean the one as well as the other. A tick box is not a link of that name. */
+const isAlike = (a: ElementKind, b: ElementKind): boolean => a === b || (PRESSED.has(a) && PRESSED.has(b))
+
 /** Certain only when a single element carries exactly the label the plan asks for. */
 export function decide<T>(ranked: readonly Ranked<T>[]): Decision<T> {
   let exact = ranked.filter(entry => entry.exact)
@@ -119,7 +126,12 @@ export function decide<T>(ranked: readonly Ranked<T>[]): Decision<T> {
     const clear = exact.filter(entry => best.score - entry.score < 0.04)
     if (clear.length === 1) exact = clear
   }
-  if (exact.length === 1) return { kind: 'certain', item: exact[0]!.item }
+  const [only] = exact
+  if (only && exact.length === 1) {
+    const held = ranked.filter(({ isHeld, info }) => isHeld && isAlike(info.kind, only.info.kind))
+    if (held.length === 0) return { kind: 'certain', item: only.item }
+    exact = [only, ...held]
+  }
   if (exact.length > 1) return { kind: 'twins', items: exact.map(({ item }) => item) }
   if (ranked.length > 0)
     return { kind: 'unsure', items: ranked.slice(0, MAX_CANDIDATES).map(({ item }) => item) }

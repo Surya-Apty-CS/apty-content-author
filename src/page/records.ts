@@ -2,7 +2,7 @@ import { normalise } from '../core/text.js'
 import type { AppProfile } from '../profiles/types.js'
 import { BUTTON_INPUTS, isField, labelsOf, showsValue, shownIn, takesText, VALUES } from './fields.js'
 import { remembering } from './memo.js'
-import { ancestors, closest, contains, drawnIn, isRendered, safeQuery } from './tree.js'
+import { ancestors, closest, contains, drawnIn, isRendered, isSeen, safeQuery } from './tree.js'
 
 const ROW = '[role="row"], tr'
 const PRESENTATION = '[role="presentation"], [role="none"]'
@@ -44,13 +44,23 @@ const hasColumns = remembering(table =>
   }),
 )
 
+const tableIn = (part: Element): Element | null =>
+  part.matches('table') ? part : part.querySelector('table')
+
+/** What stands above a part of the page. A sign that shows while a list loads stays there, empty. */
+function partAbove(part: Element): Element | null {
+  let above = part.previousElementSibling
+  while (above && !tableIn(above) && !above.textContent?.trim()) above = above.previousElementSibling
+  return above
+}
+
 /** The table right above another one, when it has nothing but headings, which stay while the rows below them move. */
 const headAbove = remembering((table): Element | null => {
   let part: Element | null = table
   for (let level = 0; part && level < 3; level++, part = part.parentElement) {
-    const above = part.previousElementSibling
+    const above = partAbove(part)
     if (!above) continue
-    const head = above.matches('table') ? above : above.querySelector('table')
+    const head = tableIn(above)
     return head && hasColumns(head) && !head.querySelector(':not(thead) > tr > td') ? head : null
   }
   return null
@@ -217,7 +227,7 @@ function readPieces(element: Element, isLeftOut: (part: Element) => boolean): Sa
   const isHidden = !isRendered(element)
   const read = (part: Element, isInLabel: boolean): void => {
     if (part.matches('script, style, template') || isLeftOut(part)) return
-    if (part.localName !== 'slot' && !isHidden && !isRendered(part)) return
+    if (part.localName !== 'slot' && !isHidden && !isSeen(part)) return
     const field = part instanceof HTMLLabelElement ? part.control : null
     const isLabel = isInLabel || (field !== null && isFilledIn(field))
     if (part instanceof HTMLImageElement) found.push({ text: part.alt, field: null, isLabel })
@@ -243,6 +253,9 @@ const saysJust = (name: string, said: readonly Said[]): boolean =>
 const holdsSeveral = remembering(
   cell => safeQuery(cell, 'input:not([type="hidden"]), select, textarea').length > 1,
 )
+
+/** Whether a row has nothing but a form in it, as an opened record often shows one below itself. */
+export const isOpenedForm = (row: Element): boolean => row.childElementCount === 1 && holdsSeveral(row)
 
 const FOREIGN = /[^\u0000-\u024f]/
 const HAN_PAIR = /(?=(\p{sc=Han}{2}))/gu

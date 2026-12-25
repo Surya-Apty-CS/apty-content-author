@@ -141,6 +141,29 @@ it('lets a person choose between a row and a cell that say the same', async () =
   expect(found).toMatchObject({ text: null, questions: [{ detail: '2 controls fit equally well.' }] })
 })
 
+const opened = (form: string) => `<table><thead>${CITIES}</thead><tr><td>Riverton</td><td>1</td></tr>
+  <tr><td colspan="2">${form}</td></tr><tr><td>Lakeside</td><td>2</td></tr></table>`
+const OPENED = opened(
+  `<table><tr><td>Name</td><td><input></td></tr><tr><td>Active</td><td>${TICK}</td></tr></table>`,
+)
+it.each([
+  ['a form below an opened record', OPENED],
+  ['such a form without a table', opened(`<div>Name <input></div><div><span>Active</span> ${TICK}</div>`)],
+  [
+    'a form in a cell of a record',
+    `<table>${CITIES}<tr><td>Riverton</td><td><table><tr><td>Active</td><td>${TICK}</td></tr></table></td></tr></table>`,
+  ],
+])('asks whether a name in %s means its field', async (_, page) => {
+  const { text, questions } = await search('Active', {}, page)
+  expect(text).toBeNull()
+  expect(questions).toHaveLength(1)
+})
+
+it('sees that a control in a list has the same name as the one above it', async () => {
+  const found = await search('Active', {}, `<table><tr><td>Active</td><td>${TICK}</td></tr></table>${OPENED}`)
+  expect(found).toMatchObject({ text: null, questions: [{ detail: '2 controls fit equally well.' }] })
+})
+
 const JANE = '<a href="#">Jane Example</a>'
 const EDIT = '<button title="Edit Jane Example"><i class="icon-edit"></i></button>'
 const CUSTOMERS = (name: string) =>
@@ -346,6 +369,19 @@ it.each([
   [
     'a title in a row',
     CUSTOMERS('<section><h3>Jane Example</h3><button title="Edit"></button> <a href="#">1</a></section>'),
+  ],
+  [
+    'a row where a box is not drawn itself',
+    CUSTOMERS(`<div style="display: contents">Jane Example</div></td><td>${EDIT}`),
+  ],
+  [
+    'a list with a sign for loading below its headings',
+    `<table><tr><th>Customer</th><th></th></tr></table><div class="spinner"></div>
+      <table><tr><td>Jane Example</td><td>${EDIT}</td></tr></table>`,
+  ],
+  [
+    'a dropdown that shows more than what is chosen',
+    '<div role="combobox" tabindex="0" title="Jane Example"><span>Jane Example</span><span>Clear</span></div>',
   ],
 ])('keeps the names in %s from the AI', async (_, body) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
@@ -830,6 +866,12 @@ it.concurrent('opens the way that the plan names, whatever it is marked as', asy
     timeout: 500,
   })
   expect(way).toMatchObject({ open: { info: { label: 'More' } } })
+})
+
+it('sees the first rows again after it went through a list that draws them late', async () => {
+  const list = longList(citiesBut({ 2: 'Springfield North' }), 150)
+  const { questions } = await search('Name', { kind: 'cell', sampleData: 'Springfield' }, list)
+  expect(questions[0]!.detail).toBe('No record was found that says exactly this. One says this and more.')
 })
 
 it.concurrent(

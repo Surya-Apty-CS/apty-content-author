@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlanStep } from '../../src/core/plan.js'
-import type { ElementInfo } from '../../src/core/types.js'
+import { MAYBE_RECORD, type ElementInfo } from '../../src/core/types.js'
 import { agrees, decide, rank } from '../../src/orchestrator/target.js'
 import { info, planStep } from './make.js'
 
@@ -14,6 +14,19 @@ describe('choosing a control without AI', () => {
       kind: 'certain',
       item: wanted,
     })
+  })
+
+  it('sees that another one fits as well, although its name can be that of a record', () => {
+    const box = { label: 'Active', kind: 'checkbox' } as const
+    const items = [info({ id: 1, ...box }), info({ id: 2, ...box, labelSource: MAYBE_RECORD })]
+    const step = planStep({ label: 'Active' })
+    expect(decided(step, items)).toEqual({ kind: 'twins', items })
+    expect(decided(step, [items[0]!, { ...items[1]!, kind: 'link' }]).kind).toBe('certain')
+    const pressed = [
+      info({ id: 1, label: 'Active', kind: 'link' }),
+      { ...items[1]!, kind: 'button' as const },
+    ]
+    expect(decided(step, pressed).kind).toBe('twins')
   })
 
   it('tells two "Master Data" folders apart by their path', () => {

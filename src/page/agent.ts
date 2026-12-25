@@ -19,7 +19,7 @@ import { allDrawn, standsAlone, wordsNear, wordsOf } from './layout.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { inOneGo } from './memo.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
-import { isDoubtfulRow, isFormRow, isInnerRow, rowOf } from './records.js'
+import { isDoubtfulRow, isFormRow, isInnerRow, isOpenedForm, rowOf } from './records.js'
 import { isPassingFrame, propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -32,6 +32,7 @@ import {
   queryDeep,
   rememberClosedRoots,
   rootsOf,
+  safeQuery,
   visibleText,
   walk,
   type WalkResult,
@@ -532,9 +533,16 @@ function createAgent(): PageAgent {
       }
       for (const outer of outside.reverse())
         if (!found.some(({ element }) => contains(outer.element, element))) found.push(outer)
+      /** Whether the words stand before a field, in a form that is inside a record. */
+      const namesField = (inner: Element): boolean =>
+        isDoubtfulRow(inner, current) &&
+        safeQuery(inner, 'input:not([type="hidden"]), select, textarea').length > 0 &&
+        ` ${says(inner)} `.includes(` ${wanted} `)
       // The name of a field in a form, or of a button in a table for the layout, is not that of a record.
       const isDoubtful = (element: Element): boolean => {
+        if (safeQuery(element, 'tr, [role="row"]').some(namesField)) return true
         const row = rowOf(element, current)
+        if (row && isOpenedForm(row)) return true
         if (!row || !isDoubtfulRow(row, current)) return false
         return isFormRow(row) || !saysItself(row, 'button, [role="button"]')
       }

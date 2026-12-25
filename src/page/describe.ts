@@ -22,6 +22,7 @@ import {
   isRendered,
   parentOf,
   safeQuery,
+  textsIn,
   visibleText,
   type Root,
 } from './tree.js'
@@ -271,8 +272,12 @@ export function labelOf(element: Element, profile: AppProfile): Named {
 /** Whether a name repeats what stands in the control, as the tooltip of many dropdowns does. */
 const saysOwnValue = (element: Element, label: string): boolean =>
   element.matches(MAYBE_VALUES) &&
-  [element, ...element.querySelectorAll('input')]
-    .map(field => normalise(shownIn(field)))
+  [
+    ...[element, ...element.querySelectorAll('input')].map(shownIn),
+    // Piece by piece, too, because an arrow, a button "Clear" or a second value can stand beside it.
+    ...[...textsIn(element)].map(({ data }) => data),
+  ]
+    .map(normalise)
     .some(value => value.length > 1 && ` ${normalise(label)} `.includes(` ${value} `))
 
 /** Whether the name of a field, or of a button of its own, can give away what stands in it or in its record. */

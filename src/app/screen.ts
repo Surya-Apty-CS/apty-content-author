@@ -287,7 +287,7 @@ export class AppScreen {
     const deadline = Date.now() + SCROLLING
     const known = new Set<string>()
     let newAt = Date.now()
-    let isAtEnd = !(await this.scrollLists('start'))
+    let isAtEnd = !(await this.scrollToStart())
     for (;;) {
       const items = await this.inventory()
       if (await looksRight(items)) return items
@@ -311,8 +311,18 @@ export class AppScreen {
       await this.nextChange(isAtEnd ? 1_500 : this.timing.quiet)
       await this.settle(2_000)
     }
-    await this.scrollLists('start')
+    await this.scrollToStart()
     return seen
+  }
+
+  /** Waits for the first rows, because many a list draws them only once it has been scrolled there. */
+  private async scrollToStart(): Promise<boolean> {
+    const hasMoved = await this.scrollLists('start')
+    if (hasMoved) {
+      await this.nextChange(this.timing.quiet)
+      await this.settle(2_000)
+    }
+    return hasMoved
   }
 
   private async scrollLists(direction: 'start' | 'next'): Promise<boolean> {
