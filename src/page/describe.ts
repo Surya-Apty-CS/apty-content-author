@@ -20,6 +20,7 @@ import {
   closest,
   isClosedHost,
   isRendered,
+  isSeen,
   parentOf,
   safeQuery,
   textsIn,
@@ -222,7 +223,7 @@ export function labelOf(element: Element, profile: AppProfile): Named {
               skip: inner => {
                 if (profile.menu !== null && inner.matches(profile.menu.item + ', [role="group"]'))
                   return true
-                holdsValue ||= inner.matches(MAYBE_VALUES) && isRendered(inner)
+                holdsValue ||= inner.matches(MAYBE_VALUES) && isSeen(inner)
                 return false
               },
             }),

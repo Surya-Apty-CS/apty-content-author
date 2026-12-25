@@ -383,6 +383,10 @@ it.each([
     'a dropdown that shows more than what is chosen',
     '<div role="combobox" tabindex="0" title="Jane Example"><span>Jane Example</span><span>Clear</span></div>',
   ],
+  [
+    'a button around a chosen value that is not drawn as a box',
+    '<button><span role="combobox" style="display: contents">Jane Example</span></button>',
+  ],
 ])('keeps the names in %s from the AI', async (_, body) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
   const infos = (await app.inventory()).map(({ info }) => info)
