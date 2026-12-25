@@ -81,6 +81,7 @@ const FINAL_PHRASES = [
 const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to back|release notes?)/g
 
 const FINAL = new Set(FINAL_WORDS)
+const LONGEST = Math.max(...FINAL_WORDS.map(({ length }) => length))
 const DOUBTFUL = new Set(DOUBTFUL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
 export const BORROWED: ReadonlySet<string> = new Set(['nearby text', MAYBE_RECORD, 'column'])
@@ -95,8 +96,25 @@ export type Pressable = Pick<
   'label' | 'labelSource' | 'kind' | 'code' | 'inNavigation' | 'expanded'
 >
 
-/** Characters that show nothing can stand inside a word or between two, so a label with some is read in both ways. */
-const readings = (label: string): string[] => [...new Set([legible(label), legible(label, ' ')])]
+/** Characters that show nothing can stand inside a word or between two, so a label with some is read in every way. */
+const readings = (label: string): string[] => [...new Set([label, legible(label), legible(label, ' ')])]
+
+/** Whether a final word comes out when only some of these characters are taken for a space. */
+function hidesFinalWord(label: string): boolean {
+  const parts = legible(label, '\0').split('\0')
+  // With one of them, the readings are all there is.
+  if (parts.length < 3) return false
+  return parts.some((_, from) => {
+    let joined = ''
+    return parts.slice(from).some(part => {
+      if (joined.length > LONGEST) return false
+      joined += part
+      return normalise(joined)
+        .split(' ')
+        .some(word => FINAL.has(word))
+    })
+  })
+}
 
 export const isFinalWord = (label: string): boolean =>
   readings(label).some(said => FINAL.has(normalise(said)) || FINAL_WORDS_CJK.includes(said.trim()))
@@ -125,7 +143,10 @@ export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] 
 export const consequenceOf = (info: Pressable, profile: AppProfile): Consequence =>
   readings(info.label)
     .map(label => consequenceOfReading({ ...info, label }, profile))
-    .reduce((one, other) => (isWorse(other, one) ? other : one))
+    .reduce(
+      (one, other) => (isWorse(other, one) ? other : one),
+      hidesFinalWord(info.label) ? 'unclear' : 'none',
+    )
 
 function consequenceOfReading(info: Pressable, profile: AppProfile): Consequence {
   const code = info.code?.toLowerCase() ?? ''

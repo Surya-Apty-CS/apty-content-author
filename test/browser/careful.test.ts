@@ -614,6 +614,9 @@ it('reads a button without the characters that nobody sees', async () => {
     'De&shy;lete': 'final',
     'Sub&zwnj;mit': 'final',
     'Delete&#8203;Order': 'final',
+    'De&shy;lete&#8203;Order': 'final',
+    'De&#8203;lete&#8203;Order': 'unclear',
+    'Kun&shy;den&shy;ver&shy;wal&shy;tung': 'none',
     'Can&shy;cel': 'none',
   }
   const page = Object.keys(labels).map(label => `<button>${label}</button>`)
