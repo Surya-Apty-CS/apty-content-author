@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Page } from 'playwright'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { Report } from '../../src/report/report.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
 import { startFixtureApps } from '../fixtures/apps/server.js'
@@ -17,13 +17,18 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 /** A step as the AI answers it. */
 const drafted = (changes: Parameters<typeof step>[0]) => ({ ...step(changes), extras: [] })
 
+interface Ending {
+  code?: number | null
+  /** What a person types into the shell of a terminal window to start it. Without it, no terminal is there. */
+  typed?: (command: string) => string
+}
+
 /** Runs the built program beside an AI that answers with `reply`, and works its panel as a person would. */
 async function runProgram(
   args: string[],
   reply: (prompt: string) => unknown,
   person: (panel: Page, program: ChildProcess) => Promise<void>,
-  expected: number | null = 0,
-  inWindow = false,
+  { code: expected = 0, typed }: Ending = {},
 ) {
   const apps = await startFixtureApps()
   const folder = mkdtempSync(join(tmpdir(), 'program-'))
@@ -71,12 +76,20 @@ async function runProgram(
     }),
   )
 
+  writeFileSync(
+    join(folder, 'package.json'),
+    JSON.stringify({ scripts: { author: `node "${at('../../dist/cli.js')}"` } }),
+  )
   const command = [at('../../dist/cli.js'), 'run', ...args, '--no-open']
   // Killing "script" is what closing the window is: the shell in it is told, and tells the program again.
-  const program = inWindow
-    ? spawn('script', ['-qec', 'bash --norc -i', '/dev/null'], { cwd: folder })
+  const program = typed
+    ? spawn('script', ['-qec', 'bash --norc -i', '/dev/null'], {
+        cwd: folder,
+        // Or the shell cuts the history of whoever runs this test, and adds its own line.
+        env: { ...process.env, HISTFILE: '/dev/null' },
+      })
     : spawn(process.execPath, command, { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] })
-  program.stdin?.write(`"${process.execPath}" "${command.join('" "')}" & echo "PID:$!"; fg\n`)
+  if (typed) program.stdin?.write(`${typed(`"${process.execPath}" "${command.join('" "')}"`)}\n`)
   let output = ''
   const address = new Promise<string>(resolve =>
     program.stdout.on('data', chunk => {
@@ -87,7 +100,10 @@ async function runProgram(
   )
   program.stderr.on('data', chunk => (output += String(chunk)))
   const closed = new Promise<number | null>(resolve => program.on('close', resolve))
-  const ended = inWindow ? closed.then(() => endOf(Number(/PID:(\d+)/.exec(output)?.[1]))) : closed
+  const ended = closed.then(code => {
+    const [, pid] = /PID:(\d+)/.exec(output) ?? []
+    return pid ? endOf(Number(pid)) : code
+  })
   const browser = await chromium.launch()
   const inner = new URL(apps.inner).host
   try {
@@ -136,7 +152,7 @@ async function endOf(pid: number): Promise<null> {
     }
   }
   expect(isThere()).toBe(true)
-  await expect.poll(isThere, { timeout: 60_000 }).toBe(false)
+  await vi.waitUntil(() => !isThere(), { timeout: 60_000 })
   return null
 }
 
@@ -223,16 +239,60 @@ it.concurrent(
   120_000,
 )
 
-it.concurrent.each([
-  { how: 'Ctrl+C', signal: 'SIGINT', isWindow: false },
-  { how: 'a hang-up', signal: 'SIGHUP', isWindow: false },
-  // What "script" is given is spelled like this on Linux only.
-  ...(process.platform === 'linux'
-    ? [{ how: 'a closed terminal window', signal: 'SIGKILL', isWindow: true } as const]
-    : []),
-] as const)(
+interface EndingCase extends Ending {
+  how: string
+  /** What the person does in the middle of the run. */
+  end: (program: ChildProcess) => unknown
+  isTold: boolean
+}
+
+const pressCtrlC = (program: ChildProcess) => program.stdin?.write('\x03')
+const NPM = 'npm run -s --script-shell=/bin/bash author -- run steps.md --no-open'
+
+/** What "script" is given is spelled like this on Linux only. */
+const IN_A_WINDOW: EndingCase[] = [
+  {
+    how: 'a closed terminal window',
+    end: program => program.kill('SIGKILL'),
+    code: null,
+    typed: command => `${command} & echo "PID:$!"; fg`,
+    isTold: false,
+  },
+  {
+    // It comes twice there: npm passes on what the terminal has sent already.
+    how: 'one Ctrl+C in a terminal, through npm',
+    end: async program => {
+      pressCtrlC(program)
+      let shown = ''
+      program.stdout?.on('data', chunk => {
+        shown += String(chunk)
+        const [asked] = /Press Enter[^.]*\./.exec(shown) ?? []
+        if (!asked) return
+        shown = ''
+        program.stdin?.write('\n')
+      })
+    },
+    code: 1,
+    typed: () => `${NPM}; exit`,
+    isTold: true,
+  },
+  {
+    // "tee" goes with it, and nobody could read a question any more. Without the trap, the shell would not come to "exit".
+    how: 'Ctrl+C when the output goes to a file, too',
+    end: pressCtrlC,
+    code: 130,
+    typed: command => `trap : INT; ${command} | tee log.txt; exit`,
+    isTold: false,
+  },
+]
+
+it.concurrent.each<EndingCase>([
+  { how: 'Ctrl+C', end: program => program.kill('SIGINT'), code: 1, isTold: true },
+  { how: 'a hang-up', end: program => program.kill('SIGHUP'), code: 1, isTold: true },
+  ...(process.platform === 'linux' ? IN_A_WINDOW : []),
+])(
   'ends in order on $how, with a report and the way to go on',
-  async ({ signal, isWindow }) => {
+  async ({ end, isTold, ...ending }) => {
     const plan = {
       workflowName: 'Interrupted',
       questions: [],
@@ -243,13 +303,12 @@ it.concurrent.each([
       () => plan,
       async (panel, program) => {
         await panel.getByText('Looking for "Common"').first().waitFor({ timeout: 60_000 })
-        program.kill(signal)
+        await end(program)
       },
-      isWindow ? null : 1,
-      isWindow,
+      ending,
     )
     expect(report.status).toBe('stopped')
-    if (isWindow) return
+    if (!isTold) return
     expect(output).toContain('Stopping.')
     expect(output).toContain(`Go on later with: npm run author -- resume ${report.runId}`)
   },

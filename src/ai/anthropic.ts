@@ -3,6 +3,7 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { AuthoringError } from '../core/types.js'
 import {
   BrokenOff,
+  notFrom,
   parseAnswer,
   refused,
   unreachable,
@@ -21,18 +22,21 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
     // Neither the key nor the procedure must follow to another place.
     fetchOptions: { redirect: 'error' },
   })
-  const explain = (error: unknown): unknown => {
+  /** With `hasBegun`, some of the answer was there already. */
+  const explain = (error: unknown, hasBegun = false): unknown => {
     if (error instanceof Anthropic.APIConnectionTimeoutError)
       return new AuthoringError(
         'Anthropic took too long.',
         'Raise "ai.timeoutSeconds", or give less at once.',
       )
-    if (error instanceof Anthropic.APIConnectionError) return unreachable(error, 'Anthropic')
+    if (error instanceof Anthropic.APIConnectionError)
+      return hasBegun ? new BrokenOff('Anthropic') : unreachable(error, 'Anthropic')
     if (error instanceof Anthropic.APIError && error.status) return refused(error.status, 'Anthropic')
     // An overload can also come after the first words, and then it has no status.
-    const isBrokenOff =
-      error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.CredentialsError)
-    return isBrokenOff ? new BrokenOff('Anthropic') : error
+    if (error instanceof Anthropic.APIError) return new BrokenOff('Anthropic')
+    if (!(error instanceof Anthropic.AnthropicError) || error instanceof Anthropic.CredentialsError)
+      return error
+    return hasBegun ? new BrokenOff('Anthropic') : notFrom('Anthropic')
   }
   return {
     id: 'anthropic',
@@ -40,6 +44,7 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
     async ask({ system, prompt, schema }, signal, onText) {
       // Only its schema: the SDK would read the answer itself, and repeat it in its error.
       const { type, schema: form } = zodOutputFormat(schema)
+      let hasBegun = false
       try {
         // Received as it is written: a long plan takes minutes, and a silent connection does not last that long.
         const stream = client.messages.stream(
@@ -52,6 +57,7 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
           },
           { signal },
         )
+        stream.on('streamEvent', () => (hasBegun = true))
         if (onText) stream.on('text', (_, soFar) => onText(soFar))
         const reply = await stream.finalMessage()
         if (reply.stop_reason === 'refusal') {
@@ -75,7 +81,7 @@ export function anthropic({ model, apiKey, baseUrl, timeout }: ProviderOptions):
         }
       } catch (error) {
         signal.throwIfAborted()
-        throw explain(error)
+        throw explain(error, hasBegun)
       }
     },
     async models(signal) {

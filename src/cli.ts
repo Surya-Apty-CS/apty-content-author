@@ -117,18 +117,20 @@ async function withPanel(
   if (config.ai.baseUrl) print(`The AI is asked at ${new URL(config.ai.baseUrl).host}.`)
   if (open) openInBrowser(panel.openingUrl)
   // Like the Stop button: what is under way is finished first, because it can be a save in Studio.
+  let interruptedAt = -Infinity
   const onInterrupt = (ending: NodeJS.Signals): void => {
     if (ending === 'SIGHUP') windowClosed.abort()
     if (panel.signal.aborted) {
-      // The shell passes this one on, so it comes twice without anybody asking twice.
-      if (ending === 'SIGHUP') return
+      // The shell and npm pass a signal on, so it can come twice without anybody asking twice.
+      if (ending === 'SIGHUP' || performance.now() - interruptedAt < 1_000) return
       process.exit(130)
     }
+    interruptedAt = performance.now()
     print('Stopping. Press Ctrl+C once more to end at once.')
     panel.control.stop()
   }
   // A closed window takes no more text, and the report still has to be written.
-  process.stdout.on('error', () => undefined)
+  process.stdout.on('error', () => windowClosed.abort())
   const endings = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
   for (const ending of endings) process.on(ending, onInterrupt)
   try {

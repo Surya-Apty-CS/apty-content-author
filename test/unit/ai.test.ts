@@ -192,6 +192,22 @@ describe('the way to a provider', () => {
     expect(lasting.seen).toHaveLength(3)
   }, 15_000)
 
+  it('asks again when the connection drops in the middle, and not when something else answers', async () => {
+    let asked = 0
+    const dropping = createServer((_, response) => {
+      asked++
+      response.write(eventsOf([TEXT]).slice(0, 3).join(''), () => response.destroy())
+    })
+    await new Promise<void>(resolve => dropping.listen(0, resolve))
+    const url = `http://localhost:${(dropping.address() as AddressInfo).port}`
+    await expect(assistantFor('anthropic', url).choose()).rejects.toThrow('broke off')
+    expect(asked).toBe(3)
+    dropping.close()
+    const page = await serve([{ body: '<html>Sign in to the network</html>' }])
+    await expect(assistantFor('anthropic', page.url).choose()).rejects.toThrow('not from Anthropic')
+    expect(page.seen).toHaveLength(1)
+  }, 15_000)
+
   it('stops at once while it waits for another try', async () => {
     const { url } = await serve([{ status: 503, body: {} }])
     const stopper = new AbortController()

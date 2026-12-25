@@ -46,17 +46,27 @@ export const everyOf = (element: Element, name: string): Element[] =>
 export const childOf = (element: Element | undefined, name: string): Element | undefined =>
   element && childrenOf(element).find(child => nameOf(child) === name)
 
-/** What Office programs of today know, so that they show it and not the copy for older ones. */
-const KNOWN = /^(?:http:\/\/schemas\.(?:microsoft\.com|openxmlformats\.org)\/|urn:schemas-microsoft-com:)/
+/** What Word and PowerPoint know that can hold text. For anything else, they show the copy for older programs. */
+const KNOWN = new Set([
+  ...['Shape', 'Group', 'Canvas', 'Ink', 'Drawing'].map(
+    part => `http://schemas.microsoft.com/office/word/2010/wordprocessing${part}`,
+  ),
+  'http://schemas.microsoft.com/office/word/2010/wordml',
+  'http://schemas.microsoft.com/office/word/2012/wordml',
+  'http://schemas.microsoft.com/office/word/2015/wordml/symex',
+  'http://schemas.microsoft.com/office/drawing/2010/main',
+  'http://schemas.microsoft.com/office/powerpoint/2010/main',
+  'http://schemas.microsoft.com/office/powerpoint/2012/main',
+  'urn:schemas-microsoft-com:vml',
+])
 
 /** Some content is there twice, the second time for older programs. Only what a person sees today is kept. */
 export function keepWhatIsShown(root: Element): void {
   for (const both of everyOf(root, 'AlternateContent')) {
-    const isKnown = (choice: Element) =>
-      (attribute(choice, 'Requires') ?? '')
-        .split(/\s+/)
-        .filter(Boolean)
-        .every(prefix => KNOWN.test(choice.lookupNamespaceURI(prefix) ?? ''))
+    const isKnown = (choice: Element) => {
+      const needs = (attribute(choice, 'Requires') ?? '').split(/\s+/).filter(Boolean)
+      return needs.length > 0 && needs.every(prefix => KNOWN.has(choice.lookupNamespaceURI(prefix) ?? ''))
+    }
     const ways = childrenOf(both)
     const shown =
       ways.find(way => nameOf(way) === 'Choice' && isKnown(way)) ??

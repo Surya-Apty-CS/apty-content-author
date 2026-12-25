@@ -81,6 +81,16 @@ function unwrapTextBoxes(root: Element): void {
   }
 }
 
+/** Emojis and arrows, which Word keeps as numbers beside a copy for older versions. */
+function writeOutSymbols(root: Element): void {
+  for (const symbol of everyOf(root, 'symEx')) {
+    const code = Number.parseInt(attribute(symbol, 'char') ?? '', 16)
+    const text = symbol.ownerDocument!.createElementNS((symbol.parentNode as Element).namespaceURI, 'w:t')
+    text.textContent = code <= 0x10ffff ? String.fromCodePoint(code) : ''
+    symbol.parentNode!.replaceChild(text, symbol)
+  }
+}
+
 /** Takes out the words that Word does not show, so that nobody is steered by what they cannot see. */
 function takeOutHidden(root: Element, styles: Styles): void {
   const around = new Map<unknown, string | null>()
@@ -117,6 +127,7 @@ export async function textOfWord(parts: Parts): Promise<string> {
     keepWhatIsShown(root)
     takeOutHiddenShapes(root)
     unwrapTextBoxes(root)
+    writeOutSymbols(root)
     takeOutHidden(root, styles)
     return [path, strToU8(writeXml(root))] as const
   })

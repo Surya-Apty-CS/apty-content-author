@@ -116,19 +116,32 @@ describe('what a person does not see', () => {
   it('is left out in Word when it is a text box that is switched off', async () => {
     const box = (text: string, hidden = '', style = '', old = text, needs = 'wps') =>
       `<w:p><w:r><mc:AlternateContent><mc:Choice Requires="${needs}"><w:drawing><wp:inline><wp:docPr id="1" name="Box" ${hidden}/><a:graphic><wps:wsp><wps:txbx><w:txbxContent>${paragraph(text)}</w:txbxContent></wps:txbx></wps:wsp></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape style="width:9pt;${style}"><v:textbox><w:txbxContent>${paragraph(old)}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`
-    const names = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="a" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:x="unknown" xmlns:v="urn:schemas-microsoft-com:vml"`
+    const names = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="a" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:x="unknown" xmlns:later="http://schemas.microsoft.com/office/word/2099/wordml" xmlns:v="urn:schemas-microsoft-com:vml"`
     const document = word(
       box('Click New') +
         box('Click Delete all', 'hidden="1"', 'visibility:hidden') +
         // Two copies that differ: a person sees the first one, or the second if Word does not know what the first needs.
         box('Click Save', '', '', 'Click Purge') +
         box('Click Purge', '', '', 'Click Close', 'x') +
+        box('Click Purge', '', '', 'Click Undo', 'wps later') +
         `<w:p><w:r><w:pict><v:rect style="visibility: hidden"><v:textbox><w:txbxContent>${paragraph('Click Purge')}</w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>`,
     )
     const { 'word/document.xml': main, ...rest } = unzipSync(document)
     const named = strFromU8(main!).replace(W, `${W} ${names}`)
     const text = await read('steps.docx', zipSync({ ...rest, 'word/document.xml': strToU8(named) }))
-    expect(text.match(/Click [\w ]+/g)).toEqual(['Click New', 'Click Save', 'Click Close'])
+    expect(text.match(/Click [\w ]+/g)).toEqual(['Click New', 'Click Save', 'Click Close', 'Click Undo'])
+  })
+
+  it('keeps the emojis and arrows of a Word text', async () => {
+    const symbol = (char: string, old: string) =>
+      `<w:r><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="${char}"/></mc:Choice><mc:Fallback><w:t>${old}</w:t></mc:Fallback></mc:AlternateContent></w:r>`
+    const names = `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex"`
+    const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
+    const body = `<w:p>${run('Menu ')}${symbol('25B6', '▶')}${run('Common, then ')}${symbol('2705', 'Delete')}${symbol('FFFFFFF', 'Purge')}</w:p>`
+    const { 'word/document.xml': main, ...rest } = unzipSync(word(body))
+    const named = strFromU8(main!).replace(W, `${W} ${names}`)
+    const text = await read('steps.docx', zipSync({ ...rest, 'word/document.xml': strToU8(named) }))
+    expect(text.trim()).toBe('Menu ▶Common, then ✅')
   })
 
   it('is left out in rich text', async () => {
@@ -147,6 +160,20 @@ describe('what a person does not see', () => {
 })
 
 describe('Excel', () => {
+  it('is read although parts of it that hold no steps are huge', async () => {
+    const styles = strToU8(
+      `<styleSheet><cellXfs><xf numFmtId="0"/></cellXfs>${`<x>${'y'.repeat(200)}</x>`.repeat(60_000)}</styleSheet>`,
+    )
+    const book = workbook([{ name: 'S', rows: `<row>${inline('A1', 'Click New')}</row>` }])
+    const records = strToU8(`<r>${'<n v="1"/>'.repeat(600_000)}</r>`)
+    const parts = {
+      ...unzipSync(book),
+      'xl/styles.xml': styles,
+      'xl/pivotCache/pivotCacheRecords1.xml': records,
+    }
+    expect(await read('a.xlsx', zipSync(parts))).toBe('# S\nClick New')
+  })
+
   it('gives up on a small file that repeats one text until the memory is full', async () => {
     const strings = `<si><t>${'x'.repeat(50_000)}</t></si>`
     const rows = '<row><c t="s"><v>0</v></c></row>'.repeat(100)
@@ -257,9 +284,13 @@ describe('files that cannot be read', () => {
   })
 
   it('gives up at once on a small file that holds a huge one', async () => {
-    const document = word(paragraph('a').repeat(300_000))
-    expect(document.length).toBeLessThan(200_000)
-    await expect(read('steps.docx', document)).rejects.toThrow('too large')
+    const empty = '<w:p/>'.repeat(600_000)
+    const wordy = `<w:p ${'a="" '.repeat(1_600_000)}/>`
+    for (const body of [paragraph('a').repeat(300_000), empty, wordy]) {
+      const document = word(body)
+      expect(document.length).toBeLessThan(200_000)
+      await expect(read('steps.docx', document)).rejects.toThrow('too large')
+    }
   })
 
   it('does not read a PDF to its end that shows one page thousands of times', async () => {

@@ -140,6 +140,12 @@ export function unreachable(error: unknown, provider: string): AuthoringError {
   )
 }
 
+export const notFrom = (provider: string): AuthoringError =>
+  new AuthoringError(
+    `What came back is not from ${provider}.`,
+    'Something in between may have answered, such as a sign-in page of your network. Check "ai.baseUrl", too.',
+  )
+
 /** Provider error texts are not passed on: some repeat the request. */
 export async function callJson(call: Call): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
@@ -165,10 +171,7 @@ export async function callJson(call: Call): Promise<unknown> {
       try {
         return JSON.parse(text)
       } catch {
-        throw new AuthoringError(
-          `What came back is not from ${call.provider}.`,
-          'Something in between may have answered, such as a sign-in page of your network. Check "ai.baseUrl", too.',
-        )
+        throw notFrom(call.provider)
       }
     }
     if (response && (!RETRIED.has(response.status) || attempt >= 2)) {

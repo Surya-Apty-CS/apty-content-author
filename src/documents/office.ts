@@ -19,26 +19,38 @@ import {
   type Styles,
 } from './xml.js'
 
-/**
- * Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one.
- * Reading takes some 400 times as much memory, and a long procedure has less than one million.
- */
-const MOST_UNPACKED = 10_000_000
+/** Only text is unpacked, never pictures, and never without a limit: a small file can hold a huge one. */
+const MOST_UNPACKED = 40_000_000
+/** Memory goes by the number of tags and attributes, some 2 KB for a tag. A long procedure has less than 100,000. */
+const MOST_MARKS = { '<': 500_000, '=': 1_500_000 }
+
+/** Parts without any text that is read here. They can be far larger than the text itself. */
+const UNREAD =
+  /^(?:customXml|xl\/(?:pivot\w+|charts\w*|drawings|externalLinks|queryTables|calcChain)|ppt\/(?:slide(?:Layout|Master)s|notes\w+|charts\w*|diagrams)|word\/(?:charts\w*|diagrams|theme|glossary))\b/i
 
 /** The parts of an Office file, by their path. */
 export type Parts = Record<string, Uint8Array>
 
 export function unpack(data: Uint8Array): Parts {
+  const tooLarge = () =>
+    new AuthoringError('This file is too large.', 'Copy the part you need into a new file.')
   let size = 0
-  return unzipSync(data, {
+  const parts = unzipSync(data, {
     filter: ({ name, originalSize }) => {
-      if (!/\.(?:xml|rels)$|^mimetype$/i.test(name)) return false
+      if (!/\.(?:xml|rels)$|^mimetype$/i.test(name) || UNREAD.test(name)) return false
       size += originalSize
-      if (size > MOST_UNPACKED)
-        throw new AuthoringError('This file is too large.', 'Copy the part you need into a new file.')
+      if (size > MOST_UNPACKED) throw tooLarge()
       return true
     },
   })
+  for (const [mark, most] of Object.entries(MOST_MARKS)) {
+    const byte = mark.charCodeAt(0)
+    let count = 0
+    for (const part of Object.values(parts))
+      for (let at = part.indexOf(byte); at >= 0; at = part.indexOf(byte, at + 1))
+        if (++count > most) throw tooLarge()
+  }
+  return parts
 }
 
 const partOf = (parts: Parts, path: string): Element | null =>

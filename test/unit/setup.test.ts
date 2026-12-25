@@ -78,3 +78,9 @@ it('needs no key for an AI on this computer', async () => {
   const { settings } = await setUpWith(['5', '1', 'localhost:8080', 'YES', 'my studio'])
   expect(settings).toMatchObject({ ai: { provider: 'ollama', apiKeyEnv: null } })
 })
+
+it('names a folder that is not there as it was typed, also with backslashes', async () => {
+  const typed = String.raw`C:\Users\anna\Downloads\studio 5`
+  const { asked } = await setUpWith(['5', '1', 'https://test.example.com', 'yes', typed, 'studio (1)'])
+  expect(asked.join('\n')).toContain(typed)
+})
