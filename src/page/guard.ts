@@ -6,7 +6,7 @@ import { normalise } from '../core/text.js'
 import { TYPING, type ElementInfo } from '../core/types.js'
 import { BORROWED, isWorse } from '../policy/consequence.js'
 import type { AppProfile } from '../profiles/types.js'
-import { codeOf, consequence, describeExactly, isCandidate, isField, kindOf, labelOf } from './describe.js'
+import { codeOf, consequence, describeExactly, isCandidate, kindOf, labelOf, takesText } from './describe.js'
 import { ancestors, contains, deepestAt, isClosedHost, shadowOf } from './tree.js'
 
 /** What the gate judged. The control must still be exactly that when it is pressed. */
@@ -112,7 +112,7 @@ export function createGuard(profile: () => AppProfile, idOf: (element: Element) 
     const { element, expected } = guard!
     const found = landing(event)
     if (!element?.isConnected || !expected || !found || !contains(element, found)) return false
-    if (expected === TYPING) return isField(element)
+    if (expected === TYPING) return takesText(found)
     const current = profile()
     if (pressedInstead(found, element, current) === 'doubtful') return false
     const now = describeExactly(element, idOf(element), current)
@@ -123,7 +123,7 @@ export function createGuard(profile: () => AppProfile, idOf: (element: Element) 
   const mayGoOn = (event: Event): boolean => {
     const { element, expected } = guard!
     const found = landing(event)
-    if (!found || (expected === TYPING && isField(found))) return true
+    if (!found || (expected === TYPING && event.type !== 'click' && takesText(found))) return true
     const current = profile()
     if (element && expected !== TYPING && contains(element, found)) {
       if (pressedInstead(found, element, current) === 'doubtful') return false

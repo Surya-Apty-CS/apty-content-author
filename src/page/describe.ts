@@ -106,6 +106,14 @@ const INTERACTIVE =
 const FIELDS = 'input, select, textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]'
 export const isField = (element: Element): boolean => element.matches(FIELDS)
 
+const NOT_TYPED_IN = new Set([...BUTTON_INPUTS, 'checkbox', 'radio', 'file', 'color', 'range'])
+/** Whether a key writes a letter into it. The space key presses other inputs. */
+export const takesText = (element: Element): boolean =>
+  element instanceof HTMLInputElement
+    ? !NOT_TYPED_IN.has(element.type)
+    : element.matches('textarea, [role="textbox"]') ||
+      (element instanceof HTMLElement && element.isContentEditable)
+
 export function kindOf(element: Element, profile: AppProfile): ElementKind {
   for (const rule of profile.kindRules) if (element.matches(rule.match)) return rule.kind
   const role = element.getAttribute('role')?.trim().split(/\s+/)[0] ?? ''
@@ -339,7 +347,8 @@ function besideOf(
     const field = holder.querySelector('input:not([type="hidden"]), select, textarea')
     if (!field) continue
     const isMeant = says || !holdsLookup(holder)
-    return isMeant ? labelOf(field, profile).label : ''
+    const name = labelOf(field, profile)
+    return isMeant && name.source !== CHOSEN_VALUE ? name.label : ''
   }
   return ''
 }

@@ -124,6 +124,21 @@ describe('typing', () => {
     expect(await typed(app, '#a')).toBe('Not as ordered')
   })
 
+  it.each(['<button id="b" HERE>Delete</button>', '<input type="button" id="b" value="Delete" HERE>'])(
+    'does not press a button inside a field with the space key: %s',
+    async button => {
+      const pressed = 'onclick="done.textContent = this.id"'
+      const app = await open(
+        browser,
+        page(
+          `<div class="WindowBase"></div><div role="combobox" aria-label="Remark" tabindex="-1" style="width: 300px"><input id="a" oninput="if (this.value === 'Not') b.focus()">${button.replace('HERE', pressed)}</div><p id="done"></p>`,
+        ),
+      )
+      await expect(app.perform(await named(app, 'Remark'), 'type', 'Not as ordered')).rejects.toThrow()
+      expect(await app.page.locator('#done').textContent()).toBe('')
+    },
+  )
+
   it('never sends a line break as the Enter key', async () => {
     const app = await open(
       browser,
