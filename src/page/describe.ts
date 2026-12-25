@@ -1,8 +1,10 @@
-import { squash } from '../core/text.js'
-import { consequenceOf, isFinalWord } from '../policy/consequence.js'
+import { legible, normalise, squash } from '../core/text.js'
+import { BORROWED, consequenceOf, isFinalWord } from '../policy/consequence.js'
 import {
   CHOSEN_VALUE,
+  IN_A_RECORD,
   MAYBE_RECORD,
+  WITHHELD,
   type Consequence,
   type ElementInfo,
   type ElementKind,
@@ -13,6 +15,7 @@ import {
   shadowOf,
   ancestors,
   closest,
+  contains,
   isClosedHost,
   isRendered,
   parentOf,
@@ -26,6 +29,7 @@ import {
 interface Shared {
   labels: Map<Element, HTMLLabelElement[]>
   hasHeader: Map<Element, boolean>
+  hasColumns: Map<Element, boolean>
   columns: Map<Element, Element[]>
   names: Map<Element, SectionName>
   fields: Map<Element, number>
@@ -49,6 +53,7 @@ export const inOneGo =
     shared = {
       labels,
       hasHeader: new Map(),
+      hasColumns: new Map(),
       columns: new Map(),
       names: new Map(),
       fields: new Map(),
@@ -99,7 +104,7 @@ const DATE_HINT =
   '.datepicker, .hasDatepicker, ids-date-picker, [aria-haspopup="dialog"][data-date], .date-picker'
 const LOOKUP_HINT =
   '.lookup, .lookup-wrapper, ids-lookup, [aria-haspopup="grid"], lightning-lookup, .LookupField'
-const ROW = '[role="row"], tr'
+export const ROW = '[role="row"], tr'
 
 const INTERACTIVE =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [contenteditable=""], [contenteditable="true"], ' +
@@ -172,6 +177,75 @@ const hasHeader = (table: Element): boolean =>
     table,
     () => table.querySelector('thead th, tr > th, [role="columnheader"]') !== null,
   )
+
+const PRESENTATION = '[role="presentation"], [role="none"]'
+const GRID = '[role="grid"], [role="treegrid"], [role="table"]'
+const TABLE = `table, ${GRID}`
+const CELL = 'td, [role="gridcell"], [role="cell"]'
+
+/** Whether a table surely is a list: it has headings of its own above its columns, and not just a title or a list in it. */
+const hasColumns = (table: Element): boolean =>
+  remembered(shared?.hasColumns, table, () =>
+    safeQuery(table, 'thead tr > *, tr > th, [role="columnheader"]').some(heading => {
+      const row = heading.parentElement!
+      const cell = closest(row, CELL)
+      if (cell && contains(table, cell)) return false
+      const isBar = row.childElementCount === 1 && (heading as HTMLTableCellElement).colSpan > 1
+      return !isBar && (closest(row, 'thead') !== null || !row.querySelector(':scope > th ~ td'))
+    }),
+  )
+
+/**
+ * Whether a row belongs to a form, where its heading names the field after it. A row that can be clicked as a whole is
+ * a record.
+ */
+export function isFormRow(row: Element): boolean {
+  const table = closest(row, 'table')
+  return (
+    row.matches('tr:not([role], [onclick], [tabindex])') &&
+    safeQuery(row, ':scope > th + td').some(cell => safeQuery(cell, VALUES).some(isRendered)) &&
+    getComputedStyle(row).cursor !== 'pointer' &&
+    table !== null &&
+    !hasColumns(table)
+  )
+}
+
+/** Whether a row stands in a table that can as well be there for the layout, or be a form. */
+export const isDoubtfulRow = (row: Element, profile: AppProfile): boolean => {
+  const table = closest(row, TABLE)
+  return !profile.recordRows.some(selector => row.matches(selector)) && table !== null && !hasColumns(table)
+}
+
+const isHeadingRow = (row: Element): boolean =>
+  row.querySelector(':scope > th[scope="col"], :scope > [role="columnheader"]') !== null ||
+  closest(row, 'thead') !== null
+
+/**
+ * Whether an element can belong to a record that `rowOf` does not see: in a box that is there for the look, in a table
+ * inside a record, or in a grid with its headings in a table of their own.
+ */
+function mayBeInRecord(element: Element): boolean {
+  let isInRow = false
+  let isOwn = true
+  for (const outer of ancestors(element, true)) {
+    if (outer.matches(ROW)) isInRow = !isHeadingRow(outer)
+    if (!outer.matches(TABLE) || outer.matches(PRESENTATION)) continue
+    if (isInRow && (hasColumns(outer) || ((isOwn || outer.matches(GRID)) && hasHeader(outer)))) return true
+    isOwn = false
+  }
+  return false
+}
+
+/** Whether the name of a control in a list repeats what another cell of its row says, as "Edit Jane Example" does. */
+function saysRecord(element: Element, label: string): boolean {
+  const row = closest(element, ROW)
+  const table = row && closest(row, TABLE)
+  if (!row || !table || !hasColumns(table) || isHeadingRow(row)) return false
+  return [...row.children].some(cell => {
+    const said = contains(cell, element) ? '' : normalise(visibleText(cell, { limit: 80 }))
+    return said.length > 1 && ` ${normalise(label)} `.includes(` ${said} `)
+  })
+}
 
 /** The list row an element sits in, when that row is a record rather than a heading. */
 export function rowOf(element: Element, profile: AppProfile): Element | null {
@@ -340,7 +414,8 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
   ]
   for (const [source, read] of answers) {
     const label = squash(read()).replace(/[\s*:]+$/, '')
-    if (label) return { label, source: source === 'text' && holdsValue ? CHOSEN_VALUE : source }
+    if (legible(label).trim())
+      return { label, source: source === 'text' && holdsValue ? CHOSEN_VALUE : source }
   }
   return { label: '', source: 'none' }
 }
@@ -378,7 +453,10 @@ function besideOf(
     const isMeant = says || !holdsLookup(holder)
     const name = labelOf(field, profile)
     return isMeant && name.source !== CHOSEN_VALUE
-      ? { beside: name.label, besideIsWithheld: name.source === MAYBE_RECORD }
+      ? {
+          beside: name.label,
+          besideIsWithheld: name.source === MAYBE_RECORD || saysRecord(field, name.label),
+        }
       : none
   }
   return none
@@ -551,7 +629,7 @@ export function consequence(element: Element, profile: AppProfile): Consequence 
   const row = rowOf(element, profile)
   if (row) {
     const isCell = kind === 'cell' || (kind === 'other' && element.localName === 'td')
-    if (element === row || isCell) {
+    if ((element === row || isCell) && !isDoubtfulRow(row, profile)) {
       // Record text such as "Pay Systems Ltd" is not an act. A cell that says only "Delete", or shows an icon, may be.
       if (
         consequenceOf(
@@ -561,14 +639,15 @@ export function consequence(element: Element, profile: AppProfile): Consequence 
       )
         return 'final'
       if (element === row) return 'none'
-      const onlyIcon = !(element.textContent ?? '').trim() && element.querySelector(ICON) !== null
+      const text = element.textContent ?? ''
+      const onlyIcon = !normalise(text) && (/[^\s\p{P}]/u.test(text) || element.querySelector(ICON) !== null)
       return (source !== 'column' && isFinalWord(label)) || onlyIcon ? 'unclear' : 'none'
     }
     // Clickable text or an icon in a record: judged like a link, whose words can also be a name.
-    if (kind === 'other') kind = 'link'
+    if (kind === 'other' || element === row || isCell) kind = 'link'
   }
-  // A bare picture is no less a button without a name. Only one that says that it looks something up is harmless.
-  if (kind === 'other' && !label && element.matches(ICON) && !hasLookup(element)) return 'unclear'
+  // A bare picture or sign is no less a button without a name. Only one that says that it looks something up is harmless.
+  if (kind === 'other' && !normalise(label) && !hasLookup(element)) return 'unclear'
   return consequenceOf(
     {
       kind,
@@ -687,13 +766,17 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
   const kind = kindOf(element, profile)
   const row = rowOf(element, profile)
   const found = labelOf(element, profile)
-  const holdsRecord = row !== null && !isField(element) && !['checkbox', 'radio'].includes(kind)
-  const ownControl =
-    row !== null &&
+  const isOwnControl =
     element !== row &&
     element.matches('button, [role="button"]') &&
     !['text', CHOSEN_VALUE].includes(found.source)
-  const isRecordData = holdsRecord && !ownControl
+  const wouldHoldRecord = !isField(element) && !['checkbox', 'radio'].includes(kind) && !isOwnControl
+  const isRecordData = row !== null && wouldHoldRecord
+  const isWithheld =
+    !isRecordData &&
+    !BORROWED.has(found.source) &&
+    !WITHHELD.has(found.source) &&
+    (wouldHoldRecord ? mayBeInRecord(element) : saysRecord(element, found.label))
   const column = isRecordData ? columnOf(element) : ''
   const label = isRecordData ? (element === row ? 'a row of the list' : column) : found.label
   const sections = sectionsOf(element)
@@ -710,7 +793,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     role: element.getAttribute('role') ?? '',
     kind,
     label,
-    labelSource: isRecordData ? 'list column (contents withheld)' : found.source,
+    labelSource: isRecordData ? 'list column (contents withheld)' : isWithheld ? IN_A_RECORD : found.source,
     ...(isRecordData ? { beside: '', besideIsWithheld: false } : besideOf(element, { kind, label }, profile)),
     section: inWords(sections),
     sectionForAi: inWords(sections.filter(({ isTitle }) => !isTitle)),

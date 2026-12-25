@@ -89,8 +89,10 @@ export type Consequence = 'none' | 'unclear' | 'final'
 export const CHOSEN_VALUE = 'chosen value'
 /** Where a label comes from that names a field, or the record of its row: nothing in the table says which. */
 export const MAYBE_RECORD = 'nearby text in a table'
+/** The words of a control that can belong to a record. They name it like any others, but only on this computer. */
+export const IN_A_RECORD = 'words in a record'
 /** Labels from here must not leave the computer. */
-export const WITHHELD: ReadonlySet<string> = new Set([CHOSEN_VALUE, MAYBE_RECORD])
+export const WITHHELD: ReadonlySet<string> = new Set([CHOSEN_VALUE, MAYBE_RECORD, IN_A_RECORD])
 
 /** Lets a key into a field. Its label and row can change with every key, so only the place counts. */
 export const TYPING = 'typing'
