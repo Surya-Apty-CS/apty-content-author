@@ -117,7 +117,7 @@ it.concurrent('asks before it takes a record that says more, wherever it stands'
   expect(text).toBeNull()
   expect(questions).toMatchObject([
     {
-      detail: 'No record says exactly this. One says this and more.',
+      detail: 'No record was found that says exactly this. One says this and more.',
       options: [{ id: 'pick:0' }, { id: 'retry' }, { id: 'skip' }, { id: 'stop' }],
     },
   ])
@@ -128,9 +128,41 @@ it.concurrent('goes by the value, also when the step is named like the column', 
   expect(found).toMatchObject({ text: 'City 80', questions: [] })
 })
 
+/** Rows that stay where they are in the page and only get another text and place. */
+const reusingList = (count: number) => `
+  <div id="list" role="grid" style="height: 250px; overflow-y: auto">
+    <div role="row"><div role="columnheader">City</div></div>
+    <div id="all" style="position: relative; height: ${count * 25}px"></div></div><script>
+    all.innerHTML = '<div role="row" style="position: absolute"><div role="gridcell" style="cursor: pointer">-</div></div>'.repeat(11)
+    const draw = () => [...all.children].forEach((row, i) => {
+      const at = Math.min(${count - 11}, Math.floor(list.scrollTop / 25)) + i
+      row.style.top = at * 25 + 'px'
+      row.firstChild.firstChild.data = 'City ' + (at + 1)
+    })
+    list.onscroll = draw
+    draw()</script>`
+
+/** Draws `size` rows at a time, and leaves the rest of its height empty. */
+const blockList = (count: number, size: number) => `
+  <div id="list" role="grid" style="height: 250px; overflow-y: auto">
+    <div role="row"><div role="columnheader">City</div></div>
+    <div id="all" style="position: relative; height: ${count * 25}px"></div></div><script>
+    let block = -1
+    const draw = () => {
+      const now = Math.floor(list.scrollTop / 25 / ${size})
+      if (now === block) return
+      block = now
+      all.innerHTML = Array.from({ length: ${size} }, (_, i) => '<div role="row" style="position: absolute; height: 25px; top: '
+        + (now * ${size} + i) * 25 + 'px"><div role="gridcell" style="cursor: pointer">City ' + (now * ${size} + i + 1) + '</div></div>').join('')
+    }
+    list.onscroll = draw
+    draw()</script>`
+
 it.concurrent.each([
   ['are drawn a moment after it was scrolled', longList(citiesBut({}), 300), 'City 60'],
   ['are many', longList(citiesBut({}, 300)), 'City 250'],
+  ['are the same ones with other words in them', reusingList(300), 'City 60'],
+  ['are drawn in blocks', blockList(400, 100), 'City 150'],
   [
     'are fetched when its end is reached',
     longList(
@@ -150,6 +182,63 @@ it.concurrent.each([
     expect(found).toMatchObject({ text: sampleData, questions: [] })
   },
   40_000,
+)
+
+it.concurrent.each([
+  [
+    'a cell of a grid without roles',
+    '<i class="osp-display-none"></i>',
+    '<div class="slick-row"><div class="slick-cell" style="cursor: pointer">NAME</div><div class="slick-cell">2</div></div>',
+  ],
+  [
+    'the heading of a tile',
+    '<i data-automation-id="fsm-list"></i>',
+    '<div class="listview"><ul><li style="cursor: pointer"><p class="listview-heading">NAME</p><p>Second line</p></li></ul></div>',
+  ],
+  ['a link above a second line', '', '<tr><td style="cursor: pointer"><a>NAME</a><br>Second line</td></tr>'],
+  [
+    'a part of a row, one deeper',
+    '',
+    '<div role="row" style="cursor: pointer"><div><span>NAME</span></div><div><span>2</span></div></div>',
+  ],
+])('takes %s for the record that says exactly this', async (_, mark, row) => {
+  const rows = ['Riverton', 'Springfield', 'Lakeside'].map(name => row.replace('NAME', name)).join('')
+  const sampleData = 'Springfield'
+  const head = '<div role="row"><div role="columnheader">City</div></div>'
+  const list = row.startsWith('<tr')
+    ? `<table><tr><th>City</th></tr>${rows}</table>`
+    : `<div role="grid">${head}${rows}</div>`
+  const found = await search('Name', { kind: 'cell', sampleData }, mark + list)
+  expect(found.questions).toEqual([])
+  expect(found.text).toContain(sampleData)
+})
+
+it.concurrent('opens the way that the plan names, whatever it is marked as', async () => {
+  const body = `<button aria-haspopup="listbox" aria-expanded="false">More</button>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  const way = await find(planStep({ label: 'Export', source: 'Export', menuPath: ['More'] }), {
+    app,
+    assistant: null,
+    ask: async () => 'skip',
+    harmless: async targets => targets,
+    timeout: 500,
+  })
+  expect(way).toMatchObject({ open: { info: { label: 'More' } } })
+})
+
+it.concurrent(
+  'does not go through a long list for a control, and says when a record can stand further down',
+  async () => {
+    const list = longList(citiesBut({ 2: 'Springfield North', 2_500: 'Springfield' }, 3_000))
+    const started = Date.now()
+    expect((await search('Approve', {}, list)).questions).toHaveLength(1)
+    expect(Date.now() - started).toBeLessThan(20_000)
+    const { questions } = await search('Name', { kind: 'cell', sampleData: 'Springfield' }, list)
+    expect(questions[0]!.detail).toBe(
+      'No record was found that says exactly this. One says this and more. The list is long and was not read to its end.',
+    )
+  },
+  90_000,
 )
 
 it.concurrent(
@@ -196,10 +285,14 @@ it('tells the AI of controls, and not of what they show', async () => {
   const body = `<section><h1>Jane Example</h1><h2>Orders</h2>
     <button>Address card</button><button>Address list</button>
     <button aria-haspopup="listbox">Example Bikes</button><button>Next</button><i class="icon-9" tabindex="0" onclick="1"></i>
-    <div role="listbox"><div role="option">Wheels Ltd</div><div role="option">Bikes Ltd</div></div></section>`
+    <div role="listbox"><div role="option">Wheels Ltd</div><div role="option">Bikes Ltd</div></div></section>
+    <section><header><h2>Orders</h2><button aria-haspopup="listbox">Jane Example</button></header><button>Address one</button></section>
+    <fieldset><legend>Bills <span role="combobox">Jane Example</span></legend><button>Address two</button></fieldset>
+    <section aria-labelledby="t"><p id="t">Goods <span role="combobox">Jane Example</span></p><button>Address three</button></section>
+    <table><tr><th>Owner <button aria-haspopup="listbox">Jane Example</button></th></tr><tr><td><input></td></tr></table>`
   await search('Address', {}, body, 1_000, assistant)
   expect(told.map(({ label }) => label)).toEqual(expect.arrayContaining(['Address card', 'Address list']))
-  expect(told.map(({ label, sectionForAi, beside }) => [label, sectionForAi, beside]).join()).not.toMatch(
-    /Example|Ltd/,
-  )
+  const words = told.map(({ label, sectionForAi, beside }) => [label, sectionForAi, beside]).join()
+  expect(words).not.toMatch(/Example|Ltd/)
+  for (const kept of ['Orders', 'Bills', 'Goods']) expect(words).toContain(kept)
 })

@@ -104,7 +104,8 @@ export interface PageAgent {
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
   framed(boxes: ReadonlyArray<PointerPlace['box']>): void
-  scrollList(direction: 'start' | 'next' | 'end'): boolean
+  /** `next` goes to the end at once in a list that has all of its rows on the page already. */
+  scrollList(direction: 'start' | 'next'): boolean
   /** Whether anything had to move. */
   scrollIntoView(id: number): boolean
   frameMatches(element: Element, selector: string): boolean
@@ -131,6 +132,45 @@ type Host = typeof globalThis & { [KEY]?: PageAgent }
 /** Often drawn as a box in a box, where both carry the name and take the press. */
 const PRESSED_AS_ONE: ReadonlySet<string> = new Set(['button', 'link', 'menu-item', 'tab'])
 const NATIVE: ReadonlySet<string> = new Set(['a', 'button', 'input', 'summary'])
+
+/** Whether a part of a row stands on a line of its own. A word that is marked in a longer name does not. */
+function hasOwnLine(part: Element, row: Element): boolean {
+  const displayOf = (node: Node) => (node instanceof Element ? getComputedStyle(node).display : 'inline')
+  const isBreak = (node: Node) =>
+    node instanceof HTMLBRElement || !/^(?:inline|none|contents)/.test(displayOf(node))
+  const hasCompany = (node: Node, side: 'previousSibling' | 'nextSibling'): boolean => {
+    for (let other = node[side]; other && !isBreak(other); other = other[side])
+      if (displayOf(other) !== 'none' && other.textContent?.trim()) return true
+    return false
+  }
+  for (let node = part; node !== row; node = node.parentElement!) {
+    if (isBreak(node)) return true
+    if (!node.parentElement || hasCompany(node, 'previousSibling') || hasCompany(node, 'nextSibling'))
+      return false
+  }
+  return true
+}
+
+/** Whether text or fields stand everywhere in a list. One that draws only some of its rows leaves the rest empty. */
+function isAllDrawn(scroller: Element): boolean {
+  const isPage = scroller === document.scrollingElement
+  const top = isPage ? -scrollY : scroller.getBoundingClientRect().top - scroller.scrollTop
+  const parts: Array<{ from: number; to: number }> = []
+  walk(document, element => {
+    const isDrawn =
+      isField(element) || [...element.childNodes].some(node => node instanceof Text && node.data.trim())
+    if (!isDrawn || !contains(scroller, element)) return
+    const box = element.getBoundingClientRect()
+    if (box.height > 0) parts.push({ from: box.top - top, to: box.bottom - top })
+  })
+  parts.push({ from: scroller.scrollHeight, to: scroller.scrollHeight })
+  let drawnTo = 0
+  for (const { from, to } of parts.toSorted((a, b) => a.from - b.from)) {
+    if (from - drawnTo > scroller.clientHeight) return false
+    drawnTo = Math.max(drawnTo, to)
+  }
+  return true
+}
 
 function createAgent(): PageAgent {
   let settings: Settings = { profileId: null, overrides: {}, samples: [] }
@@ -489,10 +529,11 @@ function createAgent(): PageAgent {
         const text = says(element)
         // In whole words, because "BP10" is not "BP100".
         const isPart = ` ${text} `.includes(` ${wanted} `)
-        const isRow = kindOf(element, current) === 'row'
+        const isRow = rowOf(element, current) === element
         // One column says it, and not just any part: a search result marks what was looked for.
         const isColumn = (part: Element) =>
           part.matches('td, [role="gridcell"], [role="cell"]') ||
+          hasOwnLine(part, element) ||
           (isRow && part.parentElement === element) ||
           kindOf(part, current) === 'cell'
         const whole =
@@ -529,7 +570,7 @@ function createAgent(): PageAgent {
       for (const element of scrollers()) {
         const before = element.scrollTop
         if (direction === 'start') element.scrollTop = 0
-        else if (direction === 'end') element.scrollTop = element.scrollHeight
+        else if (isAllDrawn(element)) element.scrollTop = element.scrollHeight
         else element.scrollTop += Math.max(40, element.clientHeight * 0.8)
         moved ||= Math.abs(element.scrollTop - before) > 1
       }

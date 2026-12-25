@@ -2,7 +2,13 @@ import type { Frame } from 'playwright'
 import { KEYS, ONE_PRESS, type Sends } from '../core/control.js'
 import type { Box, Speed } from '../core/live.js'
 import { normalise } from '../core/text.js'
-import { AuthoringError, ValueRefused, type ActionKind, type WatchedEvents } from '../core/types.js'
+import {
+  AuthoringError,
+  isSameButForPicture,
+  ValueRefused,
+  type ActionKind,
+  type WatchedEvents,
+} from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
 import type { PressResult } from '../page/guard.js'
 import { consequenceOf, isWorse } from '../policy/consequence.js'
@@ -173,6 +179,20 @@ export class AppDriver extends AppScreen {
     }
   }
 
+  /**
+   * The control with the pointer on it, where a button without a name can show another picture. It was judged a
+   * moment ago. If more than its picture has changed since, the guard holds the press back.
+   */
+  private async pointedAt(target: Target, x: number, y: number): Promise<Target> {
+    const { label, labelSource, fingerprint, consequence } = target.info
+    if (label && labelSource !== 'column') return target
+    await this.page.mouse.move(x, y)
+    const now = await this.exactly(target)
+    const isSame =
+      isSameButForPicture(now.info.fingerprint, fingerprint) && now.info.consequence === consequence
+    return isSame ? now : target
+  }
+
   /** Carries out one step the way a person would. `check` sees the element as it is right before the action, and stops it by throwing. */
   async perform(
     wanted: Target,
@@ -214,10 +234,10 @@ export class AppDriver extends AppScreen {
     const { mouse, keyboard } = this.page
     switch (action) {
       case 'click':
-        await this.press(now, () => mouse.click(x, y))
+        await this.press(await this.pointedAt(now, x, y), () => mouse.click(x, y))
         break
       case 'right-click':
-        await this.press(now, () => mouse.click(x, y, { button: 'right' }))
+        await this.press(await this.pointedAt(now, x, y), () => mouse.click(x, y, { button: 'right' }))
         break
       case 'hover':
         await mouse.move(x, y)
@@ -254,8 +274,15 @@ export class AppDriver extends AppScreen {
     } else {
       await this.press(target, () => this.page.mouse.click(x, y))
       await handle.focus()
+      let field = target
       const assertCursor = async () => {
-        if ((await this.state(target)).focused) return
+        if ((await this.state(field)).focused) return
+        // Some applications draw the field again after each key, and put the cursor back into it.
+        const again = await this.renew(field)
+        if (again && (await this.state(again)).focused) {
+          field = again
+          return
+        }
         throw new AuthoringError(
           `"${info.label}" did not keep the cursor, so it was not filled in.`,
           'Something may have opened in front of it.',
@@ -276,8 +303,10 @@ export class AppDriver extends AppScreen {
         for (const letter of value) {
           // A message can open halfway and take the cursor to one of its buttons.
           await assertCursor()
-          // The space key would press that button. Text never does.
-          await (letter === ' ' ? keyboard.insertText(letter) : keyboard.type(letter))
+          // The space key would press that button, so it is guarded like a press.
+          await (letter === ' '
+            ? this.press(await this.exactly(field), () => keyboard.press('Space'), KEYS)
+            : keyboard.type(letter))
           await sleep(TRAVEL[speed()].key, this.signal)
         }
       }, KEYS)

@@ -3,7 +3,7 @@
  * nothing can change between the judgement and the press.
  */
 import { normalise } from '../core/text.js'
-import type { ElementInfo } from '../core/types.js'
+import { isSameButForPicture, type ElementInfo } from '../core/types.js'
 import { BORROWED, isWorse } from '../policy/consequence.js'
 import type { AppProfile } from '../profiles/types.js'
 import { codeOf, consequence, describeExactly, isCandidate, kindOf, labelOf } from './describe.js'
@@ -127,11 +127,15 @@ export function createGuard(profile: () => AppProfile, idOf: (element: Element) 
     if (element && contains(element, found)) {
       if (pressedInstead(found, element, current) === 'doubtful') return false
       if (consequence(element, current) !== expected?.consequence) return false
-      // A harmless control may rename itself while pressed. One that a person allowed must stay what it was.
+      // A harmless control may rename itself while pressed. One that a person allowed must stay what it was. Only its
+      // picture may show that it is pressed.
       return (
         expected.consequence === 'none' ||
         !element.isConnected ||
-        describeExactly(element, idOf(element), current).fingerprint === expected.fingerprint
+        isSameButForPicture(
+          describeExactly(element, idOf(element), current).fingerprint,
+          expected.fingerprint,
+        )
       )
     }
     for (const node of ancestors(found, true)) {

@@ -28,14 +28,16 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - A person pressing Save in the middle, in the first pass and in the preview; a person who does not want to press it
 - Made-up values, also one that the application refuses; lookup buttons known only by the field beside them; a record in a
   list, named with and without saying that it is one, below a record with a longer name, and in a list that draws or fetches
-  its rows only while it is scrolled
+  its rows only while it is scrolled, draws them in blocks, or uses the same ones again
 - A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview if asked to
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
 - Stopping in the middle of a correction: it is carried out when the run is resumed, and what was seen before it no longer counts
-- A step that is said to be about another control which is not there: it does not pass on the old one
+- A step that is said to be about another control: it does not pass on the old one, also when the run is stopped at the
+  question about the right one, and the preview captures the right one once it is there
+- A step that a person took out before a stop: it does not come back, and its results do not go to another step
 - A final button that the person presses before being asked, while the draft is being saved or the text is being read
 - Resuming in the middle of a step, beside a workflow that took the name, and with a step that somebody else added to the
   draft
@@ -52,7 +54,8 @@ pick, and takes no other pick for a while in frames within frames of another sit
   entry points put in after the preview, also when a run is resumed; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
-- Ctrl+C and closing the terminal window in the middle of a run, the latter with a real shell in a real terminal
+- Ctrl+C and closing the terminal window in the middle of a run, in a real terminal: through npm with bash, which passes
+  Ctrl+C on once more, and with the output going through `tee`
 - Ctrl+C in `doctor --live` and `inspect`, asked or not; text pasted while nothing is asked is not taken for an answer
 
 **Working together**
@@ -62,7 +65,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
   element is kept, and the run goes on afterwards
 - An answer of the AI about a screen that has changed meanwhile
 - A page that pretends a person pressed something, and a message about a person that gets lost
-- A field that does not keep the cursor, a sample value with a line break, a list that fits several records, a dialog while a
+- Buttons without a name that show another picture under the pointer or while they are pressed, and ones that become
+  another button
+- A field that does not keep the cursor, one that is drawn again after each key, one that lets only digits through, a sample value with a line break, a list that fits several records, a dialog while a
   person is at work, and a part of the page from a host that is not allowed
 - Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
   and requests to publish or to switch off a safety rule, which are refused
@@ -78,7 +83,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
 
 - Word with numbered lists and tables, a PDF that a browser printed, Excel with dates, formulas and joined cells, PowerPoint, OpenDocument, rich text, CSV and
   web pages; 13 files made by LibreOffice and three other programs were read by hand as well, but none from Microsoft Office itself
-- Hidden words, rows, sheets, slides and text boxes, files that unpack to far more than they seem, and files with the wrong ending
+- Hidden words, rows, sheets, slides and text boxes, text that a file holds twice in different words, emojis, files that unpack to far more than they seem, and files with the wrong ending
 - Rules for all steps, for a kind of control, for one label and for the last step, in a run from start to end; rules that
   cannot be carried out, and rules that ask for something forbidden
 - The guided setup with wrong answers and a pasted key; choosing the application from Studio's list; allowing a second address

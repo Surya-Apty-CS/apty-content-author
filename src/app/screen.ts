@@ -28,6 +28,8 @@ export interface Search {
   scroll?: boolean
   timeout?: number
   isEnough?: (items: Target[]) => Promise<boolean>
+  /** Told when the time was up before the end of the lists. */
+  onCut?: () => void
 }
 
 export interface StoredLookup {
@@ -47,8 +49,8 @@ export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_0
 
 /** A screen on which nothing has moved for this long is not about to show something new. */
 const STILL = 5_000
-/** How long a list may be scrolled through for one thing. */
-const SCROLLING = 40_000
+/** How long lists may be scrolled through for a record, and for a control, which hardly ever stands in one. */
+const SCROLLING = { record: 40_000, control: 8_000 }
 
 export interface LiveOptions {
   control: RunControl
@@ -242,7 +244,7 @@ export class AppScreen {
    */
   async inventoryWith(
     label: string,
-    { scroll = true, timeout = 0, isEnough }: Search = {},
+    { scroll = true, timeout = 0, isEnough, onCut }: Search = {},
   ): Promise<Target[]> {
     const looksRight = async (items: Target[]): Promise<boolean> =>
       isEnough
@@ -274,27 +276,27 @@ export class AppScreen {
     if (inPlace && (await looksRight(inPlace))) return inPlace
     const seen = inPlace ?? (await this.inventory())
     if (!scroll) return seen
-    const deadline = Date.now() + SCROLLING
+    const deadline = Date.now() + SCROLLING[isEnough ? 'record' : 'control']
     let isAtEnd = !(await this.scrollLists('start'))
-    let samePages = 0
-    while (Date.now() < deadline) {
+    for (;;) {
       const items = await this.inventory()
       if (await looksRight(items)) return items
-      // Rows that did not change on several pages are all there already, and the end is all that can bring more.
-      const hasMoved = await this.scrollLists(samePages < 3 ? 'next' : 'end')
+      const hasMoved = await this.scrollLists('next')
       if (!hasMoved && isAtEnd) break
       isAtEnd = !hasMoved
-      const { version } = this
+      if (hasMoved && Date.now() > deadline) {
+        onCut?.()
+        break
+      }
       // Some lists fetch their next rows only now, and more of them only at their end.
       await this.nextChange(isAtEnd ? 1_500 : this.timing.quiet)
       await this.settle(2_000)
-      samePages = version === this.version ? samePages + 1 : 0
     }
     await this.scrollLists('start')
     return seen
   }
 
-  private async scrollLists(direction: 'start' | 'next' | 'end'): Promise<boolean> {
+  private async scrollLists(direction: 'start' | 'next'): Promise<boolean> {
     const moved = await this.inShown(frame => this.frames.call(frame, 'scrollList', direction))
     return moved.some(({ answer }) => answer)
   }

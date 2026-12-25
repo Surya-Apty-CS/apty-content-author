@@ -186,7 +186,7 @@ function columnOf(element: Element): string {
   )
   const header =
     headers.find(item => Number(item.getAttribute('aria-colindex')) === index) ?? headers[index - 1]
-  return header ? visibleText(header, { limit: 80 }) : ''
+  return header ? nameIn(header, 80) : ''
 }
 
 const VALUES = `${FIELDS}, [role="combobox"], [role="listbox"], [role="spinbutton"], [role="searchbox"]`
@@ -206,13 +206,13 @@ const namedBy = (element: Element, attribute: string): Element[] => {
     .filter(found => found !== null)
 }
 
+/** What names something, without what is chosen or typed in a list or field that stands in it. */
+const nameIn = (element: Element, limit: number): string =>
+  visibleText(element, { limit, skip: inner => inner.matches(MAYBE_VALUES) })
+
 const byIds = (element: Element, attribute: string): string =>
   namedBy(element, attribute)
-    .map(
-      found =>
-        found.getAttribute('aria-label') ||
-        (found.matches(MAYBE_VALUES) ? '' : visibleText(found, { limit: 120 })),
-    )
+    .map(found => found.getAttribute('aria-label') || (found.matches(MAYBE_VALUES) ? '' : nameIn(found, 120)))
     .filter(Boolean)
     .join(' ')
 
@@ -245,7 +245,7 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
       'label',
       () =>
         labelsOf(element)
-          .map(label => visibleText(label, { limit: 120, skip: inner => inner.matches(MAYBE_VALUES) }))
+          .map(label => nameIn(label, 120))
           .join(' '),
     ],
     [
@@ -361,10 +361,10 @@ function nameOfSection(outer: Element): SectionName {
   const isTitle = (named: Element) => named.matches(TITLE) || named.querySelector(TITLE) !== null
   const byOthers = squash(byIds(outer, 'aria-labelledby'))
   if (byOthers) return { text: byOthers, isTitle: namedBy(outer, 'aria-labelledby').some(isTitle) }
-  const own = outer.getAttribute('aria-label') || (legend ? visibleText(legend, { limit: 80 }) : '')
+  const own = outer.getAttribute('aria-label') || (legend ? nameIn(legend, 80) : '')
   if (squash(own)) return { text: squash(own), isTitle: false }
   return heading
-    ? { text: squash(visibleText(heading, { limit: 80 })), isTitle: isTitle(heading) }
+    ? { text: squash(nameIn(heading, 80)), isTitle: isTitle(heading) }
     : { text: '', isTitle: false }
 }
 
@@ -591,7 +591,9 @@ function pictureOf(element: Element, profile: AppProfile): string {
   const isNamed = label !== '' && source !== 'column'
   if (isNamed || element.matches('td, tr') || !['button', 'link', 'other'].includes(kindOf(element, profile)))
     return ''
+  const ripples = [...element.querySelectorAll('[class*="ripple" i]')]
   return [element, ...element.querySelectorAll('*')]
+    .filter(part => !ripples.some(ripple => ripple.contains(part)))
     .flatMap(part => [
       ...[...part.classList].filter(name => !isPassingClass(name, profile)),
       ...PICTURE.map(name => part.getAttribute(name) ?? ''),
@@ -603,11 +605,14 @@ function fingerprintOf(element: Element, id: number, profile: AppProfile): strin
   const row = rowOf(element, profile)
   const text = [
     labelOf(element, profile).label,
-    pictureOf(element, profile),
     inWords(sectionsOf(element)),
     codeOf(element, profile) ?? '',
     row ? rowIdentity(row, element, id, profile) : '',
   ].join('\n')
+  return `${hashOf(text)}/${hashOf(pictureOf(element, profile))}`
+}
+
+function hashOf(text: string): string {
   let hash = 0x811c9dc5
   for (let index = 0; index < text.length; index++)
     hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)

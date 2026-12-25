@@ -63,6 +63,9 @@ describe('consequenceOf', () => {
     // Not among the final ones, but nobody would call it harmless.
     expect(consequenceOf(info({ label: '', code: 'form-order.close_and_save' }), ln)).toBe('unclear')
     expect(consequenceOf(info({ label: 'Close', code: 'form-order.close_and_save' }), ln)).toBe('none')
+    for (const label of ['✓', '✕', '\ue872', ' '])
+      for (const code of [null, 'form-order.apply', 'form-order.check_in', 'form-order.cancel_order'])
+        expect(consequenceOf(info({ label, code }), ln)).toBe('unclear')
     // A name from beside it can only make it worse.
     const beside = { labelSource: 'nearby text' as const, code: 'form-order.apply' }
     expect(consequenceOf(info({ ...beside, label: 'Delete' }), ln)).toBe('final')

@@ -130,20 +130,20 @@ async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps)
   const { assistant, harmless, app } = deps
   if (!harmless) return null
   const closed = await harmless(
-    items.filter(item => mayBeTold(item) && isClosed(item.info)).slice(0, MAX_CANDIDATES),
+    items.filter(({ info }) => !info.isRecordData && isClosed(info)).slice(0, MAX_CANDIDATES),
   )
-  if (closed.length === 0) return null
   // The plan often names the way itself.
   const above = step.menuPath.at(-1)
   const named = above ? closed.filter(({ info }) => similarity(above, info.label) === 1) : []
   if (named.length === 1) return { open: named[0]!, reason: `"${step.label}" is inside it.` }
-  if (!assistant?.wayTo) return null
+  const told = closed.filter(mayBeTold)
+  if (!assistant?.wayTo || told.length === 0) return null
   const { choice } = await assistant.wayTo(
     step,
-    closed.map(({ info }) => info),
+    told.map(({ info }) => info),
     await nameOf(app),
   )
-  const open = choice === null ? null : closed[choice - 1]
+  const open = choice === null ? null : told[choice - 1]
   return open ? { open, reason: `"${step.label}" is not on the screen and is most likely inside.` } : null
 }
 
@@ -171,7 +171,7 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
   for (let attempt = 0; ; attempt++) {
     await app.settle()
     const timeout = attempt === 0 ? deps.timeout : 2_000
-    const { items, isPart } = await look(step, app, timeout)
+    const { items, isPart, isCut } = await look(step, app, timeout)
     const wanted = await narrowRecords(step, items, app)
     const ranked = rank(step, wanted, ({ info }) => info)
     let decision = decide(ranked)
@@ -214,13 +214,19 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
           ? `${listed.length} controls fit equally well.`
           : listed.length > 0
             ? isPart
-              ? 'No record says exactly this. One says this and more.'
+              ? 'No record was found that says exactly this. One says this and more.'
               : 'Nothing carries exactly this label.'
             : 'Nothing on this screen fits. Bring the application to the right screen, then choose "Look again".'
     const question: HumanQuestion = {
       stepId: step.id,
       title: `Where is "${step.label}"?`,
-      detail: trouble ? `${why} The AI could not help: ${trouble}` : why,
+      detail: [
+        why,
+        isCut && 'The list is long and was not read to its end.',
+        trouble && `The AI could not help: ${trouble}`,
+      ]
+        .filter(Boolean)
+        .join(' '),
       options: [
         ...options,
         { id: 'retry', label: 'Look again' },
@@ -251,21 +257,27 @@ async function look(
   step: PlanStep,
   app: AppDriver,
   timeout: number,
-): Promise<{ items: Target[]; isPart: boolean }> {
-  if (!isRecord(step)) return { items: await app.inventoryWith(step.label, { timeout }), isPart: false }
+): Promise<{ items: Target[]; isPart: boolean; isCut: boolean }> {
+  if (!isRecord(step)) {
+    const items = await app.inventoryWith(step.label, { timeout })
+    return { items, isPart: false, isCut: false }
+  }
   const has = async (items: Target[], exactly: boolean) =>
     (await narrowRecords(step, items, app, exactly)).length > 0
   let isPart = false
+  let isCut = false
   const items = await app.inventoryWith(step.label, {
     timeout,
+    onCut: () => (isCut = true),
     isEnough: async found => {
       if (await has(found, true)) return true
       isPart ||= await has(found, false)
       return false
     },
   })
-  if (!isPart || (await has(items, true))) return { items, isPart: false }
-  return { items: await app.inventoryWith(step.label, { isEnough: found => has(found, false) }), isPart }
+  if (!isPart || (await has(items, true))) return { items, isPart: false, isCut }
+  const again = await app.inventoryWith(step.label, { isEnough: found => has(found, false) })
+  return { items: again, isPart, isCut }
 }
 
 /** For "open this record" the page compares the sample value itself, so no record text comes back. */

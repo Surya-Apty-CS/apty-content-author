@@ -119,12 +119,15 @@ export function consequenceOf(info: Pressable, profile: AppProfile): Consequence
   const code = info.code?.toLowerCase() ?? ''
   if (isFinalCode(code, profile)) return 'final'
   if (FINAL_WORDS_CJK.some(word => info.label.includes(word))) return 'final'
+  // A sign such as "✓" is no name either.
   const isNameless =
-    ['button', 'link'].includes(info.kind) && (!info.label.trim() || BORROWED.has(info.labelSource))
+    ['button', 'link'].includes(info.kind) && (!normalise(info.label) || BORROWED.has(info.labelSource))
   if (isNameless && !code) return 'unclear'
   const said = saidBy(info)
-  // A code that is not known, but says "save" or "apply", is no better than none. It never makes anything harmless.
-  const isTelling = code.split(/[._-]/).some(word => FINAL.has(word) || DOUBTFUL.has(word))
+  // A code that is not known, but says "save", "apply" or something in several words, such as "order.check_in", is no
+  // better than none. It never makes anything harmless.
+  const isTelling =
+    /\..*_/.test(code) || code.split(/[._-]/).some(word => FINAL.has(word) || DOUBTFUL.has(word))
   return isNameless && isTelling && said === 'none' ? 'unclear' : said
 }
 

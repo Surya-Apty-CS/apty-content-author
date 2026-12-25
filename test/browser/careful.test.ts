@@ -60,6 +60,30 @@ describe('typing', () => {
     expect(await app.page.locator('#done').textContent()).toBe('')
   })
 
+  it.each([
+    [
+      'lets only digits through',
+      'maxlength="10" onkeypress="return /\\d/.test(event.key)"',
+      '555 123 4567',
+      '5551234567',
+    ],
+    [
+      'is drawn again after each key',
+      'oninput="const next = this.cloneNode(); next.value = this.value; this.replaceWith(next); next.focus(); next.setSelectionRange(99, 99)"',
+      'Exa mple',
+      'Exa mple',
+    ],
+  ])('fills a field that %s', async (_, more, value, expected) => {
+    const app = await open(
+      browser,
+      page(
+        `<div class="WindowBase"></div><label>Partner <input id="a" ${more}></label><button>Next</button>`,
+      ),
+    )
+    await app.perform(await named(app, 'Partner'), 'type', value).catch(() => undefined)
+    expect(await typed(app, '#a')).toBe(expected)
+  })
+
   it('never sends a line break as the Enter key', async () => {
     const app = await open(
       browser,
@@ -145,6 +169,46 @@ describe('a control without a name', () => {
     const after = await prints()
     expect(after[0]).not.toBe(before[0])
     expect(after[1]).toBe(before[1])
+  })
+
+  it.each([
+    [
+      'draws a ripple',
+      'onmousedown="b.insertAdjacentHTML(`beforeend`, `<span class=MuiTouchRipple-child></span>`)"',
+    ],
+    [
+      'shows a pressed picture',
+      'onmousedown="i.className = `icon-down`" onmouseup="i.className = `icon-up`"',
+    ],
+    [
+      'shows another one under the pointer',
+      'onmouseover="i.className = `icon-over`" onmouseout="i.className = `icon-out`"',
+    ],
+  ])('can be pressed when it %s', async (_, more) => {
+    const app = await open(
+      browser,
+      page(
+        `<button id="b" onclick="done.textContent += 'x'" ${more}><i id="i" class="icon-out"></i></button><p id="done"></p>`,
+      ),
+    )
+    const [button] = await app.inventory()
+    for (let press = 0; press < 2; press++) {
+      await app.perform(button!, 'click', null)
+      await app.page.mouse.move(600, 600)
+    }
+    expect(await app.page.locator('#done').textContent()).toBe('xx')
+  })
+
+  it('is not pressed when it becomes another one under the pointer', async () => {
+    const app = await open(
+      browser,
+      page(
+        `<button id="b" onclick="done.textContent = 'x'" onmouseover="b.title = 'Delete all'"><i class="icon-pencil"></i></button><p id="done"></p>`,
+      ),
+    )
+    const [button] = await app.inventory()
+    await expect(app.perform(button!, 'click', null)).rejects.toThrow('nothing was done')
+    expect(await app.page.locator('#done').textContent()).toBe('')
   })
 })
 
