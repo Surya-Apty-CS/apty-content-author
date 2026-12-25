@@ -63,11 +63,9 @@ export function openRules(
     if (before) return before
     const all = lines()
     // The same limits as for what is typed during a run, and before any AI sees it.
-    const refused = all.flatMap((line, at) => {
-      const why = tooMuch(line, at) ?? refusalFor(line)
-      return why ? [{ line, why }] : []
-    })
-    const open = all.filter(line => !refused.some(other => other.line === line))
+    const judged = all.map((line, at) => ({ line, why: tooMuch(line, at) ?? refusalFor(line) }))
+    const refused = judged.flatMap(({ line, why }) => (why ? [{ line, why }] : []))
+    const open = judged.filter(({ why }) => !why).map(({ line }) => line)
     const understood =
       open.length === 0
         ? NO_RULES

@@ -67,6 +67,25 @@ it('names the lines that no step was made of, once everything is read', async ()
   expect((await reading.take()).open).toEqual(['No step was made of "Click Close".'])
 })
 
+it('knows a line by its words, also when it has a number and is broken in two', async () => {
+  const steps = [
+    'Open Master Data and choose Partners in the menu on the left',
+    'Step 2: Enter the name of the partner on the tab General',
+    'Click Continue at the bottom of the form',
+  ].map((source, at) => planStep({ id: `s${at}`, label: `Label ${at}`, name: `Name ${at}`, source }))
+  const text = `1. Open Master Data and choose Partners
+in the menu on the left
+Step 2: Enter the name of the partner
+on the tab General
+Schritt 3: Click Continue at the
+bottom of the form
+Step 4: Click Approve order
+Steps to go on with
+Step 5`
+  const reading = new Reading(() => Promise.resolve(planOf(steps)), text)
+  expect((await reading.take()).open).toEqual(['No step was made of "Step 4: Click Approve order".'])
+})
+
 it('does not hand over messages alone at the start, because nothing can be built from them', async () => {
   const hint = planStep({ id: 'm', action: 'message', label: 'Hint', name: 'Hint', source: 'Click New' })
   const { take, write } = open()

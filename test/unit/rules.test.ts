@@ -149,11 +149,12 @@ describe('the rules a person writes', () => {
 
   it('say which ones are too many or too long, instead of leaving them out in silence', async () => {
     const long = `Say please ${'and thank you '.repeat(40)}`.trim()
-    const lines = [long, ...Array.from({ length: 60 }, (_, at) => `Rule ${at}`)]
+    const lines = [long, ...Array.from({ length: 60 }, (_, at) => `Rule ${at}`), 'Rule 0']
     const { readRules, open } = desk(lines.join('\n'))
     expect((await open().read()).unused).toEqual([
       { line: long, why: 'A rule can have up to 400 characters.' },
       { line: 'Rule 59', why: 'Only the first 60 rules count.' },
+      { line: 'Rule 0', why: 'Only the first 60 rules count.' },
     ])
     expect(readRules.mock.calls[0]![0]).toHaveLength(59)
   })

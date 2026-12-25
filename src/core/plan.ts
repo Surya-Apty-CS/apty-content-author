@@ -95,6 +95,7 @@ export const isMadeUp = ({ sampleData, proposedData }: PlanStep): boolean =>
 export const NEEDS_DATA: ReadonlySet<ActionKind> = new Set(['type', 'select', 'date', 'lookup'])
 const BRANCH = /^[-*•\d.)|\s]*(?:if|when|unless|otherwise|in case|depending on|else)\b/i
 const OPTIONAL_ONLY = /\b(?:optional(?:ly)?|if (?:needed|required|applicable|necessary))\b/i
+const NUMBER = /^(?:step\s*\d+[\s:.)–-]*|\p{L}+\s*\d+\s*[:.)–-]+\s+|[\d.()|*•–-]+\s+)/iu
 const NOT_A_STEP =
   /^#|^(?:note|tip|warning|caution|purpose|scope|prerequisite|procedure|steps?|result|overview)\b/i
 /** What the columns of a table with steps are called. */
@@ -212,10 +213,12 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
     .map(({ source }) => normalise(source))
   const optional = plan.steps.filter(step => step.optional).map(({ source }) => normalise(source))
   for (const line of procedureLines(procedure)) {
-    const text = normalise(line)
+    const bare = line.replace(NUMBER, '')
+    // Without its number, too: a long line of a PDF ends in the middle of what a step quotes.
+    const readings = [line, bare].map(normalise).filter(text => text.includes(' '))
     const isIn = (sources: readonly string[]) =>
-      sources.some(source => source && (text.includes(source) || source.includes(text)))
-    if (BRANCH.test(line) && !OPTIONAL_ONLY.test(line)) {
+      sources.some(source => source && readings.some(text => text.includes(source) || source.includes(text)))
+    if (BRANCH.test(bare) && !OPTIONAL_ONLY.test(line)) {
       // Whoever does not need an optional step goes on without it, which is what such a line says.
       if (!isIn(branches) && !isIn(optional))
         add(
@@ -226,7 +229,8 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
         )
       continue
     }
-    if (!NOT_A_STEP.test(line) && !isHeader(line) && !isIn(covered)) {
+    const isNote = NOT_A_STEP.test(line) && !/^step\s*\d/i.test(line)
+    if (bare && !isNote && !isHeader(line) && !isIn(covered)) {
       add(null, `No step covers this line: "${line}"`, false, { lacks: 'step', line })
     }
   }
