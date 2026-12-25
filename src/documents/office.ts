@@ -24,9 +24,9 @@ const MOST_UNPACKED = 40_000_000
 /** Memory goes by the number of tags and attributes, some 2 KB for a tag. A long procedure has less than 100,000. */
 const MOST_MARKS = { '<': 500_000, '=': 1_500_000 }
 
-/** Parts without any text that is read here. They can be far larger than the text itself. */
+/** Parts without any text that is read here. They can be far larger than the text itself. Word files are read whole. */
 const UNREAD =
-  /^(?:customXml|xl\/(?:pivot\w+|charts\w*|drawings|externalLinks|queryTables|calcChain)|ppt\/(?:slide(?:Layout|Master)s|notes\w+|charts\w*|diagrams)|word\/(?:charts\w*|diagrams|theme|glossary))\b/i
+  /^(?:customXml|xl\/(?:pivot\w+|charts\w*|drawings|externalLinks|queryTables|calcChain)|ppt\/(?:slide(?:Layout|Master)s|notes\w+|charts\w*|diagrams))\b/i
 
 /** The parts of an Office file, by their path. */
 export type Parts = Record<string, Uint8Array>
@@ -56,17 +56,24 @@ export function unpack(data: Uint8Array): Parts {
 const partOf = (parts: Parts, path: string): Element | null =>
   parts[path] ? parseXml(strFromU8(parts[path])) : null
 
-/** What a part refers to, by the ID it uses for it. */
-function linksOf(parts: Parts, path: string): Map<string, string> {
+/** What a part refers to: the ID it uses for it, what it is, and where it is. */
+function linksOf(parts: Parts, path: string): Array<{ id: string; kind: string; at: string }> {
   const rels = partOf(parts, posix.join(posix.dirname(path), '_rels', `${posix.basename(path)}.rels`))
-  const links = new Map<string, string>()
-  for (const link of rels ? childrenOf(rels) : []) {
+  return (rels ? childrenOf(rels) : []).map(link => {
     const target = attribute(link, 'Target') ?? ''
-    const at = target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target)
-    links.set(attribute(link, 'Id') ?? '', at)
-  }
-  return links
+    return {
+      id: attribute(link, 'Id') ?? '',
+      kind: posix.basename(attribute(link, 'Type') ?? ''),
+      at: target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target),
+    }
+  })
 }
+
+const USUAL = ['word/document.xml', 'xl/workbook.xml', 'ppt/presentation.xml']
+
+/** The part that Office opens first. A file can hold another one in the usual place, which nobody sees. */
+export const mainPartOf = (parts: Parts): string | undefined =>
+  linksOf(parts, '').find(({ kind }) => kind === 'officeDocument')?.at ?? USUAL.find(path => parts[path])
 
 /** The ID of a relation, and not the element's own ID beside it. */
 const linkId = (element: Element): string => {
@@ -75,11 +82,12 @@ const linkId = (element: Element): string => {
 }
 
 /** Excel: each sheet that can be seen, one line per row. */
-export function textOfWorkbook(parts: Parts): string {
-  const path = 'xl/workbook.xml'
+export function textOfWorkbook(parts: Parts, path: string): string {
   const workbook = partOf(parts, path)!
   const links = linksOf(parts, path)
-  const strings = partOf(parts, 'xl/sharedStrings.xml')
+  const linked = (kind: string) =>
+    partOf(parts, links.find(link => link.kind === kind)?.at ?? `xl/${kind}.xml`)
+  const strings = linked('sharedStrings')
   const shared = strings
     ? childrenOf(strings).map(item =>
         allOf(item, 't')
@@ -88,13 +96,13 @@ export function textOfWorkbook(parts: Parts): string {
           .join(''),
       )
     : []
-  const style = styleOf(partOf(parts, 'xl/styles.xml'), workbook)
+  const style = styleOf(linked('styles'), workbook)
   const sheets = allOf(workbook, 'sheet').filter(
     sheet => (attribute(sheet, 'state') ?? 'visible') === 'visible',
   )
   const count = counter()
   const texts = sheets.flatMap(sheet => {
-    const content = partOf(parts, links.get(linkId(sheet)) ?? '')
+    const content = partOf(parts, links.find(({ id }) => id === linkId(sheet))?.at ?? '')
     const lines = content ? tableLines(readSheet(content, shared, style)).map(count) : []
     return lines.length > 0 ? [`# ${attribute(sheet, 'name') ?? 'Sheet'}\n${lines.join('\n')}`] : []
   })
@@ -135,11 +143,10 @@ function slideLines(element: Element): string[] {
 }
 
 /** PowerPoint: the slides in their order, without the ones that are not shown. */
-export function textOfSlides(parts: Parts): string {
-  const path = 'ppt/presentation.xml'
+export function textOfSlides(parts: Parts, path: string): string {
   const links = linksOf(parts, path)
   const slides = allOf(partOf(parts, path)!, 'sldId').map(slide =>
-    partOf(parts, links.get(linkId(slide)) ?? ''),
+    partOf(parts, links.find(({ id }) => id === linkId(slide))?.at ?? ''),
   )
   const count = counter()
   return slides

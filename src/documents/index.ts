@@ -4,7 +4,7 @@ import { clip, squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
 import { textOfCsv } from './csv.js'
 import { textOfHtml } from './html.js'
-import { textOfOpenDocument, textOfSlides, textOfWorkbook, unpack } from './office.js'
+import { mainPartOf, textOfOpenDocument, textOfSlides, textOfWorkbook, unpack } from './office.js'
 import { readPdf } from './pdf.js'
 import { textOfRtf } from './rtf.js'
 import { textOfWord } from './word.js'
@@ -52,9 +52,12 @@ function readText(data: Uint8Array): string {
 
 async function readZip(data: Uint8Array): Promise<string> {
   const parts = unpack(data)
-  if (parts['word/document.xml']) return textOfWord(parts)
-  if (parts['xl/workbook.xml']) return textOfWorkbook(parts)
-  if (parts['ppt/presentation.xml']) return textOfSlides(parts)
+  const main = mainPartOf(parts)
+  if (main && parts[main]) {
+    if (main.startsWith('word/')) return textOfWord(parts)
+    if (main.startsWith('xl/')) return textOfWorkbook(parts, main)
+    if (main.startsWith('ppt/')) return textOfSlides(parts, main)
+  }
   if (parts['content.xml'] && /opendocument/.test(parts.mimetype ? strFromU8(parts.mimetype) : ''))
     return textOfOpenDocument(parts)
   throw new AuthoringError(

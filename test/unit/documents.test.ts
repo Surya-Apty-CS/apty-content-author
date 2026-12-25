@@ -120,16 +120,18 @@ describe('what a person does not see', () => {
     const document = word(
       box('Click New') +
         box('Click Delete all', 'hidden="1"', 'visibility:hidden') +
-        // Two copies that differ: a person sees the first one, or the second if Word does not know what the first needs.
+        // Two copies: a person sees the first one, or the second if Word does not know what the first needs.
         box('Click Save', '', '', 'Click Purge') +
-        box('Click Purge', '', '', 'Click Close', 'x') +
-        box('Click Purge', '', '', 'Click Undo', 'wps later') +
+        box('Click Close', '', '', 'Click Close', 'x') +
+        // Nobody can tell which of these two is seen.
+        box('Click Purge', '', '', 'Click Delete', 'x') +
+        box('Click Purge', '', '', 'Click Delete', 'wps later') +
         `<w:p><w:r><w:pict><v:rect style="visibility: hidden"><v:textbox><w:txbxContent>${paragraph('Click Purge')}</w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>`,
     )
     const { 'word/document.xml': main, ...rest } = unzipSync(document)
     const named = strFromU8(main!).replace(W, `${W} ${names}`)
     const text = await read('steps.docx', zipSync({ ...rest, 'word/document.xml': strToU8(named) }))
-    expect(text.match(/Click [\w ]+/g)).toEqual(['Click New', 'Click Save', 'Click Close', 'Click Undo'])
+    expect(text.match(/Click [\w ]+/g)).toEqual(['Click New', 'Click Save', 'Click Close'])
   })
 
   it('keeps the emojis and arrows of a Word text', async () => {
@@ -172,6 +174,20 @@ describe('Excel', () => {
       'xl/pivotCache/pivotCacheRecords1.xml': records,
     }
     expect(await read('a.xlsx', zipSync(parts))).toBe('# S\nClick New')
+  })
+
+  it('reads the workbook and the texts that Excel opens, and not others in their usual place', async () => {
+    const rows = '<row><c t="s"><v>0</v></c></row>'
+    const decoy = unzipSync(workbook([{ name: 'S', rows }], { strings: '<si><t>Click Purge</t></si>' }))
+    const link = (kind: string, target: string, id = kind) =>
+      `<Relationship Id="${id}" Type="${OFFICE}/${kind}" Target="${target}"/>`
+    const real = {
+      '_rels/.rels': `<Relationships>${link('officeDocument', 'xl/book.xml')}</Relationships>`,
+      'xl/book.xml': `<workbook xmlns:r="${OFFICE}"><sheets><sheet name="T" r:id="r0"/></sheets></workbook>`,
+      'xl/_rels/book.xml.rels': `<Relationships>${link('worksheet', 'worksheets/sheet0.xml', 'r0')}${link('sharedStrings', '/xl/texts.xml')}</Relationships>`,
+      'xl/texts.xml': '<sst><si><t>Click New</t></si></sst>',
+    }
+    expect(await read('a.xlsx', zipSync({ ...decoy, ...unzipSync(zip(real)) }))).toBe('# T\nClick New')
   })
 
   it('gives up on a small file that repeats one text until the memory is full', async () => {
