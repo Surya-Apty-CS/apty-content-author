@@ -107,6 +107,13 @@ describe('judge', () => {
     expect(judge({ ...base, step: planStep(), info: info({ label: 'Submit' }) }).kind).toBe('capture-only')
   })
 
+  it.each(['Authorize', 'Resubmit', 'Unpost', 'Terminate Contract', 'Cancel Order', 'Close Order'])(
+    'never presses "%s", also when the plan does not call it final',
+    label => {
+      expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('capture-only')
+    },
+  )
+
   it('never presses anything for a message or a branch', () => {
     for (const action of ['message', 'branch'] as const)
       expect(judge({ ...base, step: planStep({ action }), info: info() }).kind).toBe('refuse')

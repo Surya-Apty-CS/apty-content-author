@@ -4,12 +4,12 @@ import type { AppProfile } from '../profiles/types.js'
 
 /** Words on buttons that commit, send or destroy something, in the languages the applications ship in. */
 const FINAL_WORDS = [
-  'save submit delete remove approve reject post release send pay publish finalize finalise void archive purge confirm sign transmit',
-  'speichern sichern loschen entfernen genehmigen ablehnen buchen freigeben senden absenden bezahlen veroffentlichen bestatigen',
-  'enregistrer sauvegarder supprimer approuver rejeter valider envoyer payer publier confirmer comptabiliser',
-  'guardar grabar eliminar borrar aprobar rechazar contabilizar enviar pagar publicar confirmar',
+  'save submit delete remove approve reject post release send pay publish finalize finalise void archive purge confirm sign transmit authorize authorise resubmit unpost terminate',
+  'speichern sichern loschen entfernen genehmigen ablehnen buchen freigeben senden absenden bezahlen veroffentlichen bestatigen autorisieren',
+  'enregistrer sauvegarder supprimer approuver rejeter valider envoyer payer publier confirmer comptabiliser autoriser',
+  'guardar grabar eliminar borrar aprobar rechazar contabilizar enviar pagar publicar confirmar autorizar',
   'salvar gravar excluir aprovar rejeitar contabilizar',
-  'salva elimina approva rifiuta invia paga pubblica conferma registra',
+  'salva elimina approva rifiuta invia paga pubblica conferma registra autorizza',
   'opslaan verwijderen goedkeuren afwijzen boeken verzenden betalen bevestigen',
   'spara radera ta bort godkann skicka betala bekrafta gem slet godkend lagre slett godkjenn tallenna poista hyvaksy',
   'zapisz usun zatwierdz wyslij uloz smazat schvalit odeslat mentes torles kaydet sil onayla gonder',
@@ -24,7 +24,7 @@ const FINAL_WORDS = [
  * application and draws a list again in another, so a person says which it is.
  */
 const DOUBTFUL_WORDS = [
-  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create',
+  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create refund reverse',
   'ja anwenden ubernehmen annehmen aktualisieren ausfuhren abschliessen fertigstellen anlegen erstellen',
   'oui appliquer accepter actualiser executer terminer creer',
   'si aplicar aceptar actualizar ejecutar finalizar crear',
@@ -72,6 +72,9 @@ const FINAL_PHRASES = [
   'check out',
   'place order',
   'create order',
+  'cancel order',
+  'close order',
+  'create invoice',
   'sign off',
   'mark as paid',
   'post all',

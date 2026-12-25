@@ -26,7 +26,11 @@ export interface Session {
   close(): Promise<void>
 }
 
-const mentionsPublishing = (url: URL): boolean => /publish/i.test(url.pathname)
+/** A server reads "%70ublish" as "publish", too. */
+const mentionsPublishing = ({ pathname }: URL): boolean =>
+  /publish/i.test(
+    pathname.replace(/%([0-7][0-9a-f])/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16))),
+  )
 
 /** Publishing has several addresses, and new ones may come. So every write that names it is one. */
 export const isPublish = (method: string, url: string): boolean =>
