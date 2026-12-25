@@ -37,9 +37,8 @@ async function serve(
       })
       const { status = 200, body } = answers[Math.min(seen.length, answers.length) - 1]!
       const isText = typeof body === 'string'
-      response
-        .writeHead(status, { 'content-type': isText ? 'text/event-stream' : 'application/json' })
-        .end(isText ? body : JSON.stringify(body))
+      const type = isText ? (body.startsWith('<') ? 'text/html' : 'text/event-stream') : 'application/json'
+      response.writeHead(status, { 'content-type': type }).end(isText ? body : JSON.stringify(body))
     })
   })
   await new Promise<void>(resolve => server!.listen(0, resolve))
@@ -181,9 +180,12 @@ describe('the way to a provider', () => {
     const overload = { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }
     const overloaded = `${start}event: error\ndata: ${JSON.stringify(overload)}\n\n`
     const cut = [start, ...rest.slice(0, 2)].join('')
-    const once = await serve([{ body: overloaded }, { body: cut }, { body: streamed(TEXT) }])
-    expect((await assistantFor('anthropic', once.url).choose()).choice).toBe(2)
-    server?.close()
+    const beforeTheFirstWord = 'event: ping\ndata: {"type": "ping"}\n\n'
+    for (const first of [overloaded, cut, '', beforeTheFirstWord]) {
+      const once = await serve([{ body: first }, { body: streamed(TEXT) }])
+      expect((await assistantFor('anthropic', once.url).choose()).choice).toBe(2)
+      server?.close()
+    }
     const lasting = await serve([{ body: overloaded }])
     await expect(assistantFor('anthropic', lasting.url).choose()).rejects.toMatchObject({
       message: 'Anthropic broke off in the middle of its answer.',
@@ -196,7 +198,9 @@ describe('the way to a provider', () => {
     let asked = 0
     const dropping = createServer((_, response) => {
       asked++
-      response.write(eventsOf([TEXT]).slice(0, 3).join(''), () => response.destroy())
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      const begun = asked === 1 ? ': \n\n' : eventsOf([TEXT]).slice(0, 3).join('')
+      response.write(begun, () => response.destroy())
     })
     await new Promise<void>(resolve => dropping.listen(0, resolve))
     const url = `http://localhost:${(dropping.address() as AddressInfo).port}`
