@@ -188,6 +188,8 @@ asked for it. It asks for that in its own browser while the editor is open, and 
   first page of the panel you see the text before it goes to the AI. A document named on the command line goes there at once.
 - The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets no field values,
   no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
+- What stands before a field in a table can be its name or the record of its row. If the table can be a list, those words
+  are used on your computer only. A table without any headings looks like a form, and there they count as the name.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.
 - The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`

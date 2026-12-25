@@ -259,20 +259,26 @@ function nearbyText(element: Element, row: Element | null): string {
   return ''
 }
 
+const TO_FILL_IN = 'input:not([type="hidden"], [type="checkbox"], [type="radio"]), select, textarea'
+
 /**
- * Whether the first rows of the table around a field can hold its headings, though nothing marks them. What stands
- * before the field is then the record.
+ * Whether a field can stand in a list, though no headings are marked: in a grid, or below a row that can be the
+ * headings. What stands before the field is then the record.
  */
 function canBeInList(field: Element): boolean {
+  if (closest(field, '[role="grid"], [role="treegrid"]')) return true
   const row = closest(field, 'tr') as HTMLTableRowElement | null
   const table = row?.closest('table')
   if (!row || !table) return false
   const above = Array.from({ length: Math.min(3, row.rowIndex) }, (_, at) => [...table.rows[at]!.cells])
-  return above.some(
-    cells =>
-      cells.every(cell => fieldsIn(cell) === 0) &&
-      cells.filter(cell => visibleText(cell, { limit: 1 })).length > 1,
-  )
+  return above.some(cells => {
+    const isNamed = (cell: Element): boolean => nameIn(cell, 1) !== ''
+    // In a form, a field has its words in the cell before it. The filter of a column has them in its own.
+    return (
+      cells.filter(isNamed).length > 1 &&
+      !cells.some(cell => !isNamed(cell) && cell.querySelector(TO_FILL_IN))
+    )
+  })
 }
 
 const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title', 'alt']
