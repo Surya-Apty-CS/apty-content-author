@@ -152,6 +152,16 @@ it.each([
   ['such a form without a table', opened(`<div>Name <input></div><div>${NEXT_TO_FIELD}</div>`)],
   ['such a form with a single field', opened(NEXT_TO_FIELD)],
   [
+    'such a form in a part of its own',
+    `<div role="grid"><div><div role="row"><div role="columnheader">City</div><div role="columnheader">Rank</div></div></div>
+      <div><div role="row"><div role="gridcell">Riverton</div><div role="gridcell">1</div></div></div>
+      <div><div role="row"><div role="gridcell">${NEXT_TO_FIELD}</div></div></div></div>`,
+  ],
+  [
+    'such a form in a list with one column',
+    `<table><tr><th>City</th></tr><tr><td>Riverton</td></tr><tr><td>Name <input> ${NEXT_TO_FIELD}</td></tr></table>`,
+  ],
+  [
     'such a form below an empty column',
     opened(`<div>Name <input></div><div>${NEXT_TO_FIELD}</div>`).replace(
       '<td colspan',
@@ -182,6 +192,20 @@ it.each([
   [
     'a row above a group, with a box to tick all of it',
     `<table>${CITIES}<tr><td colspan="2">${TICK} Riverton</td></tr><tr><td>1</td><td>2</td></tr></table>`,
+  ],
+  [
+    'such a row with a picture made of letters',
+    `<table>${CITIES}<tr><td colspan="2"><i class="material-icons">chevron_right</i> ${TICK} <span>Riverton</span></td></tr>
+      <tr><td>1</td><td>2</td></tr></table>`,
+  ],
+  [
+    'such a row with a box that is drawn by another one',
+    `<table>${CITIES}<tr><td colspan="2">${TICK}<div role="checkbox" tabindex="0"></div> <span>Riverton</span></td></tr>
+      <tr><td>1</td><td>2</td></tr></table>`,
+  ],
+  [
+    'a row with an empty cell',
+    `<table>${CITIES}<tr><td>Riverton <select><option>1</option></select></td><td></td></tr><tr><td>1</td><td>2</td></tr></table>`,
   ],
 ])('takes the record in %s without a question', async (_, page) => {
   const { text, questions } = await search('Riverton', {}, page)

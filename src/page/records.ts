@@ -2,7 +2,17 @@ import { normalise } from '../core/text.js'
 import type { AppProfile } from '../profiles/types.js'
 import { BUTTON_INPUTS, isField, labelsOf, showsValue, shownIn, takesText, VALUES } from './fields.js'
 import { remembering } from './memo.js'
-import { ancestors, closest, contains, drawnIn, isRendered, isSeen, safeQuery, textsIn } from './tree.js'
+import {
+  ancestors,
+  closest,
+  contains,
+  drawnIn,
+  holderOf,
+  isRendered,
+  isSeen,
+  safeQuery,
+  textsIn,
+} from './tree.js'
 
 const ROW = '[role="row"], tr'
 const PRESENTATION = '[role="presentation"], [role="none"]'
@@ -256,25 +266,35 @@ const holdsSeveral = remembering(
 
 const SETTABLE =
   'input:not([type="hidden"]), select, textarea, [role="switch"], [role="checkbox"], [role="combobox"]'
-const filledCells = (row: Element): Element[] => [...row.children].filter(cell => !isEmpty(cell))
+const NO_NAME = `${SETTABLE}, button, [role="button"], i, [aria-hidden="true"]`
+
+/** How many fields have words of their own before them. The box that takes a whole record stands before its name. */
+function namedFields(cell: Element): number {
+  const names = [...textsIn(cell)].filter(text => normalise(text.data) && !holderOf(text).closest(NO_NAME))
+  const comesBefore = (one: Node, other: Node): boolean =>
+    (one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  const fields = safeQuery(cell, SETTABLE)
+  return fields.filter((field, at) => {
+    const last = fields[at - 1]
+    return names.some(name => comesBefore(name, field) && (!last || comesBefore(last, name)))
+  }).length
+}
+
+const spansColumns = (cell: Element): boolean =>
+  (cell instanceof HTMLTableCellElement ? cell.colSpan : Number(cell.ariaColSpan)) > 1
 
 /** Whether a row of a list has nothing but a form in it, as an opened record often shows one below itself. */
 export function isOpenedForm(row: Element): boolean {
-  const [cell, ...others] = filledCells(row)
-  if (!cell || others.length > 0) return false
-  // Some lists put all cells of a row into one box, and some have a single column.
+  const filled = [...row.children].filter(cell => !isEmpty(cell))
+  const [cell] = filled
+  if (!cell || filled.length > 1 || (row.childElementCount > 1 && !spansColumns(cell))) return false
+  // Some lists put all cells of a row into one box.
   if (safeQuery(cell, CELL).some(inner => closest(inner, ROW) === row)) return false
-  const isWide =
-    (cell instanceof HTMLTableCellElement && cell.colSpan > 1) ||
-    [...(row.parentElement?.children ?? [])].some(
-      other => other.matches(ROW) && filledCells(other).length > 1,
-    )
-  const [field, ...more] = isWide ? safeQuery(cell, SETTABLE) : []
-  // The box that takes a whole group stands before its name.
-  const name = [...textsIn(cell)].find(({ data }) => normalise(data))
+  const named = namedFields(cell)
+  if (named !== 1) return named > 1
+  const list = closest(row, TABLE)
   return (
-    more.length > 0 ||
-    Boolean(field && name && name.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING)
+    spansColumns(cell) || (list !== null && safeQuery(list, ROW).some(other => other.childElementCount > 1))
   )
 }
 
