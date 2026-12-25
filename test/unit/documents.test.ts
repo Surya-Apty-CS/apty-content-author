@@ -142,8 +142,14 @@ describe('what a person does not see', () => {
       `<mc:AlternateContent ${MC} xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"><mc:Choice Requires="${needs}">${known}</mc:Choice><mc:Fallback>${old}</mc:Fallback></mc:AlternateContent>`
     const vanish = twice('w14', '<w:vanish/>', '')
     const hiding = `<w:styles ${W}><w:style w:type="character" w:styleId="off"><w:rPr>${vanish}</w:rPr></w:style></w:styles>`
-    const body = `<w:p>${words(SEEN)}${words(' secret', vanish)}${words(' secret', '<w:rStyle w:val="off"/>')}</w:p>`
+    // Nobody can tell which of these two is seen, and in one of them the words are hidden.
+    const unknown = twice('x', words(' secret', vanish), words(' secret'))
+    const body = `<w:p>${words(SEEN)}${words(' secret', vanish)}${words(' secret', '<w:rStyle w:val="off"/>')}${unknown}</w:p>`
     expect((await read('a.docx', word(body, { 'word/styles.xml': hiding }))).trim()).toBe(SEEN)
+    const nested = Array(40)
+      .fill(0)
+      .reduce<string>(inner => twice('x', inner, inner.length < 900 ? inner : ''), words(SEEN))
+    await expect(read('a.docx', word(`<w:p>${nested}</w:p>`))).rejects.toThrow('cannot be opened')
 
     const shape = (text: string, properties: string) =>
       `<p:sp><p:nvSpPr>${properties}</p:nvSpPr><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`

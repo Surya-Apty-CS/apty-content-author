@@ -83,6 +83,17 @@ function isKnownTo(program: Program, namespace: string | null): boolean {
   return KNOWN.has(namespace ?? '') && (only === undefined || only === program)
 }
 
+const TWICE = 'AlternateContent'
+/** Word writes one of them inside of another at most a few times. Each one more doubles what has to be compared. */
+const MOST_NESTED = 8
+
+function nestingOf(element: Element): number {
+  let count = 0
+  for (let node = element.parentNode; node; node = node.parentNode)
+    if (nameOf(node as Element) === TWICE) count++
+  return count
+}
+
 /**
  * Some content is there twice, the second time for older programs. Only what a person sees today is kept. If the
  * first needs something that is not known here, and the words differ that can be seen, nobody can tell which of
@@ -93,21 +104,26 @@ export function keepWhatIsShown(
   program: Program,
   takeOutHidden: (copy: Element) => void,
 ): void {
-  const seenIn = (way: Element | undefined): string => {
-    const copy = way?.cloneNode(true) as Element | undefined
-    if (copy) takeOutHidden(copy)
-    return (copy?.textContent ?? '').replace(/\s+/g, '')
+  const seenOf = (way: Element): Element => {
+    const copy = way.cloneNode(true) as Element
+    takeOutHidden(copy)
+    return copy
   }
-  for (const both of everyOf(root, 'AlternateContent')) {
+  const wordsOf = (way: Element | undefined): string => (way?.textContent ?? '').replace(/\s+/g, '')
+  // From the innermost one outwards, so that nothing is there twice any more in what is compared.
+  for (const both of everyOf(root, TWICE).toReversed()) {
+    if (nestingOf(both) > MOST_NESTED) throw new Error('This is not a readable document.')
     const isKnown = (choice: Element) => {
       const needs = (attribute(choice, 'Requires') ?? '').split(/\s+/).filter(Boolean)
       return needs.length > 0 && needs.every(prefix => isKnownTo(program, choice.lookupNamespaceURI(prefix)))
     }
     const choices = childrenOf(both).filter(way => nameOf(way) === 'Choice')
-    const older = childOf(both, 'Fallback')
-    const known = choices.find(isKnown)
-    const words = known ? '' : seenIn(older)
-    const shown = known ?? (choices.every(choice => seenIn(choice) === words) ? older : undefined)
+    let shown = choices.find(isKnown)
+    if (!shown) {
+      const fallback = childOf(both, 'Fallback')
+      const older = fallback && seenOf(fallback)
+      if (choices.every(choice => wordsOf(seenOf(choice)) === wordsOf(older))) shown = older
+    }
     for (const part of shown ? childrenOf(shown) : []) both.parentNode?.insertBefore(part, both)
     both.parentNode?.removeChild(both)
   }
