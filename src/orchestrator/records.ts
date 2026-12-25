@@ -105,17 +105,18 @@ export const freshRecord = (stepId: string): StepRecord => ({
   note: null,
 })
 
-/** Before the first save of this tool, nothing tells its draft from another one that is already on the server. */
-const SAVED_BEFORE: HumanQuestion = {
+/** It says what the server has, because this tool has written into the workflow that Studio shows. */
+const askWhose = ({ name, steps }: StoredWorkflow): HumanQuestion => ({
   stepId: null,
-  title: 'Is the workflow that is open in Studio the one of this run?',
-  detail:
-    'It was saved before, and not by this tool. If somebody opened another workflow there, nothing may be saved in it.',
+  title: 'Did somebody press Save in Studio for the workflow of this run?',
+  detail: `This tool had not saved yet, but the workflow is on the server as "${name}" with ${
+    steps.length === 0 ? 'no steps' : `the steps ${steps.map(step => `"${step.name}"`).join(', ')}`
+  }. If it is another one, it stays as it is.`,
   options: [
-    { id: 'own', label: 'Yes, somebody pressed Save' },
+    { id: 'own', label: 'Yes, it is the one of this run' },
     { id: 'stop', label: 'No, end the run' },
   ],
-}
+})
 
 /** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
 export class RunRecords {
@@ -167,9 +168,12 @@ export class RunRecords {
     const answer = await studio
       .save(workflowName, this.stored?.id ?? null)
       .catch(async (error: unknown): Promise<StoredWorkflow> => {
-        if (this.stored || !(error instanceof OtherWorkflow) || !error.workflowId) throw error
-        if ((await this.ask(SAVED_BEFORE)) !== 'own') throw error
-        return studio.save(workflowName, error.workflowId)
+        const first = studio.firstStored
+        // Anything else was not begun in this window, so it is not from this run.
+        if (this.stored || !first || !(error instanceof OtherWorkflow) || error.workflowId !== first.id)
+          throw error
+        if ((await this.ask(askWhose(first))) !== 'own') throw error
+        return studio.save(workflowName, first.id)
       })
     const stored = this.keep(answer)
     const { id: workflowId, sourceId, steps } = stored

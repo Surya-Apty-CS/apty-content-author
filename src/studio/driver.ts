@@ -36,11 +36,19 @@ export class StudioDriver extends Playback {
    * own answer. It then takes no other pick in that frame until it gives up, and stops picking there.
    */
   private holds = false
+  /** What was stored first of the workflow begun here, also when a person pressed Save in this window. */
+  firstStored: StoredWorkflow | null = null
 
   constructor(popup: Page, timing: StudioTiming, signal: AbortSignal, control?: RunControl) {
     super(popup, timing, signal, control)
     const isBlank = (page: Page) => !/^https?:/.test(page.url())
     this.earlier = new Set(popup.context().pages().filter(isBlank))
+    popup.on('response', response => void this.noteFirstSave(response))
+  }
+
+  private async noteFirstSave(response: Response): Promise<void> {
+    if (response.request().method() !== 'POST' || !isSave(response.request()) || !response.ok()) return
+    this.firstStored = readStoredWorkflow(await response.json().catch(() => null))
   }
 
   /** Chrome has a tab at once, but Playwright only lists it when its page answers. This waits for the slow ones. */
@@ -238,6 +246,7 @@ export class StudioDriver extends Playback {
   /** Opens the workflow list, starts a new workflow, and leaves the picker armed on the application. */
   async startWorkflow(): Promise<void> {
     await this.openList()
+    this.firstStored = null
     await this.click(MARKERS.list.create)
     await this.waitForCapture()
   }

@@ -117,20 +117,20 @@ const openAnother = (name: string, isUnsaved: boolean) => async (popup: Page) =>
 }
 
 it.concurrent.each([
-  ['before its first save', 'Ours at once', [GONE, NEW, CLOSE], 2],
-  ['later', 'Ours later', [NEW, GONE, CLOSE], 1],
+  ['before its first save', 'Ours at once', [GONE, NEW, CLOSE]],
+  ['later', 'Ours later', [NEW, GONE, CLOSE]],
 ])(
   'never saves a workflow of somebody else that is open in Studio %s',
-  async (_, ours, steps, asked) => {
+  async (_, ours, steps) => {
     const theirs = `Theirs, not ${ours}`
     const bench = await openBench(apps, '/office', ({ title }, session) =>
-      title.startsWith('Where is') ? inStudio(session, openAnother(theirs, steps[0] === GONE)) : 'stop',
+      title.startsWith('Where is') ? inStudio(session, openAnother(theirs, steps[0] === GONE)) : 'own',
     )
     try {
       expect((await bench.run(planOf(theirs, [NEW, CLOSE]))).problem).toBeNull()
       const before = structuredClone(rawDraft(theirs))
       const result = await bench.run(planOf(ours, steps))
-      expect(bench.questions).toHaveLength(asked)
+      expect(bench.questions).toHaveLength(1)
       expect(result.problem).toContain('Another workflow is open in Studio')
       expect(rawDraft(theirs)).toEqual(before)
     } finally {
@@ -191,8 +191,9 @@ it.concurrent(
       const result = await bench.run(planOf('Saved by hand', [country, GONE, CLOSE]))
       expect(bench.questions.map(({ title }) => title)).toEqual([
         'Where is "No such thing"?',
-        'Is the workflow that is open in Studio the one of this run?',
+        'Did somebody press Save in Studio for the workflow of this run?',
       ])
+      expect(bench.questions[1]!.detail).toContain('with the steps "')
       expect(result).toMatchObject({ status: 'finished', problem: null })
       expect(namesIn('Saved by hand')).toEqual(['Enter it', 'Close the form'])
     } finally {
