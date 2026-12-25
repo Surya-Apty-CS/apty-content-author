@@ -1,6 +1,8 @@
 import type { Browser } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { AppDriver, Target } from '../../src/app/driver.js'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { AppDriver } from '../../src/app/driver.js'
+import type { Target } from '../../src/app/screen.js'
+import { SilentFrame } from '../../src/app/frames.js'
 import { lastingProblems } from '../../src/checker/selection.js'
 import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
 import { launch, named, open } from './open.js'
@@ -29,12 +31,49 @@ async function roundTrip(app: AppDriver, target: Target) {
   }
 }
 
+it('goes on waiting for a page that is too busy to answer', async () => {
+  const app = await open(browser, `${apps.outer}/awkward`)
+  const isShown = vi.spyOn(app.frames, 'isShown').mockRejectedValueOnce(new SilentFrame())
+  expect(await app.settle()).toEqual({ ready: true, busy: false })
+  expect(isShown.mock.calls.length).toBeGreaterThan(1)
+})
+
 it('distrusts a bare tag on a page', async () => {
   const app = await open(browser, `${apps.outer}/awkward`)
   const plain = await named(app, 'Plain')
   expect(await lastingProblems(app, plain, 'button')).toHaveLength(1)
   const inComponent = { ...plain, info: { ...plain.info, shadowDepth: 1 } }
   expect(await lastingProblems(app, inComponent, 'button')).toEqual([])
+})
+
+it('takes a menu row that is drawn as a box in a box for one control, and two rows for two', async () => {
+  const app = await open(browser, `${apps.inner}/ln`, [], 'infor-ln')
+  await app.page.evaluate(() => {
+    const row = (code: string) =>
+      `<div id="node-${code}"><div class="TreeItem"><a class="TreeItem">Twice drawn</a></div></div>`
+    document.body.insertAdjacentHTML('beforeend', row('one') + row('two'))
+  })
+  const found = (await app.inventory()).filter(({ info }) => info.label === 'Twice drawn')
+  expect(found.map(({ info }) => info.kind)).toEqual(['menu-item', 'menu-item'])
+  const best = await Promise.all(found.map(target => app.proposals(target)))
+  expect(best.map(([first]) => first?.selector)).toEqual(['[id="node-one"]', '[id="node-two"]'])
+})
+
+it('knows which field a lookup button belongs to, and that "Save" belongs to none', async () => {
+  const app = await open(browser, `${apps.outer}/awkward`)
+  await app.page.evaluate(() => {
+    const field = (name: string, buttons: string) =>
+      `<div><label for="f-${name}">${name}</label><span><input id="f-${name}">${buttons}</span></div>`
+    document.body.innerHTML = `<main>${[
+      field('Address', '<button title="Zoom">?</button><button title="Clear">x</button>'),
+      field('Contact', '<button><i class="icon-search"></i></button><button><i class="icon-x"></i></button>'),
+      field('Phone', '<button><i class="icon-7"></i></button>'),
+      field('Remark', '<button>Save</button>'),
+    ].join('')}<button title="Search">?</button></main>`
+  })
+  await app.settle()
+  const buttons = (await app.inventory()).filter(({ info }) => info.kind === 'button')
+  expect(buttons.map(({ info }) => info.beside)).toEqual(['Address', '', 'Contact', '', 'Phone', '', ''])
 })
 
 describe('what pressing something would do', () => {

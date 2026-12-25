@@ -33,12 +33,16 @@ export interface StepRecord {
 export type LedgerEvent =
   | { type: 'run'; event: 'started' | 'resumed' | 'stopped' | 'finished'; detail?: string }
   | { type: 'step'; record: StepRecord }
+  /** Whether the plan holds all of the text, or the AI was still reading it. */
+  | { type: 'reading'; isOver: boolean }
   /** Written before the first save: the answer can be lost when the run is stopped right then. */
   | { type: 'saving' }
   /** `order` are the steps as Studio has them from now on. */
   | { type: 'saved'; workflowId: string; sourceId: string | null; steps: number; order: string[] }
   /** Something nobody expected, with where it happened. */
   | { type: 'error'; detail: string }
+  /** Something did not work, and is tried again. */
+  | { type: 'retry'; stepId: string; what: string; detail: string }
   | { type: 'question'; stepId: string | null; title: string; answer: string; milliseconds: number }
   | { type: 'note'; stepId: string | null; text: string }
   | { type: 'live'; event: RecordedEvent }
@@ -60,19 +64,33 @@ const SECRETS = [
   /\b(?:sk|gsk|xox[abp]|ghp|AIza)[-_A-Za-z0-9]{16,}/g,
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
   /([?&](?:[\w-]*(?:token|session|key|code|auth)[\w-]*)=)[^&\s"]+/gi,
+  // Only what looks like one: "Enter the password in the field" stays as it is.
+  /(\b(?:password|passcode|passwort|kennwort|mot de passe|contraseña|wachtwoord|senha)["']?(?:\s*[:=]\s*|\s+(?:(?:is|ist|lautet|est|es)\s+)?))(?:"(?=[^"]*[\d!@#$%^&*])[^"]{4,}"|'(?=[^']*[\d!@#$%^&*])[^']{4,}'|(?=\S*[\d!@#$%^&*])["']?[^\s"']\S{3,})/gi,
 ]
 
+/** Everything is looked for in the text as it was: a key that holds a sample value is still a key, and the other way round. */
 export function redact(text: string, samples: readonly string[]): string {
-  let result = text
+  const found: Array<{ from: number; to: number; as: string }> = []
   for (const pattern of SECRETS)
-    result = result.replace(pattern, (_, kept?: string) => `${typeof kept === 'string' ? kept : ''}[hidden]`)
-  for (const sample of [...samples].sort((a, b) => b.length - a.length)) {
-    if (sample.length > 2) result = result.replaceAll(sample, '[sample]')
+    for (const match of text.matchAll(pattern)) {
+      const to = match.index + match[0].length
+      found.push({ from: match.index + (match[1]?.length ?? 0), to, as: '[hidden]' })
+    }
+  for (const sample of samples.filter(({ length }) => length > 2))
+    for (let from = text.indexOf(sample); from >= 0; from = text.indexOf(sample, from + 1))
+      found.push({ from, to: from + sample.length, as: '[sample]' })
+  let result = ''
+  let end = 0
+  for (const { from, to, as } of found.toSorted((a, b) => a.from - b.from || b.to - a.to)) {
+    if (from >= end) result += text.slice(end, from) + as
+    end = Math.max(end, to)
   }
-  return result
+  return result + text.slice(end)
 }
 
 const FREE_TEXT = new Set([
+  'what',
+  'workflowName',
   'text',
   'detail',
   'title',
@@ -98,6 +116,25 @@ function clean(value: unknown, samples: readonly string[], isFree = isFreeText, 
   return Object.fromEntries(
     Object.entries(value).map(([name, item]) => [name, clean(item, samples, isFree, name)]),
   )
+}
+
+/** The sample values in what the AI answered: a plan, a step or a typed correction. */
+function valuesIn(answer: unknown): string[] {
+  if (answer === null || typeof answer !== 'object') return []
+  const { sampleData, proposedData, kind, value } = answer as Record<string, unknown>
+  return [
+    ...[sampleData, proposedData, kind === 'sample-data' ? value : null]
+      .filter(found => typeof found === 'string')
+      .map(found => found.trim())
+      .filter(found => found.length > 0),
+    ...Object.values(answer).flatMap(valuesIn),
+  ]
+}
+
+export function latestRecords(entries: readonly Entry[]): Map<string, StepRecord> {
+  const latest = new Map<string, StepRecord>()
+  for (const entry of entries) if (entry.type === 'step') latest.set(entry.record.stepId, entry.record)
+  return latest
 }
 
 /** One folder per run. Everything is written as it happens, so a crash loses nothing. */
@@ -180,7 +217,14 @@ export class Ledger {
     return clean(value, [...this.samples]) as T
   }
 
+  /** For a text of its own, such as the name of a step. */
+  hideSamples(text: string): string {
+    return redact(text, [...this.samples])
+  }
+
   recordAi(call: AiCallRecord): void {
+    // An answer is written down before its steps are in the plan.
+    for (const value of valuesIn(call.answer)) this.samples.add(value)
     const { prompt, answer } = clean(
       { prompt: call.prompt, answer: call.answer },
       [...this.samples],
@@ -218,11 +262,13 @@ export class Ledger {
       })
   }
 
+  /** Whether a run was stopped while its text was still being read, so that its plan lacks the rest. */
+  get isHalfRead(): boolean {
+    return this.entries().findLast(entry => entry.type === 'reading')?.isOver === false
+  }
+
   /** The latest record of every step. */
   steps(): Map<string, StepRecord> {
-    const latest = new Map<string, StepRecord>()
-    for (const entry of this.entries())
-      if (entry.type === 'step') latest.set(entry.record.stepId, entry.record)
-    return latest
+    return latestRecords(this.entries())
   }
 }

@@ -1,16 +1,25 @@
-import type { Target } from '../app/driver.js'
+import type { Target } from '../app/screen.js'
 import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
 import { HandedBack } from '../core/control.js'
 import { isDrawn, MAX_STEP_NAME, type PlanStep } from '../core/plan.js'
 import { STUDIO_DEFAULTS } from '../core/settings.js'
 import { clip, normalise } from '../core/text.js'
-import { AuthoringError, StoppedError, type ActionKind, type ElementInfo } from '../core/types.js'
+import {
+  AuthoringError,
+  IN_A_RECORD,
+  MAYBE_RECORD,
+  StoppedError,
+  type ActionKind,
+  type ElementInfo,
+} from '../core/types.js'
 import { applyCorrections } from './apply.js'
 import { commit, insertDrawn } from './commit.js'
 import { insertStep, renamed } from './corrections.js'
-import { find, lookAhead, place, type Found, type WayThere } from './finder.js'
-import { CORRECTED, settingsOf, type RunState, type Work } from './state.js'
+import { find, hasOwnName, lookAhead, place, type Found, type WayThere } from './finder.js'
+import type { RunState } from './state.js'
+import { CORRECTED, settingsOf, type Work } from './records.js'
+import { sameControl } from './target.js'
 
 /** Menus and tabs opened in a row without getting on with the plan. After that, a person has to say. */
 const MAX_OPENED = 3
@@ -79,6 +88,8 @@ export class Author {
   private openedInARow = 0
   /** Controls that were seen when their step was made, so they need no looking for. */
   private readonly seen = new Map<string, Target>()
+  /** Final controls a person does not want to press. */
+  private readonly left = new Set<string>()
   /** Mandatory fields a person does not want a step for. */
   private readonly declined = new Set<string>()
 
@@ -102,6 +113,8 @@ export class Author {
       this.open = await applyCorrections(run, this.open)
       const steps = ledger.plan.steps.filter(step => !isDrawn(step))
       const index = steps.findIndex(({ id }) => !this.handled.has(id))
+      // What the last step does depends on being the last one, so the step after this one has to be known.
+      if (await run.readOn(index === -1 || index === steps.length - 1)) continue
       const step = steps[index]
       if (!step) {
         await this.save()
@@ -146,9 +159,16 @@ export class Author {
     run.currentId = id
     this.handled.add(id)
     if (run.control.takeSkip()) return this.leaveOut(id)
+    run.followRules(next)
     if (branch?.to === 'step' && !run.captured.includes(branch.stepId ?? '')) {
       human.tell(`"${name}" is left out, because the step it leads to is not in the workflow.`)
       run.update(id, { state: 'blocked', note: 'The step it leads to is not in the workflow.' })
+      return true
+    }
+    const after = ledger.plan.steps.slice(ledger.plan.steps.indexOf(next) + 1)
+    if (branch && !after.some(step => step.action !== 'branch' && run.captured.includes(step.id))) {
+      human.tell(`"${name}" is left out, because no step of the workflow follows it.`)
+      run.update(id, { state: 'blocked', note: 'No step of the workflow follows it.' })
       return true
     }
     run.doing(id, `Adding "${name}"`)
@@ -212,10 +232,7 @@ export class Author {
         // After a person had the application, the question can be out of date.
         await run.control.checkpoint()
         if (run.control.takeSkip()) return 'skip'
-        const foreign = await run.foreignHosts()
-        const why = `Part of this page comes from ${foreign.join(' and ')}, so nothing is done there. If it belongs to the application, stop the run and add it to "application.allowedHosts" in the settings.`
-        const detail = foreign.length > 0 ? `${question.detail} ${why}` : question.detail
-        const answer = await run.ask({ ...question, detail }, true)
+        const answer = await run.ask(question, true)
         if (answer !== CORRECTED) return answer
         if (run.control.takeSkip()) return 'skip'
         throw new HandedBack('You corrected something.')
@@ -241,14 +258,20 @@ export class Author {
 
   private addBefore(
     step: PlanStep,
-    added: Omit<PlanStep, 'id' | 'settings' | 'branch'>,
+    added: Omit<PlanStep, 'id' | 'settings' | 'own' | 'branch'>,
     target: Target,
   ): void {
     const { run } = this
     const { ledger, config } = run.context
     const at = ledger.plan.steps.findIndex(({ id }) => id === step.id)
     const settings = { ...STUDIO_DEFAULTS, ...config.steps }
-    const { plan, id } = insertStep(ledger.plan, { ...added, id: '', settings, branch: null }, at, 'x')
+    const { plan, id } = insertStep(
+      ledger.plan,
+      { ...added, id: '', settings, own: [], branch: null },
+      at,
+      'x',
+      new Set(run.records.keys()),
+    )
     this.seen.set(id, target)
     run.changePlan(plan, {
       stepId: id,
@@ -259,7 +282,7 @@ export class Author {
 
   private openFirst(step: PlanStep, { open, reason }: WayThere): void {
     this.openedInARow++
-    const { label, kind, section, menuPath } = open.info
+    const { label, kind, sectionForAi, menuPath } = open.info
     this.addBefore(
       step,
       {
@@ -269,7 +292,8 @@ export class Author {
         action: 'click',
         label,
         kind,
-        section: section || null,
+        // Goes to the AI with the step.
+        section: sectionForAi || null,
         menuPath,
         sampleData: null,
         proposedData: null,
@@ -290,12 +314,23 @@ export class Author {
     const { run } = this
     const { app, ledger } = run.context
     const planned = new Set(ledger.plan.steps.map(({ label }) => normalise(label)))
+    // The step of a field can have another name, and a dropdown that is no field of the browser never says it has a value.
+    const known = [...[...run.work.values()].map(({ target }) => target), ...this.seen.values()]
     for (const target of await app.inventory()) {
       const { info } = target
       const action = FIELD_ACTION[info.kind]
-      const key = `${normalise(info.section)} ${normalise(info.label)}`
+      const isNamed = hasOwnName(info)
+      // What can be the name of a record can stand in a list, with a field like it in every row.
+      const isOneOfMany = !isNamed && info.labelSource !== IN_A_RECORD
+      const key = `${normalise(info.section)} ${isOneOfMany ? '' : normalise(info.label)}`
       if (!action || !info.required || info.hasValue || !info.rendered || !info.enabled || info.readOnly)
         continue
+      // Some pages use one element for several fields, one after the other.
+      const isKnown = known.some(
+        ({ frame, info: before }) =>
+          frame === target.frame && before.id === info.id && sameControl(info, before),
+      )
+      if (isKnown) continue
       if (!info.label || info.isRecordData || planned.has(normalise(info.label)) || this.declined.has(key))
         continue
       const { option, text } = await run.askFor({
@@ -304,7 +339,7 @@ export class Author {
         detail: 'Nothing in the plan fills it in, so a user would get stuck here.',
         options: [
           { id: 'add', label: 'Add a step for it, with this value' },
-          { id: 'leave', label: 'It needs no step' },
+          { id: 'leave', label: isOneOfMany ? 'It and the fields like it need no step' : 'It needs no step' },
           { id: 'stop', label: 'Stop the run' },
         ],
         input: { label: 'Sample value', value: '' },
@@ -316,6 +351,8 @@ export class Author {
         run.note(step.id, `"${info.label}" is mandatory and has no step.`)
         continue
       }
+      // The plan goes to the AI, and its words into the workflow.
+      const label = isNamed ? info.label : 'the mandatory field'
       this.addBefore(
         step,
         {
@@ -323,14 +360,15 @@ export class Author {
           origin: 'screen',
           reason: 'It is mandatory on this screen.',
           action,
-          label: info.label,
+          label,
           kind: info.kind,
-          section: info.section || null,
+          // Goes to the AI with the step.
+          section: info.sectionForAi || null,
           menuPath: [],
           sampleData: value,
           proposedData: null,
-          name: clip(`Fill in ${info.label}`, MAX_STEP_NAME),
-          text: `Fill in ${clip(info.label, 200)}.`,
+          name: clip(`Fill in ${label}`, MAX_STEP_NAME),
+          text: `Fill in ${clip(label, 200)}.`,
           optional: false,
           final: false,
         },
@@ -345,6 +383,8 @@ export class Author {
   private withRealName(step: PlanStep, info: ElementInfo): PlanStep {
     const { ledger } = this.run.context
     if (step.origin !== 'wish' || info.isRecordData || !info.label || info.label === step.label) return step
+    // One that can be the name of a record stays out of the plan, unless the wish says it already.
+    if (!hasOwnName(info) && normalise(info.label) !== normalise(step.label)) return step
     const next: PlanStep = { ...step, ...renamed(step, info.label), label: info.label }
     const isTaken = ledger.plan.steps.some(
       ({ id, name }) => id !== step.id && normalise(name) === normalise(next.name),
@@ -367,13 +407,9 @@ export class Author {
     const { run } = this
     const { app, assistant, config } = run.context
     if (run.control.takeSkip()) return this.leaveOut(planned.id)
+    await this.waitForPress()
     await this.ensureCapturing(planned.id)
 
-    if (before && run.work.get(before.id)?.captureOnly && !run.record(before.id).performed) {
-      run.context.human.tell(
-        `"${before.label}" is never pressed by this tool. If the next step needs it and it is safe, press it yourself.`,
-      )
-    }
     run.doing(planned.id, `Looking for "${planned.label}"`)
     const found = await run.timed(planned.id, 'find', () => this.locate(planned))
     if (!found || run.control.takeSkip()) return this.leaveOut(planned.id)
@@ -392,14 +428,17 @@ export class Author {
       place: `${place({ ...target, info: { ...info, label: planned.label } })}, ${app.label(target.frame)}`,
       ...(marked?.box ? { box: marked.box } : {}),
     })
-    const step = this.withRealName(planned, info)
+    const step = run.followRules(this.withRealName(planned, info), info.kind)
     run.update(step.id, {
       state: 'target-found',
       target: { label: info.label, kind: info.kind, section: info.section, place: app.label(target.frame) },
       checks: [
         {
           name: 'meaning',
-          status: found.how === 'exact label' && info.labelSource === 'nearby text' ? 'caution' : 'pass',
+          status:
+            found.how === 'exact label' && ['nearby text', MAYBE_RECORD].includes(info.labelSource)
+              ? 'caution'
+              : 'pass',
           detail: `Found by: ${found.how}.`,
         },
       ],
@@ -424,17 +463,17 @@ export class Author {
 
     if ((await run.verdictOn(step, target)).kind === 'capture-only' && (await this.askForMandatory(step)))
       return false
-    const permitted = await run.permit(step, target)
+    // Before the pointer goes there for a question, because some controls have another class under it.
     const proof = await prove(app, target, config.profiles)
+    const permitted = await run.permit(step, target)
     const work: Work = {
       step,
       target,
       proof,
-      settings: settingsOf(step, chooseTrigger(step.action, info, null)),
+      settings: settingsOf(step, chooseTrigger(step, info, null)),
       captureOnly: !permitted,
       events: null,
     }
-    if (['check', 'uncheck'].includes(step.action)) work.settings.trigger = 'CLICK_NEXT'
 
     // The next field is on this same screen, so the AI can be asked about it while Studio is busy.
     if (next && assistant && permitted && !mayLeave(step.action, info))
@@ -455,11 +494,12 @@ export class Author {
       if (next && (await run.canSaveOnce(work.target))) await this.saveOnce(work)
       return true
     }
-    if (mayLeave(step.action, info)) {
+    const leaves = mayLeave(step.action, info)
+    if (leaves || (run.context.studio.isHolding && !isPassing(info))) {
       run.doing(
         step.id,
         'Saving the draft and checking what was stored',
-        'The next click can leave this screen.',
+        leaves ? 'The next click can leave this screen.' : 'Studio needs a pause before the next step.',
       )
       await this.save()
     }
@@ -596,7 +636,7 @@ export class Author {
     )
     if (how === 'done') await app.settle()
     this.takeSurprises(step)
-    run.assertInside(step)
+    await run.assertInside(step)
     return { events, performed }
   }
 
@@ -614,15 +654,71 @@ export class Author {
     }
   }
 
-  /** Presses a plain "Save" once, if a person allows it now, because the steps after it need what follows. */
-  private async saveOnce(work: Work): Promise<void> {
+  /** A final control before this step is the person's to press. What comes after it needs that. */
+  private async waitForPress(): Promise<void> {
     const { run } = this
-    const { app, studio } = run.context
+    const { app } = run.context
+    const id = run.captured.at(-1)
+    const work = id === undefined ? undefined : run.work.get(id)
+    if (!work?.captureOnly || run.record(work.step.id).performed || this.left.has(work.step.id)) return
     const { step } = work
-    // Everything has to be safe in Studio before the screen goes.
+    const live = await app.renew(work.target)
+    if (!live) return this.askWhetherPressed(work)
+    // Whoever said that a doubtful control is only captured has answered this already.
+    if ((await run.verdictOn(step, live)).kind !== 'capture-only') return
+    await app.watch(live)
+    await this.clearTheWay()
+    // Nobody has to wait for the question.
+    const early = await run.pressOf(live)
+    const events = early
+      ? early.events
+      : await run.leaveToPerson(step, live, 'It stores or sends something, so this tool never presses it.')
+    if (events === 'left') this.left.add(step.id)
+    else await this.wasPressed(work, events)
+  }
+
+  /** The screen has changed since it was captured, and only the person knows whether they did it. */
+  private async askWhetherPressed(work: Work): Promise<void> {
+    const { step } = work
+    const answer = await this.run.ask({
+      stepId: step.id,
+      title: `Did you press "${step.label}"?`,
+      detail: 'It is no longer on the screen.',
+      options: [
+        { id: 'done', label: 'Yes, I pressed it' },
+        { id: 'leave', label: 'No, go on without it' },
+        { id: 'stop', label: 'Stop the run' },
+      ],
+    })
+    if (answer === 'stop') throw new StoppedError()
+    if (answer === 'done') await this.wasPressed(work, null)
+    else this.left.add(step.id)
+  }
+
+  /** Everything has to be safe in Studio before the screen goes, and Studio must not take the press for itself. */
+  private async clearTheWay(): Promise<void> {
+    const { studio } = this.run.context
     await this.save()
     await studio.pause()
     await studio.hideBalloon()
+  }
+
+  private async wasPressed(work: Work, events: Work['events']): Promise<void> {
+    const { run } = this
+    const { step } = work
+    work.events = events
+    run.update(step.id, { performed: true })
+    run.check(step.id, [checkTrigger(work.settings.trigger, true, events)])
+    this.takeSurprises(step)
+    await run.assertInside(step)
+  }
+
+  /** Presses a plain "Save" once, if a person allows it now, because the steps after it need what follows. */
+  private async saveOnce(work: Work): Promise<void> {
+    const { run } = this
+    const { app } = run.context
+    const { step } = work
+    await this.clearTheWay()
     // It is judged as it is now, so what a person did before does not matter.
     run.control.takeHandedOver()
     const live = await app.renew(work.target)
@@ -645,11 +741,7 @@ export class Author {
       })
       if (answer !== 'go') throw new StoppedError()
     }
-    work.events = await app.events(live)
-    run.update(step.id, { performed: true })
-    run.check(step.id, [checkTrigger(work.settings.trigger, true, work.events)])
-    this.takeSurprises(step)
-    run.assertInside(step)
+    await this.wasPressed(work, await app.events(live))
   }
 
   private async actAndSettle(work: Work, next: PlanStep | null): Promise<void> {
@@ -658,7 +750,7 @@ export class Author {
     const { events, performed } = await this.act(step, work.target, next)
     work.events = events
     run.record(step.id).performed = true
-    const best = performed ? chooseTrigger(step.action, work.target.info, events) : work.settings.trigger
+    const best = performed ? chooseTrigger(step, work.target.info, events) : work.settings.trigger
     let result = checkTrigger(best, performed, events)
     let trigger = best
     if (result.status === 'fail') {

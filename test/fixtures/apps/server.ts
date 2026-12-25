@@ -81,17 +81,22 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       return
     }
     const { port } = server.address() as AddressInfo
-    const session = Math.random().toString(36).slice(2)
-    const pages: Record<string, () => string> = {
-      '/portal':
-        () => `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:560px}</style>
+    const session = `k7x${Math.random().toString(36).slice(2)}`
+    const word = Array.from({ length: 9 }, () => 'bdfgklmnprst'[Math.floor(Math.random() * 12)]).join('')
+    const portal =
+      (frameId: string) =>
+      () => `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:560px}</style>
         <portal-root></portal-root>
-        <iframe name="ln_app" id="frame-${session}" title="LN" src="http://localhost:${port}/ln-shell?inforSessionId=${session}"></iframe>
+        <iframe name="ln_app" id="${frameId}" title="LN" src="http://localhost:${port}/ln-shell?inforSessionId=${session}"></iframe>
         <iframe name="hidden_app" style="display:none" src="http://localhost:${port}/ln-shell?old=1"></iframe>
         <script>
           customElements.define('ids-button', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<button><slot></slot></button>' } })
           customElements.define('portal-root', class extends HTMLElement { connectedCallback(){ this.attachShadow({mode:'open'}).innerHTML='<h1>Infor OS Portal</h1><ids-button data-automation-id="apps"><span class="audible">Applications</span></ids-button>' } })
-        </script>`,
+        </script>`
+    const pages: Record<string, () => string> = {
+      '/portal': portal(`frame-${session}`),
+      // Nothing about this name gives away that it is another one on the next visit.
+      '/portal-words': portal(`frame-${word}`),
       '/portal-home': () => portalHome(port),
       '/portal-home/ln': () => portalHome(port, "openApp('/ln-shell')"),
       '/portal-home/m3': () => portalHome(port, "openApp('/m3')"),
@@ -112,6 +117,58 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/lightning': () => file('lightning.html'),
       '/awkward': () => file('awkward.html'),
       '/office': () => file('office.html'),
+      '/office-more': () =>
+        file('office.html').replace(
+          '<main id="main"></main>',
+          '<main id="main"></main><p><button name="apply">Apply</button><button name="help">Help</button><button name="guide">Guide</button></p>',
+        ),
+      '/two-cities': () => `<!doctype html><title>Partner</title><h1>Partner</h1>
+        <button name="help">Help</button><button name="guide">Guide</button>
+        <section aria-label="Billing address"><h2>Billing address</h2><label>City <input id="city"></label></section>
+        <section aria-label="Shipping address"><h2>Shipping address</h2><label>City <input></label>
+          <label>Country <input name="country"></label></section><button name="close">Close</button>`,
+      '/record': () => `<!doctype html><title>Partner</title><section><h1>Jane Example, born 1970</h1>
+        <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true'); notes.hidden = false">More</button>
+        <div id="notes" hidden><button name="notes">Notes</button></div></section>`,
+      // Nothing says whether the first column has records or the names of the fields.
+      '/remarks': () => `<!doctype html><title>Remarks</title><h1>Remarks</h1><table>
+        <tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input required></td></tr>
+        <tr><td>John Example</td><td><input required></td></tr></table><button name="save">Save</button>`,
+      // The names of the fields share a word with the record.
+      '/order-lines': () => `<!doctype html><title>Lines</title><h1>Lines</h1><table>
+        <tr><th>Order</th><th>Date</th><th>Type</th></tr><tr><td>Order 1</td><td><input title="Order date" required></td>
+        <td><input title="Order type" required></td></tr></table><button name="save">Save</button>`,
+      // Two steps of a wizard that share one field, as some frameworks draw them.
+      '/wizard': () => `<!doctype html><title>Partner</title><h1>Partner</h1>
+        <label id="label" for="box">Name</label> <input id="box" required>
+        <button id="go" name="next">Next</button><button id="end" name="save" hidden>Save</button><script>
+          go.onclick = () => { label.textContent = 'City'; box.value = ''; go.hidden = true; end.hidden = false }
+        </script>`,
+      // A form with its labels in heading cells.
+      '/lookups': () => {
+        const row = (name: string) =>
+          `<tr><th>${name}</th><td><input><button id="${name}-zoom" class="icon-lookup">&#8203;</button></td></tr>`
+        return `<!doctype html><title>Items</title><h1>Items</h1><table>${row('Item')}${row('Site')}</table>
+          <button name="next">Next page</button><button name="close">Close</button>`
+      },
+      // A mandatory dropdown that is drawn by hand, in a table that does not say what its first column is.
+      '/priority':
+        () => `<!doctype html><title>Order</title><h1>Order</h1><table><tr><td>Order</td><td>100001</td></tr>
+        <tr><td>Priority</td><td><div id="box" role="combobox" tabindex="0" aria-required="true" aria-expanded="false"
+          aria-controls="choices" style="width: 140px; height: 20px; border: 1px solid"></div></td></tr></table>
+        <div id="choices" role="listbox" hidden><div role="option">High</div><div role="option">Low</div></div>
+        <button name="save">Save</button><script>
+          const show = isOpen => { choices.hidden = !isOpen; box.setAttribute('aria-expanded', isOpen) }
+          box.onclick = () => show(choices.hidden)
+          for (const choice of choices.children) choice.onclick = () => { box.textContent = choice.textContent; show(false) }
+        </script>`,
+      // Magnifying glasses that get another class under the pointer.
+      '/glasses': () => {
+        const field = (name: string) => `<div id="${name}-field"><label>${name} <input></label><a class="zoom"
+          onmouseover="this.className = 'zoomOver'" onmouseout="this.className = 'zoom'" onclick="1"
+          style="display: inline-block; width: 20px; height: 20px; cursor: pointer; background: silver"></a></div>`
+        return `<!doctype html><title>Items</title><h1>Items</h1>${field('Item')}${field('Site')}<button name="close">Close</button>`
+      },
       '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>

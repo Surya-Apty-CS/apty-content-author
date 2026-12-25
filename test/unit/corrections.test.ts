@@ -35,6 +35,7 @@ const progress = {
   captured: ['s1', 's2'],
   currentId: 's3',
   style: StyleSchema.parse({ highlight: 'highlight' }),
+  used: new Set(plan.steps.map(({ id }) => id)),
 }
 const said = (correction: Pending['correction'], words = 'as I said'): Pending => ({
   said: words,
@@ -187,7 +188,7 @@ describe('revise', () => {
     const hint = planStep({ id: 'm', action: 'message', name: 'Hint', label: 'Hint', origin: 'person' })
     const withHint = { ...plan, steps: [hint, ...plan.steps] }
     const change = (correction: Pending['correction']) => revise(withHint, said(correction), progress)
-    expect(change({ kind: 'trigger', stepId: 'm', trigger: 'CLICK_ELEMENT' }).ok).toBe(false)
+    expect(change({ kind: 'setting', stepId: 'm', setting: 'advance', value: 'click' }).ok).toBe(false)
     expect(change({ kind: 'setting', stepId: 'm', setting: 'highlight', value: 'blink' }).ok).toBe(false)
     expect(change({ kind: 'setting', stepId: 'm', setting: 'place', value: 'top left' }).ok).toBe(true)
   })
@@ -209,6 +210,16 @@ describe('revise', () => {
       const result = revise(final, said(correction), progress)
       expect(result.ok && result.plan.steps[2]!.final).toBe(true)
     }
+  })
+
+  it('never gives a new step the ID of one that was taken out', () => {
+    const at = { ...progress, used: new Set([...progress.used, 'p1', 'b1']) }
+    const step = draftStep({ label: 'Address', name: 'Open the address', text: 'Open Address.' })
+    expect(apply({ kind: 'add-step', afterStepId: 's3', step }, 'open Address', at)).toMatchObject({
+      stepId: 'p2',
+    })
+    const branch = { kind: 'add-branch', afterStepId: 's1', rule: 'User is new', target: 'end' } as const
+    expect(apply(branch, 'end after step 1 if User is new', at)).toMatchObject({ stepId: 'b2' })
   })
 
   it('says so when the step is gone', () => {
@@ -262,6 +273,18 @@ describe('Conversation', () => {
     expect(reply.text).toContain('Step 2 gets the text "Type the partner name."')
     expect(conversation.take()).toMatchObject({ correction: { kind: 'wording' } })
     expect(conversation.take()).toBeNull()
+  })
+
+  it('hands back what came too late, and says so from then on', async () => {
+    const { conversation, understand } = talk({ kind: 'remove-step', stepId: 's2' })
+    await conversation.say('Take step 2 out')
+    expect(conversation.end()).toEqual(['Take step 2 out'])
+    expect(conversation.isWaiting).toBe(false)
+    expect(await conversation.say('Take step 1 out')).toMatchObject({
+      text: expect.stringContaining('finished') as string,
+    })
+    expect(conversation.isWaiting).toBe(false)
+    expect(understand).toHaveBeenCalledOnce()
   })
 
   it('asks back when it is not clear', async () => {

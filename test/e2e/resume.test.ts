@@ -1,4 +1,6 @@
+import type { Page } from 'playwright'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { Session } from '../../src/browser/session.js'
 import type { LiveEvent } from '../../src/core/live.js'
 import type { Plan, PlanStep } from '../../src/core/plan.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
@@ -103,6 +105,104 @@ it.concurrent(
   TIMEOUT,
 )
 
+const GONE = step({ id: 's0', label: 'No such thing' })
+const inStudio = async ({ context }: Session, act: (popup: Page) => Promise<void>): Promise<string> => {
+  await act(context.pages().find(page => page.url().includes('studio-popup'))!)
+  return 'skip'
+}
+const openAnother = (name: string, isUnsaved: boolean) => async (popup: Page) => {
+  await popup.locator('[data-qa="studio-popup-tool-form-back-button"]').click()
+  if (isUnsaved) await popup.getByRole('button', { name: 'Yes' }).click()
+  await popup.locator('[data-qa="studio-popup-content-list-row"]').filter({ hasText: name }).click()
+}
+
+it.concurrent.each([
+  ['before its first save', 'Ours at once', [GONE, NEW, CLOSE]],
+  ['later', 'Ours later', [NEW, GONE, CLOSE]],
+])(
+  'never saves a workflow of somebody else that is open in Studio %s',
+  async (_, ours, steps) => {
+    const theirs = `Theirs, not ${ours}`
+    const bench = await openBench(apps, '/office', ({ title }, session) =>
+      title.startsWith('Where is') ? inStudio(session, openAnother(theirs, steps[0] === GONE)) : 'own',
+    )
+    try {
+      expect((await bench.run(planOf(theirs, [NEW, CLOSE]))).problem).toBeNull()
+      const before = structuredClone(rawDraft(theirs))
+      const result = await bench.run(planOf(ours, steps))
+      expect(bench.questions).toHaveLength(1)
+      expect(result.problem).toContain('Another workflow is open in Studio')
+      expect(rawDraft(theirs)).toEqual(before)
+    } finally {
+      await bench.close()
+    }
+  },
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not save a workflow of somebody else by playing it',
+  async () => {
+    const theirs = 'Theirs, half done'
+    const bench = await openBench(apps, '/office')
+    try {
+      expect((await bench.run(planOf(theirs, [NEW, CLOSE]))).problem).toBeNull()
+      const before = structuredClone(rawDraft(theirs))
+      let isDone = false
+      const result = await bench.run(planOf('Ours to play', [NEW, CLOSE]), {
+        onPhase: (text, { control }) => {
+          if (isDone || !text.startsWith('Preview')) return
+          isDone = true
+          void inStudio(bench.session, async popup => {
+            // The tool opens its own draft again before it plays it.
+            await popup.waitForResponse(
+              response => response.request().method() === 'GET' && /workflow\/[^/]+$/.test(response.url()),
+            )
+            control.pause()
+            await popup.waitForTimeout(1_000)
+            await openAnother(theirs, false)(popup)
+            await popup.locator('[data-qa="studio-popup-workflow-name-input"]').fill('Theirs, half typed')
+          }).then(() => control.resume())
+        },
+      })
+      expect(result.problem).toContain('Another workflow is open in Studio')
+      expect(rawDraft(theirs)).toEqual(before)
+    } finally {
+      await bench.close()
+    }
+  },
+  TIMEOUT,
+)
+
+it.concurrent(
+  'asks whether the draft is its own when somebody pressed Save in Studio before it did',
+  async () => {
+    const bench = await openBench(apps, '/two-cities', ({ title }, session) =>
+      title.startsWith('Where is')
+        ? inStudio(session, async popup => {
+            const saved = popup.waitForResponse(response => response.url().endsWith('/workflow'))
+            await popup.getByRole('button', { name: 'Save', exact: true }).click()
+            await saved
+          })
+        : 'own',
+    )
+    try {
+      const country = step({ id: 's1', label: 'Country', action: 'type', sampleData: 'XX', name: 'Enter it' })
+      const result = await bench.run(planOf('Saved by hand', [country, GONE, CLOSE]))
+      expect(bench.questions.map(({ title }) => title)).toEqual([
+        'Where is "No such thing"?',
+        'Did somebody press Save in Studio for the workflow of this run?',
+      ])
+      expect(bench.questions[1]!.detail).toContain('with the steps "')
+      expect(result).toMatchObject({ status: 'finished', problem: null })
+      expect(namesIn('Saved by hand')).toEqual(['Enter it', 'Close the form'])
+    } finally {
+      await bench.close()
+    }
+  },
+  TIMEOUT,
+)
+
 it.concurrent(
   'does not call a step passed that cannot be carried out in the preview',
   async () => {
@@ -131,16 +231,17 @@ it.concurrent(
 )
 
 it.concurrent(
-  'names the address of a part of the page that nobody allowed, and does nothing there',
+  'does nothing on an address that nobody allowed, and does not go on without it',
   async () => {
     const allowedHosts = [new URL(apps.outer).host]
     const bench = await openBench(apps, '/portal', () => 'stop', {}, { allowedHosts })
     try {
-      const result = await bench.run(
-        planOf('Not allowed', [step({ id: 's1', label: 'Nowhere to be found' })]),
-      )
-      expect(bench.questions[0]!.detail).toContain(`comes from ${new URL(apps.inner).host}`)
-      expect(result.status).toBe('stopped')
+      const result = await bench.run(planOf('Not allowed', [step({ id: 's1', label: 'Common' })]))
+      expect(bench.questions.map(({ title }) => title)).toEqual([
+        `May the tool work on ${new URL(apps.inner).host}, too?`,
+      ])
+      expect(result).toMatchObject({ status: 'stopped', workflowId: null })
+      expect(result.records.map(({ performed }) => performed)).toEqual([false])
     } finally {
       await bench.close()
     }

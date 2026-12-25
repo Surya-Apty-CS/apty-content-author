@@ -1,12 +1,13 @@
 import type { Page } from 'playwright'
 import { remembering, type Assistant } from '../ai/assistant.js'
-import { AppDriver, DEFAULT_TIMING } from '../app/driver.js'
+import { AppDriver } from '../app/driver.js'
+import { DEFAULT_TIMING } from '../app/screen.js'
 import type { Session } from '../browser/session.js'
 import type { Config } from '../core/config.js'
 import { HandedBack, RunControl } from '../core/control.js'
 import type { Speed } from '../core/live.js'
 import type { Ledger, StepRecord } from '../core/ledger.js'
-import { reviewPlan, sampleValues } from '../core/plan.js'
+import { assertReady, sampleValues } from '../core/plan.js'
 import { describeSettings } from '../core/settings.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import { StudioDriver } from '../studio/driver.js'
@@ -14,10 +15,13 @@ import { Author } from './author.js'
 import { connect } from './connect.js'
 import type { Conversation } from './corrections.js'
 import type { Human, HumanQuestion } from './human.js'
+import { addEntryRules } from './commit.js'
 import { previewAll } from './preview.js'
+import type { Reading } from './reading.js'
 import { catchUp } from './resume.js'
 import { productOf, StartScreen } from './start.js'
-import { firstLine, outcomeOf, RunState, type RunListener } from './state.js'
+import { firstLine, outcomeOf, RunState } from './state.js'
+import type { RunListener } from './records.js'
 
 export interface RunOptions {
   config: Config
@@ -34,6 +38,12 @@ export interface RunOptions {
   speed?: () => Speed
   /** What a person types while the run goes on. */
   conversation?: Conversation
+  /** Studio and the application, if they are being opened already. */
+  connection?: ReturnType<typeof connect>
+  /** Where the steps after the first ones come from, while the text is still being read. */
+  reading?: Reading
+  /** Whether a person wants to see what was made of a wish before it is played. */
+  checksSteps?: boolean
   /** Shows the application to the person while the run goes on. */
   onPage?: (page: Page) => Promise<void>
 }
@@ -81,7 +91,7 @@ async function assertNameIsFree(run: RunState): Promise<void> {
   if (answer !== 'free') throw new StoppedError()
 }
 
-/** For a wish, nobody has seen the finished steps yet: the outline was a guess at what the screens showed. */
+/** The outline of a wish was a guess at what the screens showed, so its finished steps are news to everybody. */
 async function approveSteps(run: RunState): Promise<void> {
   const { ledger } = run.context
   const list = ledger.plan.steps
@@ -104,27 +114,26 @@ async function approveSteps(run: RunState): Promise<void> {
   if ((await run.ask(question, true)) === 'stop') throw new StoppedError()
 }
 
-/** One whole run: from an approved plan to a checked draft. It never publishes. */
+/** One whole run: from a plan to a checked draft. It never publishes. */
 export async function runPlan(options: RunOptions): Promise<RunResult> {
   const { config, ledger, session, human, listener, procedure } = options
   const control = options.control ?? RunControl.from(options.signal)
   const { signal } = control
   const started = Date.now()
-  const blocking = reviewPlan(ledger.plan, procedure).filter(problem => problem.blocking)
-  if (blocking.length > 0) {
-    throw new AuthoringError(
-      `The plan is not ready:\n${blocking.map(({ problem }) => `  ${problem}`).join('\n')}`,
-    )
-  }
+  assertReady(ledger.plan, procedure)
 
   let run: RunState | null = null
   let status: RunResult['status'] = 'finished'
   let problem: string | null = null
   let advice: string | null = null
   ledger.write({ type: 'run', event: options.resume ? 'resumed' : 'started' })
+  const { reading } = options
+  // Many an AI answers in one go. Then there is nothing to read again when the run is resumed.
+  if (reading) ledger.write({ type: 'reading', isOver: reading.isTaken })
   try {
     listener.phase('Opening Studio')
-    const { studio, page, type } = await connect({ config, session, human, signal, control }, StudioDriver)
+    const { studio, page, type } = await (options.connection ??
+      connect({ config, session, human, signal, control }, StudioDriver))
     const product = productOf(config, type)
     const app = new AppDriver(
       page,
@@ -160,6 +169,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       listener,
       control,
       ...(options.conversation ? { conversation: options.conversation } : {}),
+      ...(reading ? { reading } : {}),
     })
     const state = run
     options.conversation?.attach({
@@ -169,17 +179,21 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
     })
 
     await run.context.start.reach(question => state.ask(question))
+    await run.askAboutHosts()
     const { handled, unsaved } = options.resume
       ? await catchUp(run)
       : { handled: new Set<string>(), unsaved: [] }
     if (handled.size === 0) await assertNameIsFree(run)
     const author = new Author(run, handled, unsaved)
+    const isAskedFor = () => options.conversation?.isWaiting === true
     do {
       await author.all()
       if (run.captured.length === 0) break
-      if (ledger.plan.basis === 'wish') await approveSteps(run)
+      if (options.checksSteps && ledger.plan.basis === 'wish') await approveSteps(run)
       // A correction can add steps, so the authoring goes on before anything is played.
-    } while (options.conversation?.isWaiting || (await previewAll(run)) === 'corrected')
+      // Something can also be typed while the last repairs are made.
+    } while (isAskedFor() || (await previewAll(run)) === 'corrected' || isAskedFor())
+    await addEntryRules(run)
   } catch (error) {
     if (signal.aborted || error instanceof StoppedError) status = 'stopped'
     else if (error instanceof HandedBack) {
@@ -196,6 +210,10 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
       ledger.write({ type: 'error', detail: (error instanceof Error && error.stack) || String(error) })
     }
   }
+
+  const late = options.conversation?.end() ?? []
+  if (status === 'finished')
+    for (const said of late) human.tell(`"${said}" came too late for this run. Change it in Studio.`)
 
   const records = ledger.plan.steps.map(({ id }) => run?.record(id)).filter(record => record !== undefined)
   for (const record of records) {

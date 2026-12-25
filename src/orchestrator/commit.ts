@@ -1,5 +1,5 @@
 import { checkBranch, checkMessage, checkSaved } from '../checker/saved.js'
-import { checkSelection, type SelectionReview } from '../checker/selection.js'
+import { checkSelection, lastingPath, reviewPath, type SelectionReview } from '../checker/selection.js'
 import { isDrawn, type PlanStep } from '../core/plan.js'
 import type { Settings } from '../core/settings.js'
 import {
@@ -13,7 +13,8 @@ import { getProfile } from '../profiles/index.js'
 import type { BranchWay } from '../studio/drawing.js'
 import type { StoredStep, StoredWorkflow } from '../studio/stored.js'
 import { NotInStudio } from '../studio/window.js'
-import { settingsOf, type RunState, type Work } from './state.js'
+import type { RunState } from './state.js'
+import { settingsOf, type Work } from './records.js'
 
 const ROUNDS = 3
 
@@ -35,15 +36,29 @@ function earlierReview(run: RunState, stepId: string, selection: StoredSelection
 
 const failed = (checks: readonly CheckResult[]): boolean => checks.some(({ status }) => status === 'fail')
 
+/** The settings that belong into Studio at this point of the run. */
+const dueNow = (run: RunState, settings: Settings): Settings =>
+  run.keepsEntryRules ? { ...settings, entryRule: null } : settings
+const dueFor = (run: RunState, { settings }: Work): Work['settings'] => ({
+  ...settings,
+  look: dueNow(run, settings.look),
+})
+
 /** Whether the server has a step as it was meant, for steps, messages and branches alike. */
 export function savedCheck(run: RunState, stepId: string, { steps }: StoredWorkflow): CheckResult {
   const order = run.captured.indexOf(stepId) + 1
   const stored = steps[order - 1]
   const step = run.planned(stepId)
   if (step.action === 'message') return checkMessage(stored, order, settingsOf(step, 'CLICK_NEXT'))
-  if (step.action !== 'branch') return checkSaved(stored, order, run.work.get(stepId)!.settings)
+  if (step.action !== 'branch') return checkSaved(stored, order, dueFor(run, run.work.get(stepId)!))
   const target = run.captured.indexOf(step.branch!.stepId ?? '') + 1
   return checkBranch(stored, order, step.branch!, target || null)
+}
+
+/** Our own path to the element, from when its frame was there. */
+const ownPath = async ({ context }: RunState, { proof, target }: Work): Promise<string[] | null> => {
+  if (proof) return proof.selection.framePath
+  return target.frame.isDetached() ? null : context.app.frames.path(target.frame)
 }
 
 /** Checks what was really stored against the live page, while the step's own screen is still open. */
@@ -54,7 +69,7 @@ async function judgeStored(
   stored: StoredStep | undefined,
 ): Promise<Verdict> {
   const { app, config } = run.context
-  const saved = checkSaved(stored, order, work.settings)
+  const saved = checkSaved(stored, order, dueFor(run, work))
   const selection = stored?.selection
   if (!selection) return { checks: [saved], settingsWrong: true, selectionWrong: true }
 
@@ -81,6 +96,8 @@ async function judgeStored(
       ],
     }
   }
+  const own = await ownPath(run, work)
+  if (own) review = reviewPath(review, selection.framePath, own)
   return {
     checks: [...review.checks, saved],
     settingsWrong: saved.status === 'fail',
@@ -88,20 +105,40 @@ async function judgeStored(
   }
 }
 
+/** Whether nothing is wrong with the selector itself, whatever is wrong with the frames around it. */
+const selectorPassed = ({ checks }: Verdict): boolean =>
+  !failed(checks.filter(({ name }) => SELECTION_CHECKS.includes(name) && name !== 'right-place'))
+
 async function repairSelection(
   run: RunState,
   work: Work,
   order: number,
   stored: StoredStep | undefined,
+  verdict: Verdict,
 ): Promise<void> {
   const { app, studio, config } = run.context
   const { proof } = work
   const live = await app.renew(work.target)
-  if (proof && stored?.selection) {
-    const corrected = { ...stored.selection, selector: proof.selection.selector }
-    const works = !live || (await checkSelection(app, corrected, live, config.profiles, true)).passed
-    if (works) {
-      await studio.editSelector(order, proof.selection.selector)
+  const works = async (corrected: StoredSelection) =>
+    !live || (await checkSelection(app, corrected, live, config.profiles, true)).passed
+  if (stored?.selection) {
+    const { selector, framePath } = stored.selection
+    const own = await ownPath(run, work)
+    const path = own && lastingPath(framePath, own).path
+    const isPathNew = path !== null && path.join('\n') !== framePath.join('\n')
+    const isFine = selectorPassed(verdict)
+    if (isPathNew && isFine && (await works({ ...stored.selection, framePath: path }))) {
+      await studio.editSelection(order, { framePath: path })
+      run.repaired(work.step.id, 'The frame in its selector was replaced by a name that lasts.')
+      return
+    }
+    const corrected = { ...stored.selection, framePath: path ?? framePath }
+    if (proof && (await works({ ...corrected, selector: proof.selection.selector }))) {
+      const { selector: better } = proof.selection
+      await studio.editSelection(order, {
+        ...(better !== selector && { selector: better }),
+        ...(isPathNew && { framePath: path }),
+      })
       run.repaired(work.step.id, 'Its selector was replaced by one that lasts.')
       return
     }
@@ -168,7 +205,7 @@ async function withNames(run: RunState, stepId: string, work: () => Promise<void
   for (;;) {
     try {
       await work()
-      run.entered.set(stepId, run.planned(stepId).settings)
+      run.entered.set(stepId, dueNow(run, run.planned(stepId).settings))
       return true
     } catch (error) {
       if (!(error instanceof NotInStudio)) throw error
@@ -204,7 +241,7 @@ async function enter(run: RunState, stepId: string): Promise<void> {
       await studio.configureMessage(order, run.nth(stepId), settingsOf(step, 'CLICK_NEXT'), entered)
     else if (step.action === 'branch')
       await studio.configureBranch(run.nth(stepId), step.branch!.rule, wayOf(run, step))
-    else await studio.configureStep(order, run.work.get(stepId)!.settings, entered)
+    else await studio.configureStep(order, dueFor(run, run.work.get(stepId)!), entered)
   })
 }
 
@@ -240,8 +277,15 @@ export async function insertDrawn(run: RunState, stepId: string): Promise<boolea
   return true
 }
 
-/** Saves everything captured so far, then checks and repairs it until it is right or a person takes over. */
-export async function commit(run: RunState, stepIds: readonly string[]): Promise<void> {
+/**
+ * Saves everything captured so far, then checks and repairs it until it is right or a person takes over. `onSaved`
+ * hears what Studio has now, before anything about it is noted.
+ */
+export async function commit(
+  run: RunState,
+  stepIds: readonly string[],
+  onSaved?: (stored: StoredWorkflow) => void,
+): Promise<void> {
   if (stepIds.length === 0) return
   const { studio, app, listener } = run.context
   listener.phase('Saving and checking the draft')
@@ -257,6 +301,7 @@ export async function commit(run: RunState, stepIds: readonly string[]): Promise
 
   for (let round = 1; ; round++) {
     const stored = await run.save()
+    onSaved?.(stored)
     const open: Array<{ id: string; verdict: Verdict }> = []
     for (const id of stepIds) {
       const order = orderOf(id)
@@ -307,12 +352,37 @@ export async function commit(run: RunState, stepIds: readonly string[]): Promise
     for (const { id, verdict } of open) {
       const order = orderOf(id)
       const work = run.work.get(id)
-      if (verdict.selectionWrong && work) await repairSelection(run, work, order, stored.steps[order - 1])
+      if (verdict.selectionWrong && work)
+        await repairSelection(run, work, order, stored.steps[order - 1], verdict)
       if (verdict.settingsWrong) {
         run.entered.delete(id)
         await enter(run, id)
         run.repaired(id, 'Its settings were entered again.')
       }
     }
+  }
+}
+
+/** Takes out entry rules that an earlier run has put in, so that a preview starts at the first step. */
+export async function keepEntryRules(run: RunState, stored: StoredWorkflow): Promise<void> {
+  const early = run.captured.filter((id, index) => stored.steps[index]?.look.hasEntryRule && run.work.has(id))
+  if (early.length > 0) await commit(run, early)
+}
+
+/** Puts the entry rules in, once nothing is played any more. */
+export async function addEntryRules(run: RunState): Promise<void> {
+  const { context, captured } = run
+  run.keepsEntryRules = false
+  const ids = captured.filter(id => run.work.has(id) && run.planned(id).settings.entryRule)
+  if (ids.length === 0) return
+  context.listener.phase('Adding the entry points')
+  const states = new Map(ids.map(id => [id, run.record(id).state]))
+  await run.attempt(ids[0]!, 'The entry points could not be added', () => commit(run, ids))
+  for (const id of ids) {
+    run.move(id, states.get(id)!)
+    run.note(
+      id,
+      "Its entry rule went in after the preview, because Studio's preview would start at this step. Try it with the rule, too.",
+    )
   }
 }

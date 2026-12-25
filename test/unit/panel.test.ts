@@ -1,7 +1,8 @@
 import { get, request } from 'node:http'
 import { connect } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { startPanel, type Panel, type PanelState } from '../../src/panel/server.js'
+import { startPanel, type Panel } from '../../src/panel/server.js'
+import type { PanelState } from '../../src/panel/state.js'
 import { planStep } from './make.js'
 
 let panel: Panel | null = null
@@ -36,10 +37,13 @@ describe('panel', () => {
   })
 
   it('can be opened once without its key', async () => {
-    panel = await startPanel()
+    const errors: unknown[] = []
+    panel = await startPanel({ onError: error => errors.push(error) })
     expect(panel.openingUrl).not.toContain(new URL(panel.url).searchParams.get('key'))
     expect((await fetch(panel.openingUrl)).status).toBe(200)
+    expect(errors).toEqual([])
     expect((await fetch(panel.openingUrl)).status).toBe(403)
+    expect(String(errors)).toContain('used twice')
   })
 
   it('does not start a plan that is not ready', async () => {
@@ -47,10 +51,46 @@ describe('panel', () => {
     const plan = { workflowName: 'W', questions: ['Which site?'], steps: [planStep()] }
     let approved = false
     const waiting = panel.approve(plan, 'Click New').then(result => ((approved = true), result))
-    await post(panel, '/api/plan', { plan, approve: true })
+    expect(await (await post(panel, '/api/approve', { plan })).json()).toMatchObject({
+      problems: [{ problem: 'Which site?', blocking: true }],
+    })
     expect(approved).toBe(false)
-    await post(panel, '/api/plan', { plan: { ...plan, questions: [] }, approve: true })
+    await post(panel, '/api/approve', { plan: { ...plan, questions: [] } })
     expect((await waiting).questions).toEqual([])
+  })
+
+  it('checks a plan that is still being changed without taking it over', async () => {
+    panel = await startPanel()
+    const plan = { workflowName: 'W', questions: [], steps: [planStep()] }
+    void panel.approve(plan, 'Click New').catch(() => undefined)
+    const steps = [planStep({ action: 'type', label: 'Name' })]
+    const answer = await post(panel, '/api/check', { plan: { ...plan, steps } })
+    const { problems } = (await answer.json()) as { problems: Array<{ stepId: string }> }
+    expect(problems.map(({ stepId }) => stepId)).toContain('s1')
+    expect(await stateOf(panel)).toMatchObject({ stage: 'plan', plan, problems: [] })
+    const incomplete = await post(panel, '/api/check', { plan: { ...plan, workflowName: '' } })
+    expect([incomplete.status, await incomplete.text()]).toEqual([
+      400,
+      'The plan is not complete. The workflow needs a name.',
+    ])
+  })
+
+  it('says that a document is too long, also when it is far too long', async () => {
+    panel = await startPanel()
+    const answer = await post(panel, '/api/file', { name: 'a.txt', data: 'A'.repeat(24_000_000) })
+    expect([answer.status, await answer.text()]).toEqual([413, 'That is too long.'])
+  })
+
+  it('hides from the page what nobody expected, and tells the terminal', async () => {
+    const seen: unknown[] = []
+    panel = await startPanel({ onError: error => seen.push(error) })
+    panel.resume({ workflowName: 'W', questions: [], steps: [planStep()] }, 'Click New')
+    const broken = new TypeError('secret detail')
+    panel.converse(() => Promise.reject(broken), true)
+    const answer = await post(panel, '/api/say', { text: 'x' })
+    expect(answer.status).toBe(500)
+    expect(await answer.text()).not.toContain('secret detail')
+    expect(seen).toEqual([broken])
   })
 
   it('takes only an offered answer to the current question, and stops at once', async () => {
@@ -156,7 +196,7 @@ describe('live panel', () => {
     const next = fetch(url)
     setTimeout(() => open.picture(Buffer.from('three')), 50)
     expect(await (await next).text()).toBe('three')
-    open.finish('Done', '')
+    open.finish({ headline: 'Done', problem: null, advice: null, hasDraft: true }, '')
     expect((await stateOf(open)).hasPicture).toBe(false)
     // The browser stays open for a while, and goes on sending.
     open.picture(Buffer.from('after the end'))
@@ -215,20 +255,22 @@ describe('live panel', () => {
     expect((await waiting).text).toBe('1. Klicken Sie auf Übernehmen')
   })
 
-  it('reads a dropped file, and only the kinds it knows', async () => {
+  it('reads a dropped file, and says so when it cannot', async () => {
     panel = await startPanel()
     const data = Buffer.from('1. Click New\n2. Enter the name').toString('base64')
     expect(await (await post(panel, '/api/file', { name: 'steps.md', data })).json()).toEqual({
       text: '1. Click New\n2. Enter the name',
     })
-    expect((await post(panel, '/api/file', { name: 'steps.exe', data })).status).toBe(400)
+    const program = Buffer.from([0x4d, 0x5a, 0x90, 0]).toString('base64')
+    const refused = await post(panel, '/api/file', { name: 'steps.exe', data: program })
+    expect([refused.status, await refused.text()]).toEqual([400, expect.stringContaining('cannot be read')])
   })
 
   it('takes a wish in place of a procedure', async () => {
     panel = await startPanel()
     const request = panel.request()
     expect((await post(panel, '/api/wish', { text: 'partner' })).status).toBe(400)
-    await post(panel, '/api/wish', { text: 'show how to create a partner' })
-    expect(await request).toEqual({ basis: 'wish', text: 'show how to create a partner' })
+    await post(panel, '/api/wish', { text: 'show how to create a partner', check: 'yes' })
+    expect(await request).toEqual({ basis: 'wish', text: 'show how to create a partner', check: false })
   })
 })

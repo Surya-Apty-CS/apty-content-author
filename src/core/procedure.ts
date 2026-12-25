@@ -1,25 +1,10 @@
 import { readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { documentText } from '../documents/index.js'
 import { squash } from './text.js'
 import { AuthoringError } from './types.js'
 
 const MAX_LENGTH = 60_000
 const MAX_WISH = 600
-
-async function readPdf(data: Uint8Array): Promise<string> {
-  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const task = getDocument({ data, useSystemFonts: true, verbosity: 0 })
-  const document = await task.promise
-  const pages: string[] = []
-  for (let number = 1; number <= document.numPages; number++) {
-    const content = await (await document.getPage(number)).getTextContent()
-    pages.push(
-      content.items.map(item => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : '')).join(''),
-    )
-  }
-  await task.destroy()
-  return pages.join('\n')
-}
 
 export async function readProcedure(path: string): Promise<string> {
   const data = await readFile(path).catch(() => {
@@ -28,53 +13,9 @@ export async function readProcedure(path: string): Promise<string> {
   return procedureIn(path, data)
 }
 
-const TEXT_FORMS: Array<[mark: number[], name: string]> = [
-  [[0xff, 0xfe], 'utf-16le'],
-  [[0xfe, 0xff], 'utf-16be'],
-]
-
-/** Older programs save letters such as "é" in their own way. Read wrongly, no label with one would be found. */
-function readText(data: Uint8Array): string {
-  const form = TEXT_FORMS.find(([mark]) => mark.every((byte, index) => data[index] === byte))?.[1] ?? 'utf-8'
-  try {
-    return new TextDecoder(form, { fatal: true }).decode(data)
-  } catch {
-    throw new AuthoringError(
-      'Some letters in this file cannot be read.',
-      'Save it again with the encoding "UTF-8", or paste the text.',
-    )
-  }
-}
-
-async function readable(read: () => Promise<string>): Promise<string> {
-  try {
-    return await read()
-  } catch {
-    throw new AuthoringError(
-      'This file cannot be opened.',
-      'It may be damaged or have a password. Open it yourself and paste the text.',
-    )
-  }
-}
-
-/** The text of a procedure in a file. The name only says which kind of file it is. */
-export async function procedureIn(name: string, data: Buffer): Promise<string> {
-  switch (extname(name).toLowerCase()) {
-    case '.txt':
-    case '.md':
-      return cleanProcedure(readText(data))
-    case '.docx': {
-      const { default: mammoth } = await import('mammoth')
-      return cleanProcedure(
-        await readable(async () => (await mammoth.extractRawText({ buffer: data })).value),
-      )
-    }
-    case '.pdf':
-      return cleanProcedure(await readable(() => readPdf(new Uint8Array(data))))
-    default:
-      throw new AuthoringError('This kind of file cannot be read.', 'Use .txt, .md, .docx or .pdf.')
-  }
-}
+/** The text of a procedure in a file. */
+export const procedureIn = async (name: string, data: Uint8Array): Promise<string> =>
+  cleanProcedure(await documentText(name, data))
 
 /** Invisible characters can carry instructions a person reviewing the text would never see. */
 export const visibleOnly = (text: string): string =>
@@ -101,7 +42,7 @@ export function cleanProcedure(text: string): string {
   if (clean.length < 10) {
     throw new AuthoringError(
       'The procedure has no text.',
-      'A scanned PDF holds pictures only. Paste the text instead.',
+      'A scanned page or a screenshot is a picture, and text in pictures cannot be read. Paste the text instead.',
     )
   }
   if (clean.length > MAX_LENGTH) {

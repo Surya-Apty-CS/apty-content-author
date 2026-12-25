@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { Ledger, type StepRecord } from '../../src/core/ledger.js'
-import { freshRecord } from '../../src/orchestrator/state.js'
-import { buildReport, headline, renderHtml } from '../../src/report/report.js'
+import { freshRecord } from '../../src/orchestrator/records.js'
+import { renderHtml } from '../../src/report/page.js'
+import { buildReport, headline } from '../../src/report/report.js'
 import { planStep } from './make.js'
 
 const reportOf = (records: StepRecord[], label = 'Save') => {
@@ -61,6 +62,14 @@ it('names the first step that needs a person, and why', () => {
   )
 })
 
+it('shows at once what a step that passed is not sure about', () => {
+  const unsure = done('s1', {
+    checks: [{ name: 'lasting', status: 'caution', detail: 'It goes by a place.' }],
+  })
+  expect(renderHtml(reportOf([unsure]))).toContain('<details open>')
+  expect(renderHtml(reportOf([done('s1')]))).not.toContain('<details open>')
+})
+
 it('shows text from the application as text', () => {
   const html = renderHtml(reportOf([done('s1', { performed: false })], '<img src=x onerror=alert(1)>'))
   expect(html).not.toContain('<img')
@@ -76,7 +85,11 @@ it('tells how long the work took, and with which Studio', () => {
 it('can be passed on: it holds no sample value', () => {
   const ledger = Ledger.create(
     mkdtempSync(join(tmpdir(), 'report-')),
-    { workflowName: 'W', questions: [], steps: [planStep({ action: 'type', sampleData: 'Example Bikes' })] },
+    {
+      workflowName: 'Create Example Bikes',
+      questions: [],
+      steps: [planStep({ action: 'type', sampleData: 'Example Bikes', name: 'Enter Example Bikes' })],
+    },
     'text',
   )
   const record = done('s1', { note: 'It has no choice named "Example Bikes".' })
@@ -89,5 +102,6 @@ it('can be passed on: it holds no sample value', () => {
     metrics: {},
   }
   const report = buildReport(ledger.plan, ledger, result as unknown as Parameters<typeof buildReport>[2])
-  expect(JSON.stringify(report) + renderHtml(report)).not.toContain('Example Bikes')
+  expect(JSON.stringify(report) + renderHtml(report) + headline(report)).not.toContain('Example Bikes')
+  expect(report.steps[0]!.name).toBe('Enter [sample]')
 })

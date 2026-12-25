@@ -108,7 +108,20 @@ const ruleCards = (use, close) => {
             )
             return el(
               'div',
-              { 'data-qa': 'rule-library-rule-card', onmouseenter: () => actions.removeAttribute('hidden') },
+              {
+                'data-qa': 'rule-library-rule-card',
+                onmouseenter: () => {
+                  actions.removeAttribute('hidden')
+                  // The list can load once more just after the pointer has come, and the rule stands elsewhere then.
+                  if (!config.losesCard) return
+                  config.losesCard = false
+                  setTimeout(() => {
+                    cards.replaceChildren()
+                    cards.style.paddingTop = '400px'
+                    setTimeout(() => show(found), 150)
+                  })
+                },
+              },
               el('h6', {}, name),
               actions,
             )
@@ -423,6 +436,13 @@ const branchRules = ({ step, at }) => {
   )
 }
 
+/** While it slides shut, a panel still lies over the form and takes every press. */
+const slideShut = () => {
+  const shade = el('div', { style: 'position:fixed;inset:0;z-index:9' })
+  document.body.append(shade)
+  setTimeout(() => shade.remove(), 250)
+}
+
 const panels = () => [
   side?.kind === 'library'
     ? el(
@@ -430,10 +450,12 @@ const panels = () => [
         { 'data-qa': 'rule-library-panel' },
         button('rule-library-close-button', 'Close', () => {
           side = null
+          slideShut()
           draw()
         }),
         ...ruleCards(side.use, () => {
           side = null
+          slideShut()
         }),
       )
     : null,

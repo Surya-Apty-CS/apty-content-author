@@ -3,8 +3,8 @@ import type { StepRecord } from '../core/ledger.js'
 import { isDrawn, type PlanStep } from '../core/plan.js'
 import { AuthoringError, StoppedError } from '../core/types.js'
 import type { StoredStep } from '../studio/stored.js'
-import { freshRecord, settingsOf, type RunState, type Work } from './state.js'
-import { sameControl } from './target.js'
+import type { RunState } from './state.js'
+import { freshRecord, settingsOf, type Work } from './records.js'
 
 /** A step as Studio has to have it. Without a name, the step was being changed when the run was stopped. */
 interface Expected {
@@ -108,8 +108,6 @@ export async function catchUp(run: RunState): Promise<CaughtUp> {
   const { ledger } = run.context
   const before = ledger.steps()
   const { steps } = ledger.plan
-  // First of all, because the records are written again at the end, also when this run gets no further.
-  for (const { id } of steps) run.records.set(id, before.get(id) ?? freshRecord(id))
   const saved = await openDraft(run)
   const unsaved: string[] = []
 
@@ -124,7 +122,12 @@ export async function catchUp(run: RunState): Promise<CaughtUp> {
       if (isChanged) unsaved.push(step.id)
       continue
     }
+    // A stop can come right after Studio saved it, before anything about it was noted.
+    record.selection ??= run.stored?.steps[run.captured.indexOf(step.id)]?.selection ?? null
     if (await doAgain(run, step, record)) {
+      // A person said that it is about another control. The preview captures it once that one is there.
+      if (record.checks.some(({ name, status }) => name === 'meaning' && status === 'fail'))
+        run.toRetarget.add(step.id)
       if (isChanged) unsaved.push(step.id)
     } else if (isChanged) {
       const detail = 'The run was stopped while this step was being changed. Look at it in Studio.'
@@ -144,7 +147,11 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
   const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
   const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
   const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
-  if (!hit || !info || !sameControl(info, record.target)) {
+  // A selector that nobody checked yet can lead to another control of the same name.
+  const isProven = record.checks.some(({ name, status }) => name === 'identity' && status === 'pass')
+  const isOnlyOne = hits.reduce((sum, { result }) => sum + result.rendered, 0) === 1
+  const isSure = isProven || (isOnlyOne && info?.section === record.target?.section)
+  if (!hit || !info || !isSure || !run.isTargetOf(step.id, info)) {
     await bringBack(run, step, {
       title: `"${step.label}" is not on the screen`,
       detail: 'Bring the application to where this step ends, then go on.',
@@ -152,6 +159,9 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
     return false
   }
   const target = { frame: hit.frame, info }
+  // On the disk, a sample value in it is hidden.
+  if (record.target && !info.isRecordData)
+    run.update(step.id, { target: { ...record.target, label: info.label } })
   // Every step gets this check, except one the run was stopped in the middle of.
   const isLeftAlone = !record.performed && record.checks.some(({ name }) => name === 'trigger')
   const permitted = !isLeftAlone && (await run.permit(step, target))
@@ -159,7 +169,7 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
     step,
     target,
     proof: null,
-    settings: settingsOf(step, record.trigger ?? chooseTrigger(step.action, info, null)),
+    settings: settingsOf(step, record.trigger ?? chooseTrigger(step, info, null)),
     captureOnly: !permitted,
     events: null,
   }
@@ -187,7 +197,7 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
       },
       { byHand: true, retries: 0 },
     )
-    run.assertInside(step)
+    await run.assertInside(step)
   }
   if (!record.performed) {
     run.update(step.id, { performed: true })

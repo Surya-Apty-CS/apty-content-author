@@ -11,6 +11,8 @@ export interface StudioTiming {
   save: number
   /** How long a person gets to sign in. */
   signIn: number
+  /** How long Studio holds on to a pick when its own answer to it gets lost. */
+  pickHold: number
 }
 
 export const DEFAULT_STUDIO_TIMING: StudioTiming = {
@@ -18,6 +20,7 @@ export const DEFAULT_STUDIO_TIMING: StudioTiming = {
   screen: 60_000,
   save: 90_000,
   signIn: 10 * 60_000,
+  pickHold: 10_400,
 }
 
 /** The plan names something that is not in Studio. A person can make it there, or do without it. */
@@ -32,6 +35,19 @@ export class NotInStudio extends AuthoringError {
 }
 
 const exactly = (text: string): RegExp => new RegExp(`^\\s*${escapeRegExp(text)}\\s*$`)
+
+/** Runs in Studio's page. */
+function showOrPress(markers: { part: string; button: string | null }): 'part' | 'pressed' | null {
+  const shown = (marker: string) =>
+    [...document.querySelectorAll<HTMLElement>(`[data-qa="${marker}"]`)].find(element =>
+      element.checkVisibility({ visibilityProperty: true }),
+    )
+  if (shown(markers.part)) return 'part'
+  const button = markers.button ? shown(markers.button) : undefined
+  if (!button || button.matches(':disabled')) return null
+  button.click()
+  return 'pressed'
+}
 
 /** Finding, waiting for and pressing what Studio shows. */
 export class StudioWindow {
@@ -81,6 +97,49 @@ export class StudioWindow {
     await this.control.acting(
       () => this.shown(marker, root).click({ timeout: this.timing.action }),
       root === this.host ? ONE_PRESS : {},
+    )
+  }
+
+  /**
+   * Presses what only shows for a while, such as an entry of a menu. Studio can draw anew at any moment, and it is
+   * gone then. So it is brought up again, rather than waited for.
+   */
+  protected async pressFleeting(what: string, bringUp: () => Promise<Locator>): Promise<void> {
+    await this.control.hold()
+    await this.until(what, async () => {
+      return this.isPressed(await bringUp())
+    })
+  }
+
+  /**
+   * Shows a part of Studio by its button, unless it comes by itself: when capturing ends, Studio becomes wider, opens
+   * some parts, and takes their buttons away. The same button can mean something else then, so looking and pressing
+   * are one moment in the page.
+   */
+  protected async show(what: string, part: string, button: string): Promise<void> {
+    await this.control.hold()
+    let isPressed = false
+    await this.until(what, async () => {
+      const seen = await this.popup.evaluate(showOrPress, { part, button: isPressed ? null : button })
+      isPressed ||= seen === 'pressed'
+      return seen === 'part'
+    })
+  }
+
+  /**
+   * Whether something could be pressed. The waiting is a press on trial: a real one whose time ran out can have been
+   * made all the same, and must not be made twice.
+   */
+  private async isPressed(entry: Locator): Promise<boolean> {
+    try {
+      await entry.click({ timeout: 1_500, trial: true })
+    } catch {
+      return false
+    }
+    return entry.click({ timeout: 5_000 }).then(
+      () => true,
+      // The press itself comes last. Unless it was held back and tried again, Studio has it and is only slow to answer.
+      (error: Error) => /performing click action(?![\s\S]*retrying click action)/.test(error.message),
     )
   }
 

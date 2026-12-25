@@ -158,7 +158,7 @@ export class StepForm extends StudioWindow {
   private async setSwitch(marker: string, on: boolean, usual: boolean, what: string): Promise<boolean> {
     const input = this.input(marker)
     if (!(await this.offers(input, on === usual, what)) || (await input.isChecked()) === on) return false
-    await input.setChecked(on, { timeout: this.timing.action, force: true })
+    await input.setChecked(on, { timeout: this.timing.action })
     return true
   }
 
@@ -190,7 +190,7 @@ export class StepForm extends StudioWindow {
     const kind = this.popup.getByRole('radio', { name: HIGHLIGHT_LABELS[highlight], exact: true })
     await this.until('the kinds of highlight are shown', async () => (await kind.count()) > 0)
     if (!(await kind.isChecked())) {
-      await kind.check({ timeout: this.timing.action, force: true })
+      await kind.check({ timeout: this.timing.action })
       changed = true
     }
     // The screen around a control in focus goes dark. There is no colour to it.
@@ -208,7 +208,7 @@ export class StepForm extends StudioWindow {
     const auto = this.input(MARKERS.position.auto)
     if (!side) return this.setSwitch(MARKERS.position.auto, true, true, 'placing the balloon by itself')
     const wasAuto = await auto.isChecked({ timeout: this.timing.action })
-    if (wasAuto) await auto.setChecked(false, { timeout: this.timing.action, force: true })
+    if (wasAuto) await auto.setChecked(false, { timeout: this.timing.action })
     const dot = this.at(MARKERS.position.dot(side))
     if ((await dot.count()) === 0 && (await this.isShown(MARKERS.position.preset)))
       await this.click(MARKERS.position.preset)
@@ -295,8 +295,11 @@ export class StepForm extends StudioWindow {
           : `Studio's library has more than one rule named "${name}".`,
       )
     }
-    await card.hover({ timeout: this.timing.action })
-    await this.click(MARKERS.rule.use, card)
+    // Its button only shows under the pointer, and the list can load once more after the search.
+    await this.pressFleeting('the rule is taken', async () => {
+      await card.hover({ timeout: 1_500 }).catch(() => undefined)
+      return this.shown(MARKERS.rule.use, card)
+    })
     await this.until('the rule library is closed', async () => !(await this.isShown(MARKERS.rule.search)))
   }
 
@@ -313,13 +316,16 @@ export class StepForm extends StudioWindow {
       labels.length === inOrder.length &&
       inOrder.every(({ label }, index) => squash(labels[index]!).includes(squash(label)))
     if (isThere && same(wanted, entered)) return false
+    const remove = this.popup.getByRole('menuitem', { name: 'Remove', exact: true })
     for (let left = labels.length; left > 0; left--) {
-      await rows
-        .first()
-        .getByRole('button', { name: /^Actions for / })
-        .click({ timeout: this.timing.action })
-      await this.popup.getByRole('menuitem', { name: 'Remove', exact: true }).click({
-        timeout: this.timing.action,
+      await this.pressFleeting('the custom action is taken out', async () => {
+        if (!(await remove.isVisible()))
+          await rows
+            .first()
+            .getByRole('button', { name: /^Actions for / })
+            .click({ timeout: 1_500 })
+            .catch(() => undefined)
+        return remove
       })
       await this.until('the custom action is taken out', async () => (await rows.count()) < left)
     }

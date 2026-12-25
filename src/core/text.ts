@@ -1,9 +1,14 @@
 export const squash = (text: string): string => text.replace(/[\s\u00a0]+/g, ' ').trim()
 
+/** Without the characters that show nothing, such as a soft hyphen, or with something else in their place. */
+export const legible = (text: string, instead = ''): string =>
+  text.replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, instead)
+
 /** Lower case, no accents, no punctuation: for comparing labels, never for showing them. */
 export const normalise = (text: string): string =>
   squash(
-    text
+    // A space without a width stands between two words, the others inside one.
+    legible(text.replaceAll('\u200b', ' '))
       .normalize('NFKD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()

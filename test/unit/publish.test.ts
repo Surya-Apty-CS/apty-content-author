@@ -12,6 +12,7 @@ it.each([
   ['POST', '/auto-publish/tenant-republish'],
   ['DELETE', '/unpublish?environment=2'],
   ['PATCH', '/publish/7'],
+  ['PUT', '/%70ubl%69sh'],
 ])('holds back %s %s', (method, path) => {
   expect(isPublish(method, at(path))).toBe(true)
 })

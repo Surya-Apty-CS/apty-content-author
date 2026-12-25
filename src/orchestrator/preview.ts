@@ -1,4 +1,5 @@
-import type { Target } from '../app/driver.js'
+import { isGone } from '../app/frames.js'
+import type { Target } from '../app/screen.js'
 import { prove, type Proof } from '../checker/selection.js'
 import { HandedBack } from '../core/control.js'
 import { isDrawn, type PlanStep } from '../core/plan.js'
@@ -6,12 +7,13 @@ import { MAIN_SIDES, type Settings } from '../core/settings.js'
 import { squash } from '../core/text.js'
 import { AuthoringError, StoppedError, type CheckResult } from '../core/types.js'
 import { poll } from '../core/wait.js'
-import type { PreviewSign } from '../studio/driver.js'
+import type { PreviewSign } from '../studio/playback.js'
 import { applyCorrections, retarget } from './apply.js'
-import { commit } from './commit.js'
+import { commit, keepEntryRules } from './commit.js'
 import type { HumanQuestion } from './human.js'
-import { CORRECTED, firstLine, isRetriable, type RunState } from './state.js'
-import { decide, rank, sameControl } from './target.js'
+import { firstLine, isRetriable, type RunState } from './state.js'
+import { CORRECTED } from './records.js'
+import { findCorrected } from './finder.js'
 import { waysAfter, waysIn, type Way } from './ways.js'
 
 const NEXT: ReadonlySet<string> = new Set(['CLICK_NEXT'])
@@ -21,6 +23,11 @@ const IN_SIGHT = 6
 const REPLAYS = 2
 /** How much longer than for any other step Apty may take, because it waits for the rule of a branch. */
 const FOR_A_RULE = 10_000
+/**
+ * How often a step may be missing for no reason of its own. When a preview starts, Studio's parts in the frames need
+ * a while to find each other, and that can be longer than it waits for an element. A new start finds them ready.
+ */
+const LATE_STARTS = 2
 
 /** What was wrong in a play, and what can be done about it before the next one. */
 type Trouble =
@@ -63,10 +70,14 @@ const isSame = (a: Target, b: Target): boolean => a.frame === b.frame && a.info.
 /** Plays the saved draft from a fresh start, as a user would, and judges every balloon. */
 class Preview {
   private readonly found: Trouble[] = []
+  /** Whether it ended early, for something that can be put right. */
+  private isCut = false
 
+  /** `goal` is the last step that has to prove itself. It has done so once the next one shows up. */
   constructor(
     private readonly run: RunState,
     private readonly repairs: Repairs,
+    private readonly goal: number,
   ) {}
 
   /** Waits for the first sign of any of these ways, or null when none came. */
@@ -136,7 +147,7 @@ class Preview {
     if (!record.selection) return { target: null, problem: 'The saved step has no element.' }
     const target = await this.hitOf(stepId)
     if (!target) return { target: null, problem: 'Its element is not on the screen.' }
-    const same = sameControl(target.info, record.target)
+    const same = this.run.isTargetOf(stepId, target.info)
     return {
       target,
       problem: same ? null : `The balloon is on "${target.info.label}", not on "${record.target!.label}".`,
@@ -149,21 +160,25 @@ class Preview {
   }
 
   /** What was wrong, in the order it came up, and what else ended the play before its time. */
-  async play(): Promise<{ troubles: Trouble[]; problem: string | null }> {
+  async play(): Promise<{ troubles: Trouble[]; problem: string | null; isComplete: boolean }> {
     const { studio, app, start, signal } = this.run.context
     // What an earlier play saw says nothing about the draft as it is now.
-    for (const id of this.run.captured) this.run.forget(id, 'preview')
+    for (const id of this.run.captured.slice(0, this.goal + 1)) this.run.forget(id, 'preview')
     await this.run.control.hold()
     // It starts from the first screen, so whatever a person did before does not matter.
     this.run.control.takeHandedOver()
     await start.reach(question => this.run.ask(question))
-    await studio.startPreview()
+    await studio.startPreview(this.run.stored?.id ?? null)
     try {
       const last = await this.playSteps()
-      return { troubles: last ? [...this.found, last] : this.found, problem: null }
+      return {
+        troubles: last ? [...this.found, last] : this.found,
+        problem: null,
+        isComplete: !last && !this.isCut,
+      }
     } catch (error) {
       if (!isRetriable(error) || signal.aborted || app.page.isClosed()) throw error
-      return { troubles: this.found, problem: firstLine(error) }
+      return { troubles: this.found, problem: firstLine(error), isComplete: false }
     } finally {
       this.run.currentId = null
       if (!signal.aborted && !app.page.isClosed()) await studio.stopPreview()
@@ -186,11 +201,13 @@ class Preview {
       openTrigger = null
     }
     while (at < steps.length - 1) {
-      // The way on which no rule holds always leads to a step, because a branch is never the last one.
-      const expected = ways[0]!.to as number
-      const coming = steps[expected]!
-      this.run.currentId = coming.id
-      this.run.doing(coming.id, `Playing step ${expected + 1} of ${steps.length}: ${coming.name}`)
+      // Only the end is left when every step after a branch was taken out.
+      const expected = ways.map(({ to }) => to).find(to => typeof to === 'number')
+      const coming = expected === undefined ? null : steps[expected]!
+      if (coming) {
+        this.run.currentId = coming.id
+        this.run.doing(coming.id, `Playing step ${expected! + 1} of ${steps.length}: ${coming.name}`)
+      }
       for (const { to } of ways) {
         const id = typeof to === 'number' ? steps[to]!.id : null
         if (id && this.run.toRetarget.has(id) && (await this.isOnScreen(id)))
@@ -207,9 +224,17 @@ class Preview {
         return null
       }
       const index = arrival ? arrival.index : expected
+      if (index === undefined) break
       const step = steps[index]!
+      if (arrival?.kind === 'broken' && (await this.wasLate(step.id))) {
+        if (at >= 0) throw new Interrupted('Studio was not ready in time for a frame.')
+        // Nothing was pressed yet, so this is still a fresh start.
+        await studio.startPreview(this.run.stored?.id ?? null)
+        continue
+      }
       if (arrival?.kind !== 'step') return this.notArrived(index, arrival?.kind === 'broken')
       triggerWorked()
+      if (at >= this.goal) return null
       const passed = this.noteWay(ways, index, `"${step.name}"`)
       this.passOver(at + 1, index, passed)
 
@@ -224,16 +249,22 @@ class Preview {
       this.run.move(step.id, 'previewed')
       // Nobody can press a "Next" that is covered, so what can be done about it comes first.
       if (!isSeen && NEXT.has(this.run.record(step.id).trigger ?? '') && this.repairs.canShow(step.id)) {
+        this.isCut = true
         this.skipFrom(index + 1)
         return null
       }
-      if (this.isCaptureOnly(step.id)) {
-        const why = this.run.record(step.id).performed
-          ? 'The step before was pressed once and is not pressed again, so the preview stops there.'
-          : 'The step before is never pressed, so the preview stops there.'
+      const isFinal = this.isCaptureOnly(step.id)
+      const wasPressed = this.run.record(step.id).performed
+      if (isFinal && !wasPressed) {
+        this.skipFrom(index + 1, 'The step before is never pressed, so the preview stops there.')
+        return null
+      }
+      const stopHere = (): null => {
+        const why = 'The step before was pressed once and is not pressed again, so the preview stops there.'
         this.skipFrom(index + 1, why)
         return null
       }
+      if (isFinal && (index === steps.length - 1 || this.repairs.left.has(step.id))) return stopHere()
 
       ways = waysAfter(steps, index)
       before.clear()
@@ -242,7 +273,7 @@ class Preview {
       await this.run.control.hold()
       await this.assertPlaying(index)
       try {
-        await this.act(step, target, sign, index === steps.length - 1)
+        if (!(await this.act(step, target, sign, index === steps.length - 1))) return stopHere()
       } catch (error) {
         // The balloon was right, and still nobody gets past it.
         if (isRetriable(error) && !signal.aborted) {
@@ -273,6 +304,13 @@ class Preview {
       const id = typeof to === 'number' ? this.run.captured[to] : undefined
       if (id) before.set(id, { hit: await this.hitOf(id), screen })
     }
+  }
+
+  /** Whether a step that Studio calls missing is there all the same, in a frame, and is worth another start. */
+  private async wasLate(stepId: string): Promise<boolean> {
+    if (!this.run.record(stepId).selection?.framePath.length) return false
+    const { target, problem } = await this.targetOf(stepId)
+    return target !== null && problem === null && this.repairs.mayStartAgain(stepId)
   }
 
   private async notArrived(index: number, isBroken: boolean): Promise<Trouble> {
@@ -306,15 +344,10 @@ class Preview {
   }
 
   private passOver(from: number, to: number, passed: ReadonlySet<string>): void {
-    const isEntry = from === 0 && Boolean(this.steps()[to]?.settings.entryRule)
     for (const id of this.run.captured.slice(from, to)) {
       if (passed.has(id)) continue
       const why =
-        passed.size > 0
-          ? 'A branch led past this step'
-          : isEntry
-            ? 'The workflow started at a later step'
-            : 'It is optional and its control did not come up'
+        passed.size > 0 ? 'A branch led past this step' : 'It is optional and its control did not come up'
       this.run.check(id, [result('not-tested', `${why}, so it was not played.`)])
     }
   }
@@ -337,10 +370,11 @@ class Preview {
   private async isOnScreen(stepId: string): Promise<boolean> {
     const { app, config, signal } = this.run.context
     const step = this.run.planned(stepId)
-    const found = await poll(
-      async () => decide(rank(step, await app.inventory(), ({ info }) => info)).kind === 'certain',
-      { timeout: config.timing.findSeconds * 1000, interval: 250, signal },
-    )
+    const found = await poll(async () => (await findCorrected(step, app)) !== null, {
+      timeout: config.timing.findSeconds * 1000,
+      interval: 250,
+      signal,
+    })
     return found === true
   }
 
@@ -443,18 +477,32 @@ class Preview {
     ])
   }
 
-  private async act(step: PlanStep, target: Target | null, sign: Balloon, isLast: boolean): Promise<void> {
+  /** Returns false when the step is the person's to do, and they did not do it. */
+  private async act(step: PlanStep, target: Target | null, sign: Balloon, isLast: boolean): Promise<boolean> {
     const { app, studio } = this.run.context
     const { trigger } = this.run.record(step.id)
-    if (target) await this.perform(step, target)
+    if (target && this.isCaptureOnly(step.id)) {
+      const why =
+        'The preview plays the workflow from the start. What comes after this step can only be tested once it is pressed again, which stores another record.'
+      // From here on. It can be away already when the person is asked, and that alone is no press.
+      await app.watch(target).catch((error: unknown) => {
+        // It can be gone with its frame already, because the person was quick.
+        if (!isGone(error)) throw error
+      })
+      if ((await this.run.leaveToPerson(step, target, why)) === 'left') {
+        this.repairs.left.add(step.id)
+        return false
+      }
+    } else if (target) await this.perform(step, target)
     if (trigger && NEXT.has(trigger)) {
       const now = (await studio.previewSign()) ?? sign
-      if (now.kind !== 'balloon') return
+      if (now.kind !== 'balloon') return true
       await studio.pressPreviewButton(now.frame, isLast && now.hasDone ? 'done' : 'next')
     }
-    if (!target) return
+    if (!target) return true
     app.takeSurprises()
-    this.run.assertInside(step)
+    await this.run.assertInside(step)
+    return true
   }
 
   private async perform(step: PlanStep, target: Target): Promise<void> {
@@ -484,8 +532,18 @@ class Preview {
 class Repairs {
   private readonly selectors = new Map<string, Set<string>>()
   private readonly sides = new Map<string, number>()
+  private readonly starts = new Map<string, number>()
+  private readonly renamed = new Set<string>()
+  /** Final controls a person does not want to press again for the preview. */
+  readonly left = new Set<string>()
 
   constructor(private readonly run: RunState) {}
+
+  mayStartAgain(stepId: string): boolean {
+    const count = this.starts.get(stepId) ?? 0
+    this.starts.set(stepId, count + 1)
+    return count < LATE_STARTS
+  }
 
   /** Returns whether playing again can have another result. */
   async attempt(trouble: Trouble): Promise<boolean> {
@@ -495,22 +553,50 @@ class Repairs {
     const { studio, ledger, app } = run.context
     if (trouble.kind === 'other-control') {
       const step = ledger.plan.steps.find(({ id }) => id === stepId)!
-      const decision = decide(rank(step, await app.inventory(), ({ info }) => info))
-      if (decision.kind !== 'certain') return false
-      await retarget(run, stepId, decision.item)
+      const target = await findCorrected(step, app)
+      if (!target) return false
+      await retarget(run, stepId, target)
       return true
     }
     if (trouble.kind === 'hidden-balloon') return this.show(stepId)
+    if (trouble.kind === 'element' && trouble.target && (await this.renameFrames(stepId, trouble.target)))
+      return true
     const better =
       trouble.kind === 'look-alike'
         ? trouble.better
         : trouble.target && (await this.better(stepId, trouble.target))
     if (!better) return false
     this.selectors.get(stepId)?.add(better.selection.selector)
-    await studio.editSelector(order, better.selection.selector)
+    await studio.editSelection(order, { selector: better.selection.selector })
     const stored = await run.save()
     run.record(stepId).selection = stored.steps[order - 1]?.selection ?? null
     run.repaired(stepId, 'Its selector was replaced after the preview.')
+    return true
+  }
+
+  /**
+   * After the page has loaded again, a frame can have another name than the one Studio stored. Then no selector for the
+   * element helps. All steps in that frame have the same path, so they are put right together.
+   */
+  private async renameFrames(stepId: string, target: Target): Promise<boolean> {
+    const { run } = this
+    const { app, studio } = run.context
+    const { selection } = run.record(stepId)
+    if (!selection || this.renamed.has(stepId)) return false
+    if ((await app.lookUp(selection)).frames > 0) return false
+    const framePath = await app.frames.path(target.frame)
+    const key = selection.framePath.join('\n')
+    if (framePath.length !== selection.framePath.length || framePath.join('\n') === key) return false
+    const ids = run.captured.filter(id => run.record(id).selection?.framePath.join('\n') === key)
+    for (const id of ids) {
+      this.renamed.add(id)
+      await studio.editSelection(run.captured.indexOf(id) + 1, { framePath })
+    }
+    const stored = await run.save()
+    for (const id of ids) {
+      run.record(id).selection = stored.steps[run.captured.indexOf(id)]?.selection ?? null
+      run.repaired(id, 'The frame in its selector was replaced after the preview.')
+    }
     return true
   }
 
@@ -568,20 +654,29 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
     return ledger.plan !== plan
   }
   const first = run.captured[0]!
+  const repairCounts = (): number[] => run.captured.map(id => run.record(id).repairs.length)
   let interruptions = 0
+  let goal = Number.POSITIVE_INFINITY
   for (let round = 1; ; round++) {
-    listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})`)
+    const extent = goal + 1 < run.captured.length ? `, up to step ${goal + 1}` : ''
+    listener.phase(round === 1 ? 'Preview from a fresh start' : `Preview again (${round})${extent}`)
     let count = 0
     await run.attempt(first, 'The draft could not be opened again', async () => {
-      count = (await run.reopen()).steps.length
+      const stored = await run.reopen()
+      count = stored.steps.length
+      if (count === run.captured.length) await keepEntryRules(run, stored)
     })
     if (count !== run.captured.length)
       throw new AuthoringError(`The saved draft has ${count} steps, not ${run.captured.length}.`)
     let troubles: Trouble[] = []
     let problem: string | null
+    let isComplete = false
     try {
-      const preview = new Preview(run, repairs)
-      ;({ troubles, problem } = await run.timed('preview', `round ${round}`, () => preview.play()))
+      const preview = new Preview(run, repairs, goal)
+      goal = Number.POSITIVE_INFINITY
+      ;({ troubles, problem, isComplete } = await run.timed('preview', `round ${round}`, () =>
+        preview.play(),
+      ))
     } catch (error) {
       if (signal.aborted) throw new StoppedError()
       if (error instanceof HandedBack || error instanceof Interrupted) {
@@ -595,6 +690,7 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
       } else throw error
     }
     if (await isCorrected()) return 'corrected'
+    const before = repairCounts()
     let isRepaired = false
     for (const trouble of troubles) {
       try {
@@ -604,7 +700,11 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
         problem = firstLine(error)
       }
     }
-    if (isRepaired) continue
+    if (isRepaired) {
+      // The steps after the last repair have proved themselves. A person need not press their final buttons again.
+      if (isComplete) goal = repairCounts().findLastIndex((count, index) => count > before[index]!)
+      continue
+    }
     // What nothing helped against stays in the report. Only what the preview cannot get past is a question.
     const barrier = troubles.find(({ kind }) => kind === 'element' || kind === 'other-control')
     if (!barrier && !problem) return 'done'

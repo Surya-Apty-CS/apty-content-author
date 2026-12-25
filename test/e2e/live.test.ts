@@ -131,14 +131,14 @@ it.concurrent(
 it.concurrent(
   'changes what a person types, also in steps that are saved, and checks it again',
   () =>
-    withBench(openBench(apps, '/office'), async bench => {
+    withBench(openBench(apps, '/office', undefined, { losesMenu: true }), async bench => {
       const address = DraftStepSchema.parse(step({ id: 'n', label: 'Address', name: 'Open the address' }))
       const assistant = understanding({
         wording: { kind: 'wording', stepId: 's1', name: 'Begin a new office', text: 'Click New to begin.' },
         address: { kind: 'add-step', afterStepId: 's3', step: address },
         close: { kind: 'other-control', stepId: 's4', description: 'Save', section: null },
         country: { kind: 'remove-step', stepId: 's3' },
-        advance: { kind: 'trigger', stepId: 's1', trigger: 'CHANGE_ELEMENT' },
+        advance: { kind: 'setting', stepId: 's1', setting: 'advance', value: 'change' },
       })
       const answers: unknown[] = []
       const typed = new Set<string>()
@@ -217,6 +217,27 @@ it.concurrent(
       expect(result.records[0]).toMatchObject({ target: { label: 'Settings' } })
       // Without "New", the second step's screen never opens. That is for the person to see.
       expect(result.records[1]!.outcome).toBe('NEEDS YOU')
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'says so when something typed comes too late to be carried out',
+  () =>
+    withBench(openBench(apps, '/office'), async bench => {
+      const plan = office('Typed too late')
+      plan.steps[0]!.settings.entryRule = 'User is new'
+      let person: Person | null = null
+      const result = await bench.run(plan, {
+        assistant: understanding({ country: { kind: 'remove-step', stepId: 's3' } }),
+        onLive: (_, anyone) => (person = anyone),
+        onPhase: text => {
+          if (text === 'Adding the entry points') void person!.say('leave the country out')
+        },
+      })
+      expect(result.problem).toBeNull()
+      expect(draftOf('Typed too late').steps).toHaveLength(4)
+      expect(bench.told).toContain('"leave the country out" came too late for this run. Change it in Studio.')
     }),
   TIMEOUT,
 )

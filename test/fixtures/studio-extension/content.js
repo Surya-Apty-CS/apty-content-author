@@ -6,14 +6,21 @@
   let mode = null
   let once = false
   let armedAt = 0
+  let pickHold = 0
+  let heldUntil = 0
+  let isDeaf = false
   let dropped = false
 
-  // Where this frame sits: one selector per level, asked of the frames around it.
+  // Where this frame sits, asked of the frames around it: per level, the selector Studio stores and what it can match.
   const allFrames = root =>
     [...root.querySelectorAll('*')].flatMap(node => [
       ...(['iframe', 'frame'].includes(node.localName) ? [node] : []),
       ...(node.shadowRoot ? allFrames(node.shadowRoot) : []),
     ])
+  const attributesOf = frame => [...frame.attributes].map(({ name, value }) => [name, value])
+  /** Studio likes an ID, also one that the portal makes anew for every visit. */
+  const nameOf = ({ id, name, localName }) =>
+    id ? `${localName}[id="${id}"]` : name ? `[name="${name}"]` : localName
   const path = isTop
     ? Promise.resolve([])
     : new Promise(resolve => {
@@ -28,10 +35,29 @@
     const frame = allFrames(document).find(item => item.contentWindow === event.source)
     if (frame)
       event.source.postMessage(
-        { aptyPath: [...(await path), frame.name ? `[name="${frame.name}"]` : frame.localName] },
+        {
+          aptyPath: [
+            ...(await path),
+            { name: nameOf(frame), tag: frame.localName, attributes: attributesOf(frame) },
+          ],
+        },
         '*',
       )
   })
+
+  const isInPath = async names => {
+    const levels = await path
+    return (
+      levels.length === names.length &&
+      levels.every(({ tag, attributes }, level) => {
+        const twin = document.createElement(tag)
+        attributes
+          .filter(([name]) => name !== 'src')
+          .forEach(([name, value]) => twin.setAttribute(name, value))
+        return twin.matches(names[level])
+      })
+    )
+  }
 
   const poor = element => {
     if (element.id)
@@ -45,6 +71,22 @@
     return win
       ? ([...win.querySelectorAll('[id*="-status-td-"]')].map(cell => cell.textContent.trim())[0] ?? null)
       : null
+  }
+  const isFar = () => {
+    if (isTop || parent === top) return false
+    try {
+      return !top.document
+    } catch {
+      return true
+    }
+  }
+  /** The answer to a pick does not get to a frame within a frame from another address. */
+  const hold = () => {
+    if (!isFar()) return
+    heldUntil = Date.now() + pickHold
+    setTimeout(() => {
+      isDeaf = true
+    }, pickHold)
   }
   const pick = async event => {
     const start = event.composedPath()[0]
@@ -61,7 +103,7 @@
       element: {
         identificationType: 'ELEMENT_PICKER',
         pickedSelector: poor(element),
-        iframesPath: await path,
+        iframesPath: (await path).map(({ name }) => name),
         shadowRootSelectors,
         screenToken: token(element),
       },
@@ -81,8 +123,10 @@
           return
         }
         if (Date.now() - armedAt < 150) return
+        if (Date.now() < heldUntil || isDeaf) return
         once = false
         pick(event)
+        hold()
       },
       true,
     )
@@ -166,21 +210,47 @@
     }
     return found
   }
-  const show = async ({ step, workflow, last }) => {
+  /** When the parts in the frames have found each other. That begins with the first preview after a page has loaded. */
+  let readyAt = 0
+  /** The step that a frame has told the page around it about. */
+  let shownBelow = null
+  if (isTop)
+    addEventListener('message', ({ data }) => {
+      if (data?.aptyShown) shownBelow = data.aptyShown
+    })
+  const show = async ({ step, workflow, last, run, frameDelay }) => {
     hide()
+    readyAt ||= Date.now() + (isTop ? 0 : frameDelay)
     const isMessage = step.stepType === 'FLOATING'
-    if (JSON.stringify(await path) !== JSON.stringify(isMessage ? [] : step.element.iframesPath)) return
+    const names = isMessage ? [] : step.element.iframesPath
+    const isHere = await isInPath(names)
+    if (!isHere && !isTop) return
     let stopped = false
     stopWatching = () => {
       stopped = true
     }
-    const until = Date.now() + (step.optionalTimeOut ? step.optionalTimeOut * 1000 : 6000)
+    const until = Date.now() + (step.optionalTimeOut ? step.optionalTimeOut * 1000 : 4000)
+    if (!isHere) {
+      const about = `${run}/${step.order}`
+      while (!stopped && shownBelow !== about && Date.now() < until)
+        await new Promise(resolve => setTimeout(resolve, 100))
+      if (stopped || shownBelow === about) return
+      if (step.enableOptional) return send({ type: 'advance', order: step.order })
+      // Only the page itself is searched from now on, so this card stays whatever the frame does later.
+      balloon = document.createElement('apty-balloon')
+      balloon.style.cssText = 'position:fixed;right:20px;top:20px;width:60px;height:20px;background:#fdd'
+      balloon.attachShadow({ mode: 'open' }).innerHTML =
+        `<div data-qa="workflow-recovery[${workflow}]-step[${step.order}]"></div>`
+      document.documentElement.append(balloon)
+      return
+    }
     let element = null
     while (!isMessage && !stopped && !element && Date.now() < until) {
-      element = lookUp(step.element)
+      element = Date.now() < readyAt ? null : lookUp(step.element)
       if (!element) await new Promise(resolve => setTimeout(resolve, 100))
     }
-    if (stopped) return
+    if (stopped || (!element && !isTop)) return
+    if (!isTop) top.postMessage({ aptyShown: `${run}/${step.order}` }, '*')
     if (!element && step.enableOptional) return send({ type: 'advance', order: step.order })
     if (step.scrollToElement) element?.scrollIntoView({ block: 'nearest' })
     balloon = document.createElement('apty-balloon')
@@ -198,7 +268,7 @@
     balloon.attachShadow({ mode: 'open' }).innerHTML =
       element || isMessage
         ? `<div data-qa="studio-recording-${isMessage ? 'floating-' : ''}step-balloon"><p></p><button data-qa="studio-recording-step-balloon-${last ? 'done' : 'next'}-button">${last ? 'Done' : 'Next'}</button></div>`
-        : `<div data-qa="workflow-recovery[${workflow}]-step[${step.order}]"><button>Next</button></div>`
+        : `<div data-qa="workflow-recovery[${workflow}]-step[${step.order}]"></div>`
     document.documentElement.append(balloon)
     const advance = () => {
       stopWatching()
@@ -230,13 +300,16 @@
   }
 
   chrome.runtime.onMessage.addListener(message => {
+    pickHold = message.pickHold
     if (message.type === 'mode') {
+      if (mode !== message.mode) isDeaf = false
       mode = message.mode
       armedAt = Date.now()
       drawPill()
     }
     if (message.type === 'pick-once') {
       once = true
+      isDeaf = false
     }
     if (message.type === 'show') show(message)
     if (message.type === 'hide') hide()

@@ -30,8 +30,10 @@
   document.getElementById('regions').onclick = () => show('regions')
   window.saves = 0
 
+  // A search box above the list that has the same name as a field of the form.
+  const hasTwin = location.search === '?twin'
   const screens = {
-    list: `<h1>Offices</h1>
+    list: `<h1>Offices</h1>${hasTwin ? '<label>Find <input name="office-name"></label>' : ''}
       <button name="new">New</button>
       <button name="close">Close</button>`,
     form: `<h1>New office</h1>
@@ -40,7 +42,7 @@
         <button role="tab" aria-selected="false" id="address">Address</button>
       </div>
       <section id="page-general" aria-label="General">
-        <label>Office name <input name="office-name" required></label>
+        <label>Office name <input name="office-name" required${hasTwin ? ' data-testid="form-name"' : ''}></label>
         <label>Country code <input name="country" required></label>
       </section>
       <section id="page-address" aria-label="Address" hidden>

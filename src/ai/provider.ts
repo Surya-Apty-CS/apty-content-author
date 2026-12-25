@@ -23,7 +23,8 @@ export interface Answer<T> {
 export interface AiProvider {
   readonly id: string
   readonly model: string
-  ask<T>(question: Question<T>, signal: AbortSignal): Promise<Answer<T>>
+  /** `onText` gets the answer as far as it is written, from providers that send it while they write. */
+  ask<T>(question: Question<T>, signal: AbortSignal, onText?: (soFar: string) => void): Promise<Answer<T>>
   models(signal: AbortSignal): Promise<string[]>
 }
 
@@ -36,6 +37,13 @@ export interface ProviderOptions {
 
 /** The answer did not have the asked form. Worth one more try, unlike a refusal or a wrong key. */
 export class UnusableAnswer extends Error {}
+
+/** The connection was fine, but the answer ended in the middle. Worth asking again, too. */
+export class BrokenOff extends AuthoringError {
+  constructor(provider: string) {
+    super(`${provider} broke off in the middle of its answer.`, 'Try again in a few minutes.')
+  }
+}
 
 const DROPPED = new Set(['$schema', 'minLength', 'maxLength', 'minItems', 'maxItems'])
 
@@ -69,7 +77,8 @@ export function parseAnswer<T>(text: string | null | undefined, schema: z.ZodTyp
   return parsed.data
 }
 
-const explain = (status: number, provider: string): AuthoringError => {
+/** What a refusal means and what helps. Its own text stays out, because some providers repeat the request in it. */
+export function refused(status: number, provider: string): AuthoringError {
   if (status === 401 || status === 403) {
     return new AuthoringError(
       `${provider} did not accept the key.`,
@@ -77,10 +86,20 @@ const explain = (status: number, provider: string): AuthoringError => {
     )
   }
   if (status === 404)
-    return new AuthoringError(`${provider} does not know this model.`, 'Run "apty-author models".')
+    return new AuthoringError(`${provider} does not know this model.`, 'Run "npm run author -- models".')
   if (status === 429)
     return new AuthoringError(`${provider} is over its limit.`, 'Wait a while or raise the limit.')
-  return new AuthoringError(`${provider} answered with error ${status}.`)
+  if (status === 413)
+    return new AuthoringError(`This is too much at once for ${provider}.`, 'Give one task at a time.')
+  if (status >= 500)
+    return new AuthoringError(
+      `${provider} has a problem or is too busy (error ${status}).`,
+      'Try again in a few minutes.',
+    )
+  return new AuthoringError(
+    `${provider} refused the request (error ${status}).`,
+    'The account may have no credit left, or this model may not fit. Look at the account in the browser, or choose another model with "npm run author -- models".',
+  )
 }
 
 export class HttpError extends Error {
@@ -103,9 +122,11 @@ export interface Call {
 
 const RETRIED = new Set([408, 429, 500, 502, 503, 504, 529])
 
+const isTimeout = (error: unknown): boolean => error instanceof Error && error.name === 'TimeoutError'
+
 /** With the code of what went wrong, because a proxy, a certificate and a wrong name need different help. */
 export function unreachable(error: unknown, provider: string): AuthoringError {
-  if (error instanceof Error && error.name === 'TimeoutError')
+  if (isTimeout(error))
     return new AuthoringError(
       `${provider} took too long.`,
       'Raise "ai.timeoutSeconds", or give less at once.',
@@ -118,6 +139,12 @@ export function unreachable(error: unknown, provider: string): AuthoringError {
     'Behind a company proxy, set HTTPS_PROXY and NODE_USE_ENV_PROXY=1.',
   )
 }
+
+export const notFrom = (provider: string): AuthoringError =>
+  new AuthoringError(
+    `What came back is not from ${provider}.`,
+    'Something in between may have answered, such as a sign-in page of your network. Check "ai.baseUrl", too.',
+  )
 
 /** Provider error texts are not passed on: some repeat the request. */
 export async function callJson(call: Call): Promise<unknown> {
@@ -137,16 +164,14 @@ export async function callJson(call: Call): Promise<unknown> {
     } catch (error) {
       call.signal.throwIfAborted()
       response = null
-      if (attempt >= 2) throw unreachable(error, call.provider)
+      // What took too long once takes too long again, and somebody is waiting for it.
+      if (attempt >= 2 || isTimeout(error)) throw unreachable(error, call.provider)
     }
     if (response?.ok) {
       try {
         return JSON.parse(text)
       } catch {
-        throw new AuthoringError(
-          `What came back is not from ${call.provider}.`,
-          'Something in between may have answered, such as a sign-in page of your network. Check "ai.baseUrl", too.',
-        )
+        throw notFrom(call.provider)
       }
     }
     if (response && (!RETRIED.has(response.status) || attempt >= 2)) {
@@ -158,7 +183,7 @@ export async function callJson(call: Call): Promise<unknown> {
 }
 
 export const asAuthoringError = (error: unknown): unknown =>
-  error instanceof HttpError ? explain(error.status, error.provider) : error
+  error instanceof HttpError ? refused(error.status, error.provider) : error
 
 export function requireKey(key: string | null, provider: string): string {
   if (!key)

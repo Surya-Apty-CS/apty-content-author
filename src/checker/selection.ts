@@ -1,5 +1,7 @@
-import type { AppDriver, StoredLookup, Target } from '../app/driver.js'
+import type { AppDriver } from '../app/driver.js'
+import type { StoredLookup, Target } from '../app/screen.js'
 import type { CheckResult, SelectorProblem, StoredSelection } from '../core/types.js'
+import { isPassingFrame } from '../page/selectors.js'
 import { getProfile, type ProfileOverrides } from '../profiles/index.js'
 
 export interface SelectionReview {
@@ -94,6 +96,45 @@ export function reviewSelection(facts: SelectionFacts): SelectionReview {
   } else checks.push({ name: 'lasting', status: 'pass', detail: 'Nothing in it is known to change.' })
 
   return { checks, passed: checks.every(({ status }) => status !== 'fail') }
+}
+
+/** The path a step should have: what lasts in the stored one, and otherwise our own name for that frame. */
+export function lastingPath(
+  stored: readonly string[],
+  own: readonly string[],
+): { path: string[]; isPassing: boolean } {
+  if (stored.length !== own.length) return { path: [...own], isPassing: false }
+  const path = stored.map((name, level) => {
+    const better = own[level]!
+    return isPassingFrame(name) && !isPassingFrame(better) ? better : name
+  })
+  return { path, isPassing: path.some(isPassingFrame) }
+}
+
+/**
+ * Whether the frames around the element are still found when the page has loaded again. On the page it was captured
+ * on, a path always fits.
+ */
+export function reviewPath(
+  review: SelectionReview,
+  stored: readonly string[],
+  own: readonly string[],
+): SelectionReview {
+  const place = review.checks.find(({ name }) => name === 'right-place')
+  const { path, isPassing } = lastingPath(stored, own)
+  const isWrong = stored.length === own.length && path.some((name, level) => name !== stored[level])
+  if (place?.status !== 'pass' || (!isWrong && !isPassing)) return review
+  const text = 'A frame around it is named by something that changes between visits'
+  const checks = review.checks.map(check =>
+    check === place
+      ? {
+          name: place.name,
+          status: isWrong ? ('fail' as const) : ('caution' as const),
+          detail: isWrong ? `${text}.` : `${text}, and it has no better name.`,
+        }
+      : check,
+  )
+  return { checks, passed: review.passed && !isWrong }
 }
 
 const isBareTag = (selector: string): boolean => /^[a-z][\w-]*$/i.test(selector.trim())

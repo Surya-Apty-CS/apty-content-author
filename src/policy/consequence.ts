@@ -1,15 +1,15 @@
-import { normalise } from '../core/text.js'
-import type { Consequence, ElementInfo } from '../core/types.js'
+import { legible, normalise } from '../core/text.js'
+import { MAYBE_RECORD, type Consequence, type ElementInfo } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 
 /** Words on buttons that commit, send or destroy something, in the languages the applications ship in. */
 const FINAL_WORDS = [
-  'save submit delete remove approve reject post release send pay publish finalize finalise void archive purge confirm sign transmit',
-  'speichern sichern loschen entfernen genehmigen ablehnen buchen freigeben senden absenden bezahlen veroffentlichen bestatigen',
-  'enregistrer sauvegarder supprimer approuver rejeter valider envoyer payer publier confirmer comptabiliser',
-  'guardar grabar eliminar borrar aprobar rechazar contabilizar enviar pagar publicar confirmar',
+  'save submit delete remove approve reject post release send pay publish finalize finalise void archive purge confirm sign transmit authorize authorise resubmit unpost terminate',
+  'speichern sichern loschen entfernen genehmigen ablehnen buchen freigeben senden absenden bezahlen veroffentlichen bestatigen autorisieren',
+  'enregistrer sauvegarder supprimer approuver rejeter valider envoyer payer publier confirmer comptabiliser autoriser',
+  'guardar grabar eliminar borrar aprobar rechazar contabilizar enviar pagar publicar confirmar autorizar',
   'salvar gravar excluir aprovar rejeitar contabilizar',
-  'salva elimina approva rifiuta invia paga pubblica conferma registra',
+  'salva elimina approva rifiuta invia paga pubblica conferma registra autorizza',
   'opslaan verwijderen goedkeuren afwijzen boeken verzenden betalen bevestigen',
   'spara radera ta bort godkann skicka betala bekrafta gem slet godkend lagre slett godkjenn tallenna poista hyvaksy',
   'zapisz usun zatwierdz wyslij uloz smazat schvalit odeslat mentes torles kaydet sil onayla gonder',
@@ -24,7 +24,7 @@ const FINAL_WORDS = [
  * application and draws a list again in another, so a person says which it is.
  */
 const DOUBTFUL_WORDS = [
-  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create',
+  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create refund reverse',
   'ja anwenden ubernehmen annehmen aktualisieren ausfuhren abschliessen fertigstellen anlegen erstellen',
   'oui appliquer accepter actualiser executer terminer creer',
   'si aplicar aceptar actualizar ejecutar finalizar crear',
@@ -72,18 +72,26 @@ const FINAL_PHRASES = [
   'check out',
   'place order',
   'create order',
+  'cancel order',
+  'close order',
+  'create invoice',
   'sign off',
   'mark as paid',
   'post all',
   'run payroll',
 ]
 /** These phrases only open or tidy something. What is left of a label without them still counts. */
-const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to back|release notes?)/g
+const HARMLESS =
+  /\b(?:save as$|post codes?|remove filters?|clear filters?|send to back|release notes?|(?:(?:close|cancel) order(?: (?:details?|panel|window|dialog|view|form|list|search|entry))+(?: esc)?|create invoice(?: (?:reports?|templates?))+)$)\b/g
 
 const FINAL = new Set(FINAL_WORDS)
 const DOUBTFUL = new Set(DOUBTFUL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
-export const BORROWED: ReadonlySet<string> = new Set(['nearby text', 'column'])
+export const BORROWED: ReadonlySet<string> = new Set(['nearby text', MAYBE_RECORD, 'column'])
+/** Whether nothing but its picture tells one control from another. */
+export const isKnownByPicture = (
+  info: Pick<ElementInfo, 'label' | 'labelSource' | 'isRecordData'>,
+): boolean => !normalise(info.label) || BORROWED.has(info.labelSource) || info.isRecordData
 const NAMES_A_PLACE = new Set(['menu-item', 'tab', 'link'])
 
 export type Pressable = Pick<
@@ -91,8 +99,29 @@ export type Pressable = Pick<
   'label' | 'labelSource' | 'kind' | 'code' | 'inNavigation' | 'expanded'
 >
 
+/** Characters that show nothing can stand inside a word or between two, so a label with some is read in every way. */
+const readings = (label: string): string[] => [...new Set([label, legible(label), legible(label, ' ')])]
+
+/** Finds a final word or phrase with such characters, here all "\0", in it or around it. */
+const FINAL_BETWEEN = new RegExp(
+  `(?:^|[ \\0])(?:${[...FINAL_WORDS, ...FINAL_PHRASES]
+    .map(said => [...said].map(letter => (letter === ' ' ? '[ \\0]' : letter)).join('\\0?'))
+    .join('|')})(?:$|[ \\0])`,
+)
+
+/** Whether something final comes out when only some of these characters are taken for a space. */
+function hidesFinalWord(label: string): boolean {
+  const parts = legible(label, '\0').split('\0').map(normalise).filter(Boolean)
+  // With one of them, the readings are all there is.
+  return parts.length > 2 && FINAL_BETWEEN.test(parts.join('\0'))
+}
+
 export const isFinalWord = (label: string): boolean =>
-  FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
+  readings(label).some(said => FINAL.has(normalise(said)) || FINAL_WORDS_CJK.includes(said.trim()))
+
+/** "std-file.save" also speaks for "std-file.save.all" and "std-file.save_and_close". */
+const isFinalCode = (code: string, { finalCodes }: AppProfile): boolean =>
+  finalCodes.some(final => code === final || code.startsWith(`${final}.`) || code.startsWith(`${final}_`))
 
 /** The one final control a person can allow to be pressed, once per run. */
 export function isPlainSave(
@@ -104,22 +133,40 @@ export function isPlainSave(
   if (info.kind !== 'button' || BORROWED.has(info.labelSource) || !SAVE_WORDS.has(normalise(info.label)))
     return false
   const code = info.code?.toLowerCase() ?? ''
-  const isKnown = profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))
-  return !isKnown || SAVE_CODE.test(code)
+  return !isFinalCode(code, profile) || SAVE_CODE.test(code)
 }
 
 const SEVERITY: Record<Consequence, number> = { none: 0, unclear: 1, final: 2 }
 export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] > SEVERITY[b]
 
 /** What pressing something would do, as far as its label and code tell. */
-export function consequenceOf(info: Pressable, profile: AppProfile): Consequence {
+export const consequenceOf = (info: Pressable, profile: AppProfile): Consequence =>
+  readings(info.label)
+    .map(label => consequenceOfReading({ ...info, label }, profile))
+    .reduce(
+      (one, other) => (isWorse(other, one) ? other : one),
+      hidesFinalWord(info.label) ? 'unclear' : 'none',
+    )
+
+function consequenceOfReading(info: Pressable, profile: AppProfile): Consequence {
   const code = info.code?.toLowerCase() ?? ''
-  if (code && profile.finalCodes.some(final => code === final || code.startsWith(`${final}.`))) return 'final'
+  if (isFinalCode(code, profile)) return 'final'
   if (FINAL_WORDS_CJK.some(word => info.label.includes(word))) return 'final'
+  // A sign such as "✓" is no name either.
+  const isNameless =
+    ['button', 'link'].includes(info.kind) && (!normalise(info.label) || BORROWED.has(info.labelSource))
+  if (isNameless && !code) return 'unclear'
+  const said = saidBy(info)
+  // A code that is not known, but says "save", "apply" or something in several words, such as "order.check_in", is no
+  // better than none. It never makes anything harmless.
+  const isTelling =
+    /\..*_/.test(code) || code.split(/[._-]/).some(word => FINAL.has(word) || DOUBTFUL.has(word))
+  return isNameless && isTelling && said === 'none' ? 'unclear' : said
+}
+
+/** What the label alone says. */
+function saidBy(info: Pressable): Consequence {
   const label = normalise(info.label)
-  if (['button', 'link'].includes(info.kind) && !code && (!label || BORROWED.has(info.labelSource))) {
-    return 'unclear'
-  }
   const rest = label.replace(HARMLESS, ' ')
   const says =
     FINAL_PHRASES.some(phrase => rest.includes(phrase)) || rest.split(' ').some(word => FINAL.has(word))

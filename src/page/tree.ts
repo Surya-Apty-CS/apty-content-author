@@ -135,6 +135,15 @@ export const isRendered = (element: Element): boolean =>
       } as CheckVisibilityOptions)
     : element.getClientRects().length > 0
 
+/** Whether the words in an element are seen. A box with `display: contents` is not drawn itself, but they are. */
+export function isSeen(element: Element): boolean {
+  if (isRendered(element)) return true
+  const { display, visibility } = getComputedStyle(element)
+  const outer = display === 'contents' && visibility === 'visible' ? parentOf(element) : null
+  if (!outer || getComputedStyle(outer).contentVisibility === 'hidden') return false
+  return (element.localName === 'summary' || !outer.matches('details:not([open])')) && isSeen(outer)
+}
+
 const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]'
 
 export interface TextOptions {
@@ -155,7 +164,7 @@ export function visibleText(element: Element, { skip, limit = 400 }: TextOptions
     }
     if (!(node instanceof Element)) return
     if (NOT_CONTENT.has(node.tagName) || node.matches(FIELD) || (node !== element && skip?.(node))) return
-    if (node !== element && !isRendered(node) && node.localName !== 'slot') return
+    if (node !== element && !isSeen(node) && node.localName !== 'slot') return
     parts.push(' ')
     const shadow = shadowOf(node)
     if (shadow) shadow.childNodes.forEach(read)
@@ -167,4 +176,42 @@ export function visibleText(element: Element, { skip, limit = 400 }: TextOptions
   }
   read(element)
   return parts.join('').replace(/\s+/g, ' ').trim().slice(0, limit)
+}
+
+export const holderOf = (text: Text): Element =>
+  text.assignedSlot ?? text.parentElement ?? (text.getRootNode() as ShadowRoot).host
+
+/** Texts for screen readers stand in a box of one pixel. */
+function isSqueezed(element: Element): boolean {
+  const { width, height } = element.getBoundingClientRect()
+  if (width > 1 && height > 1) return false
+  const { display, overflow } = getComputedStyle(element)
+  return display !== 'contents' && overflow !== 'visible'
+}
+
+/** What is drawn in an element: in its shadow root, or put into it as a slot. */
+export function drawnIn(element: Element): Node[] {
+  const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : []
+  return assigned.length > 0 ? assigned : [...(shadowOf(element) ?? element).childNodes]
+}
+
+/** The pieces of text that are seen in an element, from first to last. */
+export function* textsIn(element: Element): Generator<Text> {
+  if (NOT_CONTENT.has(element.tagName) || element.matches(FIELD)) return
+  if (element.localName !== 'slot' && (!isSeen(element) || isSqueezed(element))) return
+  for (const node of drawnIn(element)) {
+    if (node instanceof Text) yield node
+    else if (node instanceof Element) yield* textsIn(node)
+  }
+}
+
+/** What is at this point of the window, inside every component around it. */
+export function deepestAt(x: number, y: number): Element | null {
+  let found = document.elementFromPoint(x, y)
+  for (;;) {
+    const shadow = found ? shadowOf(found) : null
+    const inner: Element | null = shadow ? shadow.elementFromPoint(x, y) : null
+    if (!inner || inner === found) return found
+    found = inner
+  }
 }

@@ -28,13 +28,15 @@ const switchAccount = async (studio: Page, account: string) => {
   await studio.getByRole('option', { name: account }).click()
   await studio.getByRole('dialog').getByRole('button', { name: 'Switch' }).click()
 }
-const waitsForAccount = (bench: Bench) =>
-  expect.poll(() => bench.told.filter(text => text.includes('does not list')).length, { timeout: 20_000 })
+const asked = ({ questions }: Bench) => questions.filter(({ title }) => title.includes('does not list'))
+const waitsForAccount = (bench: Bench) => expect.poll(() => asked(bench).length, { timeout: 20_000 })
+/** Whoever switches the account in Studio has no need to answer. */
+const noAnswer = () => new Promise<never>(() => undefined)
 
 it.concurrent(
   'waits while a person switches Studio to the account that has the application',
   async () => {
-    const bench = await openBench(apps, '/office', () => 'stop', { accounts: ACCOUNTS })
+    const bench = await openBench(apps, '/office', noAnswer, { accounts: ACCOUNTS })
     try {
       const running = bench.run(plan('Other account'))
       await waitsForAccount(bench).toBe(1)
@@ -43,7 +45,7 @@ it.concurrent(
       expect(result).toMatchObject({ problem: null, status: 'finished' })
       expect(result.records.map(({ outcome }) => outcome)).not.toContain('NEEDS YOU')
       // It has not looked again on its own, which would have got in the way of the person.
-      expect(bench.told.filter(text => text.includes('does not list'))).toHaveLength(1)
+      expect(asked(bench)).toHaveLength(1)
     } finally {
       await bench.close()
     }
@@ -55,10 +57,11 @@ it.concurrent(
   'says so again when the application is not in that account either, though its first one has the same name',
   async () => {
     const accounts = [ACCOUNTS[0], ACCOUNTS[0], ACCOUNTS[1]]
-    const bench = await openBench(apps, '/office', () => 'stop', { accounts })
+    const bench = await openBench(apps, '/office', noAnswer, { accounts })
     try {
       const running = bench.run(plan('Third account'))
       await waitsForAccount(bench).toBe(1)
+      expect(asked(bench)[0]!.options.map(({ label }) => label)).toEqual(['Other application', 'Stop here'])
       const studio = await studioOf(bench)
       await switchAccount(studio, 'Account 2')
       await waitsForAccount(bench).toBe(2)
@@ -72,9 +75,36 @@ it.concurrent(
 )
 
 it.concurrent(
+  'takes the application a person chooses from the list, and uses it from then on',
+  async () => {
+    const names: string[] = []
+    const bench = await openBench(
+      apps,
+      '/office',
+      ({ title, options }) => {
+        names.push(title)
+        return options.find(({ label }) => label === 'Test application')!.id
+      },
+      { accounts: [ACCOUNTS[1]] },
+      {},
+      { application: '' },
+    )
+    try {
+      expect(await bench.run(plan('Chosen'))).toMatchObject({ problem: null, status: 'finished' })
+      expect(names).toEqual(['Which application in Studio is it?'])
+      // The settings of this bench are in no file, so the person hears how to keep it.
+      expect(bench.told.join()).toContain('put "Test application" into "studio.application"')
+    } finally {
+      await bench.close()
+    }
+  },
+  90_000,
+)
+
+it.concurrent(
   'takes the right tab when the application is the first of its account',
   async () => {
-    const bench = await openBench(apps, '/office', () => 'stop', {
+    const bench = await openBench(apps, '/office', noAnswer, {
       accounts: [ACCOUNTS[0], ['Test application']],
     })
     try {

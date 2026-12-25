@@ -1,11 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
 import { SPEEDS } from './live.js'
-import { KINDS } from './plan.js'
 import { isKnownProfile, type ProfileOverrides } from '../profiles/index.js'
 import { StyleSchema } from './settings.js'
-import { AuthoringError } from './types.js'
+import { AuthoringError, KINDS } from './types.js'
 
 /** Without encryption, anybody on the way could read the procedure and the key. */
 const isSafeUrl = (url: string): boolean => {
@@ -13,12 +12,15 @@ const isSafeUrl = (url: string): boolean => {
   return protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
 }
 
+/** What the name of an environment variable looks like, and no key does. */
+export const VARIABLE = /^[A-Z][A-Z0-9_]*$/
+
 const AiSchema = z.strictObject({
   provider: z.enum(['anthropic', 'openai', 'groq', 'ollama', 'gemini']),
   model: z.string().min(1),
   apiKeyEnv: z
     .string()
-    .regex(/^[A-Z][A-Z0-9_]*$/, 'This is the NAME of an environment variable, never the key itself.')
+    .regex(VARIABLE, 'This is the NAME of an environment variable, never the key itself.')
     .nullable()
     .default(null),
   baseUrl: z
@@ -82,13 +84,13 @@ const ConfigSchema = z.strictObject({
   studio: z.strictObject({
     /** Folder of the unpacked Studio 5.x extension. */
     extensionPath: z.string().nullable().default(null),
-    /** The application's name exactly as Studio's list shows it. */
-    application: z.string().min(1),
+    /** The application's name exactly as Studio's list shows it. As long as it is empty, a person is asked. */
+    application: z.string().default(''),
   }),
   application: z.strictObject({
     startUrl: z.url(),
-    /** Hosts the run may stay on. `*.example.com` covers every host below example.com. */
-    allowedHosts: z.array(z.string().min(1)).min(1),
+    /** Hosts the run may stay on, besides the one it starts at. `*.example.com` covers every host below example.com. */
+    allowedHosts: z.array(z.string().min(1)).default([]),
     profile: z
       .string()
       .refine(isKnownProfile, 'There is no application profile with this name.')
@@ -121,13 +123,21 @@ const ConfigSchema = z.strictObject({
       studioSeconds: z.number().positive().default(60),
       saveSeconds: z.number().positive().default(90),
       previewSeconds: z.number().positive().default(25),
+      /** How long Studio can take no other pick in a frame within a frame, because it misses its own answer. */
+      pickHoldSeconds: z.number().positive().default(10.4),
     })
     .prefault({}),
   profiles: z.record(z.string(), ProfileSchema).default({}),
   runsDir: z.string().default('runs'),
+  /** The rules a person writes for every step, one per line. */
+  rulesFile: z.string().default('author.rules.txt'),
 })
 
-export type Config = Omit<z.infer<typeof ConfigSchema>, 'profiles'> & { profiles: ProfileOverrides }
+export type Config = Omit<z.infer<typeof ConfigSchema>, 'profiles'> & {
+  profiles: ProfileOverrides
+  /** Where the settings came from, so that what a person decides during a run can be kept there. */
+  file: string | null
+}
 
 export function parseConfig(value: unknown, folder: string): Config {
   const parsed = ConfigSchema.safeParse(value)
@@ -141,10 +151,17 @@ export function parseConfig(value: unknown, folder: string): Config {
       throw new AuthoringError(`The settings change a profile that does not exist: ${id}`)
   }
   const at = (path: string) => resolve(folder, path)
+  const { startUrl, allowedHosts } = config.application
   return {
     ...config,
+    file: null,
+    application: {
+      ...config.application,
+      allowedHosts: [...new Set([new URL(startUrl).host, ...allowedHosts])],
+    },
     profiles: config.profiles as ProfileOverrides,
     runsDir: at(config.runsDir),
+    rulesFile: at(config.rulesFile),
     browser: { ...config.browser, profileDir: at(config.browser.profileDir) },
     studio: {
       ...config.studio,
@@ -155,9 +172,45 @@ export function parseConfig(value: unknown, folder: string): Config {
 
 export function loadConfig(path: string): Config {
   if (!existsSync(path)) {
-    throw new AuthoringError(`There is no settings file at ${path}.`, 'Run "apty-author init" to make one.')
+    throw new AuthoringError(
+      `There is no settings file at ${path}.`,
+      'Run "npm run author -- init" to make one.',
+    )
   }
-  return parseConfig(readJson(path), dirname(resolve(path)))
+  const file = resolve(path)
+  return { ...parseConfig(readJson(file), dirname(file)), file }
+}
+
+/** Writes one change into the settings file and leaves the rest of it as it is. Returns whether it could. */
+function keep(
+  file: string | null,
+  change: (settings: Record<string, Record<string, unknown>>) => void,
+): boolean {
+  if (!file) return false
+  try {
+    const settings = readJson(file) as Record<string, Record<string, unknown>>
+    change(settings)
+    writeFileSync(`${file}.new`, `${JSON.stringify(settings, null, 2)}\n`)
+    renameSync(`${file}.new`, file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** A person said that this host belongs to the application. It counts from now on, and in later runs if it can be kept. */
+export function allowHost(config: Config, host: string): boolean {
+  config.application.allowedHosts.push(host)
+  return keep(config.file, ({ application }) => {
+    const listed = application?.allowedHosts
+    application!.allowedHosts = [...new Set([...(Array.isArray(listed) ? (listed as unknown[]) : []), host])]
+  })
+}
+
+/** A person chose the application from Studio's own list. */
+export function chooseApplication(config: Config, name: string): boolean {
+  config.studio.application = name
+  return keep(config.file, ({ studio }) => void (studio!.application = name))
 }
 
 export function readJson(path: string): unknown {

@@ -1,40 +1,8 @@
 import { z } from 'zod'
+import { HouseRulesSchema } from './rules.js'
 import { settingProblems, SettingsSchema } from './settings.js'
 import { normalise, squash } from './text.js'
-import type { ActionKind, ElementKind } from './types.js'
-
-const ACTIONS = [
-  'click',
-  'type',
-  'select',
-  'check',
-  'uncheck',
-  'date',
-  'lookup',
-  'press-enter',
-  'hover',
-  'right-click',
-  'message',
-] as const satisfies readonly ActionKind[]
-
-export const KINDS = [
-  'button',
-  'link',
-  'menu-item',
-  'tab',
-  'text',
-  'lookup',
-  'date',
-  'select',
-  'combobox',
-  'checkbox',
-  'radio',
-  'option',
-  'row',
-  'cell',
-  'filter',
-  'other',
-] as const satisfies readonly ElementKind[]
+import { ACTIONS, AuthoringError, KINDS, type ActionKind } from './types.js'
 
 export const MAX_STEP_NAME = 80
 export const MAX_BALLOON_TEXT = 300
@@ -82,9 +50,11 @@ export const PlanStepSchema = DraftStepSchema.extend({
   origin: z.enum(ORIGINS).default('procedure'),
   /** For a step found on the screen: what made it necessary. */
   reason: z.string().nullable().default(null),
-  /** A sample value the AI suggests. It is not used until a person makes it the sample value. */
+  /** A made-up sample value the AI suggests for a field the text gives no value for. */
   proposedData: z.string().nullable().default(null),
   settings: SettingsSchema.prefault({}),
+  /** The settings that were made for this one step. The rules for all steps leave them alone. */
+  own: z.array(z.string()).default([]),
   branch: BranchSchema.nullable().default(null),
 })
 export type PlanStep = z.infer<typeof PlanStepSchema>
@@ -92,10 +62,16 @@ export type PlanStep = z.infer<typeof PlanStepSchema>
 export const PlanSchema = z.object({
   workflowName: z.string().min(1).max(255),
   steps: z.array(PlanStepSchema).min(1),
-  /** Things the procedure leaves open. The plan cannot be approved while any is unanswered. */
+  /** Things the procedure leaves open. The plan is not ready while any is unanswered. */
   questions: z.array(z.string()),
+  /** What was open and was settled without asking. It holds nothing up, and it is in the report. */
+  open: z.array(z.string()).optional(),
+  /** What was made into steps so far, while the text is still being read. Some may be taken out again since. */
+  read: z.array(PlanStepSchema.pick({ action: true, source: true })).optional(),
   /** What the plan was made from: a written procedure, or a wish in a sentence or two. */
   basis: z.enum(['procedure', 'wish']).optional(),
+  /** The person's rules for every step, as they were understood when the plan was made. */
+  rules: HouseRulesSchema.optional(),
 })
 export type Plan = z.infer<typeof PlanSchema>
 
@@ -103,7 +79,8 @@ export interface PlanProblem {
   stepId: string | null
   problem: string
   blocking: boolean
-  /** The line of the procedure that needs a branch. */
+  /** What a line of the procedure lacks, and the line itself. */
+  lacks?: 'branch' | 'step'
   line?: string
 }
 
@@ -111,11 +88,25 @@ export interface PlanProblem {
 export const isDrawn = ({ action }: Pick<PlanStep, 'action'>): boolean =>
   action === 'message' || action === 'branch'
 
+/** Whether the sample value is one the AI made up. The application may well refuse it. */
+export const isMadeUp = ({ sampleData, proposedData }: PlanStep): boolean =>
+  sampleData !== null && sampleData === proposedData
+
 export const NEEDS_DATA: ReadonlySet<ActionKind> = new Set(['type', 'select', 'date', 'lookup'])
-const BRANCH = /^\s*(?:[-*•\d.)]+\s*)?(?:if|when|unless|otherwise|in case|depending on|else)\b/i
+const BRANCH = /^[-*•\d.)|\s]*(?:if|when|unless|otherwise|in case|depending on|else)\b/i
 const OPTIONAL_ONLY = /\b(?:optional(?:ly)?|if (?:needed|required|applicable|necessary))\b/i
+const NUMBER = /^(?:step\s*\d+[\s:.)–-]*|\p{L}+\s*\d+\s*[:.)–-]+\s+|[\d.()|*•–-]+\s+)/iu
 const NOT_A_STEP =
-  /^(?:note|tip|warning|caution|purpose|scope|prerequisite|procedure|steps?|result|overview)\b/i
+  /^#|^(?:note|tip|warning|caution|purpose|scope|prerequisite|procedure|steps?|result|overview)\b/i
+/** What the columns of a table with steps are called. */
+const COLUMN =
+  /^(?:#|no|nr|number|steps?|step (?:no|number|name)|screens?|pages?|menu(?: path)?|path|actions?|tasks?|activity|descriptions?|details?|instructions?|fields?(?: name)?|controls?|elements?|types?|values?|(?:sample |test |example )?(?:data|values?)|expected results?|results?|notes?|comments?|remarks?)?$/i
+
+/** The first row of a table, which names its columns. */
+function isHeader(line: string): boolean {
+  const cells = line.split('|').map(cell => cell.trim())
+  return cells.length > 1 && cells.every(cell => COLUMN.test(cell.replace(/[.:]$/, '')))
+}
 
 /** What is wrong with where a step says it comes from, or null. */
 function originProblem({ origin, source, reason }: PlanStep, wanted: string): string | null {
@@ -154,8 +145,12 @@ function procedureLines(procedure: string): string[] {
 /** What code can check about a plan without looking at the application. */
 export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
   const problems: PlanProblem[] = []
-  const add = (stepId: string | null, problem: string, blocking: boolean, line?: string) =>
-    problems.push({ stepId, problem, blocking, ...(line ? { line } : {}) })
+  const add = (
+    stepId: string | null,
+    problem: string,
+    blocking: boolean,
+    about: Pick<PlanProblem, 'lacks' | 'line'> = {},
+  ) => problems.push({ stepId, problem, blocking, ...about })
   const wanted = normalise(procedure)
 
   for (const question of plan.questions) add(null, question, true)
@@ -216,26 +211,43 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
   const branches = plan.steps
     .filter(({ action }) => action === 'branch')
     .map(({ source }) => normalise(source))
-  for (const line of procedureLines(procedure)) {
+  const optional = plan.steps.filter(step => step.optional).map(({ source }) => normalise(source))
+  const lines = procedureLines(procedure)
+  // A long line of a PDF ends in the middle of what a step quotes.
+  const broken = covered.filter(source => !lines.some(line => normalise(line).includes(source)))
+  for (const line of lines) {
+    const bare = line.replace(NUMBER, '')
     const text = normalise(line)
-    if (BRANCH.test(line) && !OPTIONAL_ONLY.test(line)) {
-      if (!branches.some(source => source && (text.includes(source) || source.includes(text))))
+    const words = normalise(bare)
+    const isIn = (sources: readonly string[]) =>
+      sources.some(source => source && (text.includes(source) || source.includes(text)))
+    if (BRANCH.test(bare) && !OPTIONAL_ONLY.test(line)) {
+      // Whoever does not need an optional step goes on without it, which is what such a line says.
+      if (!isIn(branches) && !isIn(optional))
         add(
           null,
-          `The procedure branches: "${line}". Add a branch with a rule from Studio, or choose one path and take the line out.`,
-          true,
-          line,
+          `The procedure branches: "${line}". The workflow goes straight on, unless you add a branch with a rule from Studio.`,
+          false,
+          { lacks: 'branch', line },
         )
       continue
     }
-    if (
-      !NOT_A_STEP.test(line) &&
-      !covered.some(source => source && (text.includes(source) || source.includes(text)))
-    ) {
-      add(null, `No step covers this line: "${line}"`, false)
+    const isNote = NOT_A_STEP.test(line) && !/^step\s*\d/i.test(line)
+    const isPart = words.includes(' ') && broken.some(source => source.startsWith(words))
+    if (bare && !isNote && !isHeader(line) && !isIn(covered) && !isPart) {
+      add(null, `No step covers this line: "${line}"`, false, { lacks: 'step', line })
     }
   }
   return problems
+}
+
+/** The last gate before a plan is carried out, for all of it and for every part that is read later. */
+export function assertReady(plan: Plan, procedure: string): void {
+  const blocking = reviewPlan(plan, procedure).filter(problem => problem.blocking)
+  if (blocking.length > 0)
+    throw new AuthoringError(
+      `The plan is not ready:\n${blocking.map(({ problem }) => `  ${problem}`).join('\n')}`,
+    )
 }
 
 export const sampleValues = (plan: Plan): string[] =>

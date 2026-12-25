@@ -10,7 +10,10 @@ export const info = (changes: Partial<ElementInfo> = {}): ElementInfo => ({
   kind: 'button',
   label: 'New',
   labelSource: 'text',
+  beside: '',
+  besideIsWithheld: false,
   section: '',
+  sectionForAi: '',
   menuPath: [],
   code: null,
   rendered: true,
@@ -50,6 +53,7 @@ export const planStep = ({ settings, ...changes }: Changes = {}): PlanStep => ({
   reason: null,
   proposedData: null,
   branch: null,
+  own: [],
   ...changes,
   settings: { ...STUDIO_DEFAULTS, ...settings },
 })

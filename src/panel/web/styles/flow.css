@@ -1,0 +1,305 @@
+/* A workflow from start to end, as Studio draws it. */
+.flow {
+  --rail: light-dark(#bdbdbd, #757575);
+}
+.flow-end {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-weight: 500;
+  font-size: 12px;
+}
+.flow-end > span {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--small);
+}
+.flow-end.start > span {
+  background: var(--info-ground);
+  color: var(--info);
+}
+.flow-end.end > span {
+  background: var(--good-ground);
+  color: var(--good);
+}
+
+.plan-flow {
+  display: grid;
+  justify-items: center;
+}
+.plan-flow .flow-end {
+  position: relative;
+  padding: 10px 16px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--small);
+  background: var(--surface);
+}
+.plan-flow ol {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+}
+.plan-flow ol::before {
+  content: '';
+  width: 1px;
+  height: 24px;
+  background: var(--rail);
+}
+.plan-flow li {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+}
+.between {
+  display: grid;
+  grid-auto-flow: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 56px;
+  background: linear-gradient(var(--rail), var(--rail)) center / 1px 100% no-repeat;
+}
+.between .icon-button {
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--primary);
+  background: var(--surface);
+  color: var(--primary);
+}
+.between .icon-button:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.between .icon-button .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+.between .button {
+  min-height: 34px;
+  padding: 4px 14px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.between .button:hover {
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+.step-card {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 460px);
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.step-card:hover {
+  border-color: var(--text-2);
+}
+.step-card.warn {
+  border-color: var(--warn);
+}
+.step-card.bad {
+  border-color: var(--bad);
+}
+.step-card[aria-pressed='true'] {
+  border-color: var(--primary);
+  box-shadow:
+    0 0 0 1px var(--primary),
+    var(--shadow-2);
+}
+.step-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 7px;
+  border-radius: 12px;
+  background: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.16));
+  color: var(--text);
+  font-weight: 500;
+}
+.pill .icon {
+  width: 16px;
+  height: 16px;
+}
+.step-card .control {
+  color: var(--text);
+}
+.step-card .value {
+  padding-left: 10px;
+  border-left: 1px solid var(--line-strong);
+}
+.step-name {
+  font: 500 16px/1.35 var(--head);
+  letter-spacing: -0.2px;
+}
+.step-text {
+  color: var(--text-2);
+}
+.traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.traits span {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: light-dark(rgb(78 4 160 / 0.08), rgb(208 179 255 / 0.16));
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 12px;
+}
+.step-problem {
+  display: flex;
+  gap: 8px;
+  font-weight: 500;
+  font-size: 13px;
+}
+.step-problem .icon {
+  width: 18px;
+  height: 18px;
+}
+.warn .step-problem {
+  color: var(--warn-text);
+}
+.bad .step-problem {
+  color: var(--bad);
+}
+
+/* Beside the application, and at the end: the same flow, as a narrow rail. */
+.run-flow {
+  --mark: 28px;
+}
+.run-flow .flow-end {
+  grid-template-columns: var(--mark) 1fr;
+  align-items: center;
+  justify-items: start;
+  gap: 12px;
+  color: var(--text-2);
+}
+.run-flow .flow-end > span {
+  width: var(--mark);
+  height: var(--mark);
+}
+.run-flow .flow-end .icon {
+  width: 18px;
+  height: 18px;
+}
+.step-row {
+  display: grid;
+  grid-template-columns: var(--mark) minmax(0, 1fr);
+  gap: 12px;
+  position: relative;
+  padding: 10px 0;
+}
+.step-row::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(var(--mark) / 2);
+  width: 1px;
+  background: var(--rail);
+}
+.step-row > .marker {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: var(--mark);
+  height: var(--mark);
+  border: 1px solid var(--rail);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-2);
+  font-weight: 500;
+  font-size: 13px;
+}
+.step-row > .marker .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
+}
+.step-row.done > .marker {
+  border-color: var(--good);
+  background: var(--good);
+  color: light-dark(#fff, rgb(0 0 0 / 0.87));
+}
+.step-row.open > .marker {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fff;
+}
+.step-row.current > .marker {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 0 0 4px var(--primary-tint);
+}
+.step-row-body {
+  display: grid;
+  gap: 2px;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+.step-row .step-name {
+  font-size: 14px;
+}
+.step-row.waiting .step-name {
+  color: var(--text-2);
+}
+.step-state {
+  color: var(--text-2);
+  font-weight: 500;
+  font-size: 12px;
+}
+.done .step-state {
+  color: var(--good);
+}
+.open .step-state,
+.failed {
+  color: var(--bad);
+}
+.current .step-state {
+  color: var(--primary-text);
+}
+.step-row details {
+  margin-top: 4px;
+}
+.step-row summary {
+  font-size: 12px;
+}
+.checks {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.checks li {
+  display: flex;
+  gap: 8px;
+}
+.checks .icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--text-2);
+}
+.checks .pass .icon {
+  color: var(--good);
+}
+.checks .caution .icon {
+  color: var(--warn);
+}
+.checks .fail .icon {
+  color: var(--bad);
+}

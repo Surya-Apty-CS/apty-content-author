@@ -13,6 +13,7 @@ import type { LiveEvent, Speed } from '../../src/core/live.js'
 import { Conversation } from '../../src/orchestrator/corrections.js'
 import type { HumanAnswer, HumanQuestion } from '../../src/orchestrator/human.js'
 import { StoppedError } from '../../src/core/types.js'
+import { Reading } from '../../src/orchestrator/reading.js'
 import { runPlan, type RunResult } from '../../src/orchestrator/run.js'
 import type { Page } from 'playwright'
 import type { FixtureApps } from '../fixtures/apps/server.js'
@@ -36,6 +37,7 @@ export const step = ({ settings, ...changes }: Changes & Pick<PlanStep, 'id' | '
   reason: null,
   proposedData: null,
   branch: null,
+  own: [],
   ...changes,
   settings: { ...STUDIO_DEFAULTS, ...settings },
 })
@@ -44,11 +46,14 @@ interface RunExtras {
   resume?: string
   assistant?: Assistant
   signal?: AbortSignal
-  onPhase?: (text: string) => void
+  onPhase?: (text: string, person: Person) => void
   /** Called for everything the run tells, with the means a person has to step in. */
   onLive?: (event: LiveEvent, person: Person) => void
   speed?: Speed
   procedure?: string
+  /** Gives the steps bit by bit, as an AI does that is still reading. The plan is then only the text's source. */
+  read?: (onPart: (plan: Plan) => void) => Promise<Plan>
+  checksSteps?: boolean
 }
 
 export interface Person {
@@ -74,8 +79,9 @@ export async function openBench(
     question: HumanQuestion,
     session: Session,
   ) => string | HumanAnswer | Promise<string | HumanAnswer> = () => 'stop',
-  extensionConfig: Record<string, unknown> = {},
+  { pickHold = 4_000, ...extensionConfig }: Record<string, unknown> & { pickHold?: number } = {},
   application: Record<string, unknown> = {},
+  studio: Record<string, unknown> = {},
 ): Promise<Bench> {
   const folder = mkdtempSync(join(tmpdir(), 'author-'))
   const extension = join(folder, 'studio')
@@ -83,12 +89,12 @@ export async function openBench(
   const url = `${apps.outer}${path}`
   writeFileSync(
     join(extension, 'config.json'),
-    JSON.stringify({ api: apps.inner, url, application: 'Test application', ...extensionConfig }),
+    JSON.stringify({ api: apps.inner, url, application: 'Test application', pickHold, ...extensionConfig }),
   )
   const config = parseConfig(
     {
       ai: { provider: 'ollama', model: 'none' },
-      studio: { application: 'Test application', extensionPath: extension },
+      studio: { application: 'Test application', extensionPath: extension, ...studio },
       application: {
         startUrl: url,
         allowedHosts: [new URL(apps.outer).host, new URL(apps.inner).host],
@@ -103,6 +109,7 @@ export async function openBench(
         saveSeconds: 15,
         previewSeconds: 8,
         quietMilliseconds: 200,
+        pickHoldSeconds: (pickHold + 400) / 1000,
       },
     },
     folder,
@@ -119,7 +126,8 @@ export async function openBench(
     questions,
     events,
     told,
-    async run(plan, { resume, assistant, onPhase, onLive, speed = 'fast', procedure, signal } = {}) {
+    async run(plan, extras = {}) {
+      const { resume, assistant, onPhase, onLive, speed = 'fast', procedure, signal, read } = extras
       const text = procedure ?? plan.steps.map(({ source }) => source).join('\n')
       let page: Page | null = null
       const control = new RunControl(new AbortController(), (mode, reason) => {
@@ -130,7 +138,10 @@ export async function openBench(
       signal?.addEventListener('abort', () => control.stop(), { once: true })
       const conversation = new Conversation(control, () => assistant ?? null)
       const person: Person = { control, say: said => conversation.say(said), page: () => page! }
-      const ledger = resume ? Ledger.open(config.runsDir, resume) : Ledger.create(config.runsDir, plan, text)
+      const earlier = resume ? Ledger.open(config.runsDir, resume) : null
+      const isUnread = read && (!earlier || earlier.isHalfRead)
+      const reading = isUnread && new Reading(read, text, earlier?.plan.read)
+      const ledger = earlier ?? Ledger.create(config.runsDir, reading ? await reading.take() : plan, text)
       const result = await runPlan({
         config,
         ledger,
@@ -156,7 +167,7 @@ export async function openBench(
           step: () => undefined,
           phase: name => {
             if (process.env.SHOW) console.log(new Date().toISOString().slice(14, 23), name)
-            onPhase?.(name)
+            onPhase?.(name, person)
           },
           live: event => {
             events.push(event)
@@ -173,6 +184,8 @@ export async function openBench(
         },
         signal: control.signal,
         resume: resume !== undefined,
+        checksSteps: extras.checksSteps ?? false,
+        ...(reading ? { reading } : {}),
       })
       return { ...result, ledger }
     },

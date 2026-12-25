@@ -1,0 +1,48 @@
+/* Apty's colours, type and corners, light and dark. The report shares them. */
+:root {
+  color-scheme: light dark;
+
+  --ground: light-dark(#f9f9f9, #0f0d12);
+  --surface: light-dark(#fff, #19161e);
+  --raised: light-dark(#fff, #201c27);
+  --text: light-dark(rgb(0 0 0 / 0.87), #fff);
+  --text-2: light-dark(rgb(0 0 0 / 0.6), rgb(255 255 255 / 0.7));
+  --line: light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.12));
+  --line-strong: light-dark(rgb(0 0 0 / 0.23), rgb(255 255 255 / 0.23));
+  --hover: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.08));
+  --dots: light-dark(#dcdcdc, #35303d);
+
+  --primary: light-dark(#ff591a, #ffaf80);
+  --primary-strong: light-dark(#b33200, #ff8f4d);
+  --on-primary: light-dark(#fff, rgb(0 0 0 / 0.87));
+  --primary-text: light-dark(#b33200, #ffaf80);
+  --primary-tint: light-dark(rgb(255 89 26 / 0.08), rgb(255 175 128 / 0.16));
+  --accent: light-dark(#4e04a0, #d0b3ff);
+  --accent-tint: light-dark(rgb(78 4 160 / 0.04), rgb(239 229 255 / 0.04));
+
+  --bar: light-dark(#0f0d12, #1d1923);
+  --bar-line: rgb(255 255 255 / 0.23);
+  --bar-text-2: rgb(255 255 255 / 0.7);
+
+  --bad: light-dark(#d32f2f, #ef5350);
+  --bad-ground: light-dark(#fdeded, #2b1415);
+  --bad-text: light-dark(#5f2120, #f4c7c7);
+  --warn: light-dark(#ef6c00, #ffa726);
+  --warn-ground: light-dark(#fff4e5, #2a1f0d);
+  --warn-text: light-dark(#663c00, #ffe2b7);
+  --good: light-dark(#2e7d32, #66bb6a);
+  --good-ground: light-dark(#edf7ed, #14241a);
+  --good-text: light-dark(#1e4620, #cce8cd);
+  --info: light-dark(#0288d1, #29b6f6);
+  --info-ground: light-dark(#e5f6fd, #0d2029);
+  --info-text: light-dark(#014361, #b8e7fb);
+
+  --small: 8px;
+  --medium: 16px;
+  --pill: 24px;
+  --shadow-1: 0 1px 1px rgb(0 0 0 / 0.03), 0 1px 3px rgb(0 0 0 / 0.08);
+  --shadow-2: 0 3px 4px rgb(0 0 0 / 0.07), 0 1px 8px rgb(0 0 0 / 0.08);
+
+  --head: 'DM Sans', system-ui, sans-serif;
+  --body: Inter, system-ui, sans-serif;
+}

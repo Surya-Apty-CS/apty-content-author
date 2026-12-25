@@ -1,36 +1,40 @@
-export type ActionKind =
-  | 'click'
-  | 'type'
-  | 'select'
-  | 'check'
-  | 'uncheck'
-  | 'date'
-  | 'lookup'
-  | 'press-enter'
-  | 'hover'
-  | 'right-click'
+/** What a step has the user do. */
+export const ACTIONS = [
+  'click',
+  'type',
+  'select',
+  'check',
+  'uncheck',
+  'date',
+  'lookup',
+  'press-enter',
+  'hover',
+  'right-click',
   /** A balloon that belongs to no control. */
-  | 'message'
-  /** A fork, decided by a rule. */
-  | 'branch'
+  'message',
+] as const
+/** `branch` is a fork, decided by a rule. */
+export type ActionKind = (typeof ACTIONS)[number] | 'branch'
 
-export type ElementKind =
-  | 'button'
-  | 'link'
-  | 'menu-item'
-  | 'tab'
-  | 'text'
-  | 'lookup'
-  | 'date'
-  | 'select'
-  | 'combobox'
-  | 'checkbox'
-  | 'radio'
-  | 'option'
-  | 'row'
-  | 'cell'
-  | 'filter'
-  | 'other'
+export const KINDS = [
+  'button',
+  'link',
+  'menu-item',
+  'tab',
+  'text',
+  'lookup',
+  'date',
+  'select',
+  'combobox',
+  'checkbox',
+  'radio',
+  'option',
+  'row',
+  'cell',
+  'filter',
+  'other',
+] as const
+export type ElementKind = (typeof KINDS)[number]
 
 /** What Apty waits for before it shows the next step. */
 export const TRIGGERS = [
@@ -78,10 +82,22 @@ export interface CheckResult {
   detail: string
 }
 
-/** One element of one frame, as the page agent reports it. Never carries a field's value. */
 /** `unclear` is for a person to decide. */
 export type Consequence = 'none' | 'unclear' | 'final'
 
+/** Where the label of a dropdown comes from that shows nothing but what was chosen. */
+export const CHOSEN_VALUE = 'chosen value'
+/** Where a label comes from that names a field, or the record of its row: nothing in the table says which. */
+export const MAYBE_RECORD = 'nearby text in a table'
+/** The words of a control that can belong to a record. They name it like any others, but only on this computer. */
+export const IN_A_RECORD = 'words in a record'
+/** Labels from here must not leave the computer. */
+export const WITHHELD: ReadonlySet<string> = new Set([CHOSEN_VALUE, MAYBE_RECORD, IN_A_RECORD])
+
+/** Lets a key into a field. Its label and row can change with every key, so only the place counts. */
+export const TYPING = 'typing'
+
+/** One element of one frame, as the page agent reports it. Never carries a field's value. */
 export interface ElementInfo {
   id: number
   tag: string
@@ -91,7 +107,13 @@ export interface ElementInfo {
   label: string
   /** Where the label came from, so a guess (a nearby text) can be told from a real label. */
   labelSource: string
+  /** For a button that belongs to a field, such as the magnifying glass beside it: the label of that field. */
+  beside: string
+  /** That label can be the record of the row, and must not leave the computer. */
+  besideIsWithheld: boolean
   section: string
+  /** The section as the AI is told: without the title of the page, which often is the name of a record. */
+  sectionForAi: string
   menuPath: string[]
   code: string | null
   rendered: boolean
@@ -187,6 +209,19 @@ export class AuthoringError extends Error {
   ) {
     super(message)
     this.name = 'AuthoringError'
+  }
+}
+
+/** The application is fine, but a field does not take the value it was given. */
+export class ValueRefused extends AuthoringError {}
+
+/** Doing it again would only change more of somebody else's work, so the run ends here. */
+export class OtherWorkflow extends AuthoringError {
+  constructor(readonly workflowId: string | null) {
+    super(
+      'Another workflow is open in Studio than the one this run made.',
+      'Nothing in it was saved. Leave it in Studio without saving, then resume the run.',
+    )
   }
 }
 

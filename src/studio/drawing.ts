@@ -12,6 +12,9 @@ export type BranchWay =
 
 /** The drawing of the workflow: its steps, messages and branches. */
 export class Drawing extends StepForm {
+  /** Whether Studio may still be busy with the last save. */
+  protected hasSaved = false
+
   /** Steps and messages. Branches are no cards, although they count in Studio's numbers. */
   stepCount(): Promise<number> {
     return this.at(MARKERS.workflow.step).count()
@@ -28,14 +31,73 @@ export class Drawing extends StepForm {
     return this.at(MARKERS.workflow.branch).count()
   }
 
+  /**
+   * The answer to a save takes the place of what is on the screen, and a change made just before that is lost.
+   * After a pause, Studio also compares the two, and until then it takes the draft for one with changes.
+   */
+  protected async letSaveSettle(): Promise<void> {
+    if (!this.hasSaved) return
+    this.hasSaved = false
+    const save = this.shown(MARKERS.workflow.save)
+    let greySince = 0
+    await poll(
+      async () => {
+        if (!(await save.isVisible())) return true
+        if (await save.isEnabled()) greySince = 0
+        else greySince ||= Date.now()
+        return greySince > 0 && Date.now() - greySince > 500
+      },
+      { timeout: 5_000, interval: 50, signal: this.signal },
+    )
+  }
+
   protected async showCanvas(balloons = false): Promise<void> {
     await this.bringToFront(this.popup)
+    await this.letSaveSettle()
     if (await this.isShown(MARKERS.workflow.stepDone)) await this.closeStep()
-    if (!(await this.isShown(MARKERS.workflow.canvas))) await this.click(MARKERS.form.back)
-    await this.until('the workflow drawing is open', () => this.isShown(MARKERS.workflow.canvas))
+    await this.show('the workflow drawing is open', MARKERS.workflow.canvas, MARKERS.form.back)
     const input = this.input(MARKERS.workflow.balloons)
     if ((await input.count()) > 0 && (await input.isChecked()) !== balloons)
-      await input.click({ timeout: this.timing.action, force: true })
+      await input.click({ timeout: this.timing.action })
+  }
+
+  /**
+   * Moves the drawing until nothing lies over `item`. It is no page that scrolls: only the wheel moves it, and
+   * Studio undoes everything else. So whatever is outside of the window cannot be pressed, however long one waits.
+   */
+  private async uncover(item: Locator): Promise<void> {
+    const canvas = this.shown(MARKERS.workflow.canvas)
+    const { mouse } = this.popup
+    const boxOf = (of: Locator) => of.boundingBox({ timeout: 500 }).catch(() => null)
+    await poll(
+      async () => {
+        const [whole, box] = await Promise.all([boxOf(canvas), boxOf(item)])
+        if (!whole || !box) return false
+        const isFree = await item.evaluate(element => {
+          const { left, top, width, height } = element.getBoundingClientRect()
+          return element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+        })
+        if (isFree) return true
+        const middle = whole.y + whole.height / 2
+        // At the edge of the drawing there is nothing that would take the wheel for itself.
+        await mouse.move(whole.x + 5, middle)
+        await mouse.wheel(
+          box.x + box.width / 2 - (whole.x + whole.width / 2),
+          box.y + box.height / 2 - middle,
+        )
+        return false
+      },
+      { timeout: 3_000, interval: 100, signal: this.signal },
+    )
+  }
+
+  /** Presses something on the drawing, wherever that shows it. */
+  private pressOnDrawing(what: string, find: () => Promise<Locator> | Locator): Promise<void> {
+    return this.pressFleeting(what, async () => {
+      const item = await find()
+      await this.uncover(item)
+      return item
+    })
   }
 
   protected stepCard(order: number): Locator {
@@ -51,7 +113,7 @@ export class Drawing extends StepForm {
     const title = this.at(MARKERS.workflow.stepLabel, card)
     const label = squash((await title.textContent()) ?? '')
     // Never the middle of the card: that can be its menu, which holds "Delete".
-    await title.click({ timeout: this.timing.action })
+    await this.pressOnDrawing(`step ${order} is opened`, () => title)
     const name = this.at(MARKERS.workflow.stepName)
     // The panel of the step before can still be up, and typing into it would change the wrong step.
     await this.until(`the settings of step ${order} are open`, async () => {
@@ -75,32 +137,53 @@ export class Drawing extends StepForm {
     })
   }
 
+  /** Presses an entry in the menu of one step. One that is open already can belong to another step. */
+  protected async pressInStepMenu(order: number, item: string): Promise<void> {
+    const entry = this.shown(item)
+    await this.pressFleeting(`the menu of step ${order} is used`, async () => {
+      if (await entry.isVisible()) await this.popup.keyboard.press('Escape')
+      const more = this.shown(MARKERS.workflow.stepMore, this.stepCard(order))
+      await this.uncover(more)
+      await more.click({ timeout: 1_500 }).catch(() => undefined)
+      return entry
+    })
+  }
+
   async deleteStep(order: number): Promise<void> {
     await this.showCanvas()
     const before = await this.stepCount()
-    await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
-    await this.click(MARKERS.workflow.stepDelete)
+    await this.pressInStepMenu(order, MARKERS.workflow.stepDelete)
     await this.confirmDeleting(
       `step ${order} is deleted`,
       async () => (await this.stepCount()) === before - 1,
     )
   }
 
-  /** Opens the menu between two steps: `index` steps stand above it. Without one, it is the last place. */
-  protected async openPlus(index: number | null, item: string): Promise<void> {
+  /**
+   * Opens the menu between two steps, until `item` is in sight: `index` steps stand above it. Without one, it is
+   * the last place. Studio draws anew after a change, and a menu that opened just before that is gone again.
+   */
+  protected async openPlusMenu(index: number | null, item: string): Promise<Locator> {
     await this.showCanvas()
     const entry = this.at(item)
     const opened = await poll(
       async () => {
         const places = await this.fromTheTop(this.at(MARKERS.workflow.plus))
         const place = index === null ? places.at(-1) : places[index]
-        if (place && !(await entry.isVisible())) await place.click({ timeout: 3_000 }).catch(() => undefined)
-        return poll(() => entry.isVisible(), { timeout: 2_000, signal: this.signal })
+        if (place && !(await entry.isVisible())) {
+          await this.uncover(place)
+          await place.click({ timeout: 3_000 }).catch(() => undefined)
+        }
+        return poll(() => entry.isVisible(), { timeout: 1_000, interval: 50, signal: this.signal })
       },
       { timeout: this.timing.screen, interval: 300, signal: this.signal },
     )
     if (!opened) throw new AuthoringError('Studio offers no place to add the next step.')
-    await entry.click({ timeout: this.timing.action })
+    return entry
+  }
+
+  protected async openPlus(index: number | null, item: string): Promise<void> {
+    await this.pressFleeting('the next step is added', () => this.openPlusMenu(index, item))
   }
 
   /** Puts a balloon without a control in as number `order`. What it says is entered afterwards. */
@@ -132,6 +215,7 @@ export class Drawing extends StepForm {
     const all = this.popup.locator(MESSAGE_TEXT)
     await this.until('the message can be written', async () => (await all.count()) >= nth)
     const field = (await this.fromTheTop(all))[nth - 1]!
+    await this.uncover(field)
     if (await this.setText(field, text)) {
       await sleep(300, this.signal)
       // A press beside it ends the writing.
@@ -188,7 +272,7 @@ export class Drawing extends StepForm {
   }
 
   protected async openBranchRules(nth: number): Promise<void> {
-    await (await this.branchAt(nth)).click({ timeout: this.timing.action })
+    await this.pressOnDrawing(`branch ${nth} is opened`, () => this.branchAt(nth))
     await this.until('the rule of the branch is open', () => this.isShown(MARKERS.rule.panel))
   }
 

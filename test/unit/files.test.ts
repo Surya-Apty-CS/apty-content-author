@@ -2,10 +2,11 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseConfig, readJson } from '../../src/core/config.js'
-import { Ledger } from '../../src/core/ledger.js'
+import { allowHost, chooseApplication, loadConfig, parseConfig, readJson } from '../../src/core/config.js'
+import { Ledger, redact } from '../../src/core/ledger.js'
 import { cleanProcedure, procedureIn } from '../../src/core/procedure.js'
-import { freshRecord, outcomeOf } from '../../src/orchestrator/state.js'
+import { outcomeOf } from '../../src/orchestrator/state.js'
+import { freshRecord } from '../../src/orchestrator/records.js'
 import { planStep } from './make.js'
 
 const settings = (application: Record<string, unknown> = {}) => ({
@@ -42,6 +43,30 @@ describe('settings', () => {
     expect(profiles.servicenow).toEqual({ finalCodes: ['sysverb_close'] })
   })
 
+  it('always allows the host it starts at', () => {
+    const { application } = parseConfig(settings({ allowedHosts: undefined }), '/')
+    expect(application.allowedHosts).toEqual(['ln.test'])
+  })
+
+  it('keeps what a person decided during a run, and nothing else changes in the file', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'config-')), 'author.config.json')
+    writeFileSync(path, JSON.stringify(settings()))
+    const config = loadConfig(path)
+    expect(allowHost(config, 'inner.ln.test')).toBe(true)
+    expect(chooseApplication(config, 'Infor LN')).toBe(true)
+    expect(config.application.allowedHosts).toEqual(['ln.test', 'inner.ln.test'])
+    expect(readJson(path)).toEqual({
+      ...settings({ allowedHosts: ['ln.test', 'inner.ln.test'] }),
+      studio: { application: 'Infor LN' },
+    })
+  })
+
+  it('goes on when the file cannot be written, and says so', () => {
+    const config = parseConfig(settings(), '/')
+    expect(allowHost(config, 'inner.ln.test')).toBe(false)
+    expect(config.application.allowedHosts).toContain('inner.ln.test')
+  })
+
   it('reads a file with an invisible mark, and says where one is broken', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'json-')), 'a.json')
     writeFileSync(path, '\ufeff{"a": 1}')
@@ -66,7 +91,10 @@ describe('procedure text', () => {
     await expect(procedureIn('steps.txt', Buffer.from(text, 'latin1'))).rejects.toThrow('cannot be read')
   })
   it.each(['steps.docx', 'steps.pdf'])('explains a damaged %s', async name => {
-    await expect(procedureIn(name, Buffer.from('not what it says'))).rejects.toThrow('cannot be opened')
+    await expect(procedureIn(name, Buffer.from('not what it says'))).rejects.toMatchObject({
+      message: 'This file cannot be opened.',
+      advice: expect.stringContaining('(This is not what its name says.)') as string,
+    })
   })
 })
 
@@ -92,14 +120,40 @@ describe('ledger', () => {
     expect(again.entries().map(({ type }) => type)).toEqual(['step', 'note'])
   })
 
+  it('hides a password that a text names, and leaves the words around it', () => {
+    const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
+    for (const said of [
+      'Password: Ex4mple!',
+      "password ex-4m'ple",
+      'Passwort lautet "Ex4 ple"',
+      'password "Ex4mple',
+      `password "Ex4mple'`,
+    ])
+      expect(ledger.hideSamples(said)).toMatch(/\[hidden\]$/)
+    for (const said of ['Enter the password in the field', 'Password required', 'Click "Reset password"'])
+      expect(ledger.hideSamples(said)).toBe(said)
+  })
+
+  it('leaves nothing over where a sample and a secret overlap', () => {
+    expect(redact('password=Ex4mple Office', ['Ex4mple Office'])).toBe('password=[sample]')
+    expect(redact('at ?key=abc-Example-123', ['Example'])).toBe('at ?key=[hidden]')
+    expect(redact('Example Bikes, Bikes Ltd', ['Bikes Ltd', 'Example Bikes', 'Bikes'])).toBe(
+      '[sample], [sample]',
+    )
+  })
+
   it('hides samples and secrets in what was said to the AI as well', () => {
     const ledger = Ledger.create(mkdtempSync(join(tmpdir(), 'ledger-')), plan, 'text')
     const usage = { input: 1, output: 1 }
     const call = { name: 'n', provider: 'p', model: 'm', milliseconds: 1, usage }
     ledger.recordAi({ ...call, prompt: 'Enter saved', answer: { steps: [{ sampleData: 'saved' }] } })
+    // These are not in the plan yet: the AI is ahead of the run.
+    const later = { steps: [{ source: 'Enter Bikes Ltd', sampleData: 'Bikes Ltd', proposedData: null }] }
+    ledger.recordAi({ ...call, prompt: 'Enter Bikes Ltd', answer: later })
+    ledger.recordAi({ ...call, prompt: 'use Wheels', answer: { kind: 'sample-data', value: 'Wheels' } })
     const log = readFileSync(join(ledger.folder, 'ai-log.jsonl'), 'utf8')
     expect(log).toContain('Enter [sample]')
-    expect(log).not.toContain('saved')
+    expect(log).not.toMatch(/saved|Bikes|Wheels/)
   })
 
   it('does not open a run outside its folder', () => {

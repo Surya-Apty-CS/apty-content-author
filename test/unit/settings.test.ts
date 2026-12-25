@@ -137,7 +137,7 @@ describe('settings in a plan', () => {
     const procedure = 'Click New\nIf the office is new, stop here'
     const steps = [planStep({ id: 's1', name: 's1' }), planStep({ id: 's2', name: 's2' })]
     const open = reviewPlan({ ...base, basis: 'procedure', steps }, procedure)
-    expect(open).toMatchObject([{ blocking: true, line: 'If the office is new, stop here' }])
+    expect(open).toMatchObject([{ lacks: 'branch', line: 'If the office is new, stop here' }])
     const split = { ...branch({}), source: 'If the office is new, stop here' }
     const done = reviewPlan({ ...base, basis: 'procedure', steps: [steps[0]!, split, steps[1]!] }, procedure)
     expect(done).toEqual([])
@@ -168,7 +168,7 @@ describe('settings in a plan', () => {
     ])
     expect(waysAfter([one!, branch({}), two!], 0).map(({ to }) => to)).toEqual([2, 'end'])
     const entry = planStep({ id: 's3', settings: { entryRule: 'Is new' } })
-    expect(waysIn([one!, two!, entry]).map(({ to }) => to)).toEqual([0, 2])
+    expect(waysIn([one!, two!, entry]).map(({ to }) => to)).toEqual([0])
     const optional = planStep({ id: 'o', optional: true })
     expect(waysIn([optional, two!]).map(({ to }) => to)).toEqual([0, 1])
   })

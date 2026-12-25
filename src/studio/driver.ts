@@ -1,21 +1,23 @@
-import type { Frame, Locator, Page, Request, Response } from 'playwright'
+import type { Locator, Page, Response } from 'playwright'
 import { ONE_PRESS, type RunControl } from '../core/control.js'
-import type { Highlight } from '../core/settings.js'
 import { squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
-import { Drawing } from './drawing.js'
-import { BROKEN_STEP, CAPTURING, HIDE_BALLOON, MARKERS, PAUSED, PREVIEW_KEYS } from './markers.js'
+import { Playback } from './playback.js'
+import {
+  CAPTURING,
+  frameFieldName,
+  FRAMES_OPENER,
+  HIDE_BALLOON,
+  MARKERS,
+  PAUSED,
+  SHOWS_FRAMES,
+} from './markers.js'
+import { isSave } from './saves.js'
 import { readStoredWorkflow, type StoredWorkflow } from './stored.js'
 import type { StudioTiming } from './window.js'
 
-export type PreviewSign =
-  | { kind: 'balloon'; stepName: string; frame: Frame; hasNext: boolean; hasDone: boolean }
-  | { kind: 'broken'; order: number }
-
-const WORKFLOW = /\/workflow(?:\/[0-9a-f-]{36})?(?:\?|$)/i
-const isSave = (request: Request): boolean =>
-  ['POST', 'PUT'].includes(request.method()) && WORKFLOW.test(request.url())
+const PRESSES = 3
 
 /** Anything that could change a workflow on the server, for when nothing at all may be changed. */
 export const isWorkflowWrite = (method: string, url: string): boolean =>
@@ -25,14 +27,28 @@ export const isWorkflowWrite = (method: string, url: string): boolean =>
 export type Shield = (press: () => Promise<void>) => Promise<void>
 
 /** Works Studio through its own screens. There is no publish function here, and there must never be one. */
-export class StudioDriver extends Drawing {
+export class StudioDriver extends Playback {
   /** Tabs from before Studio opened the application. */
   private earlier: ReadonlySet<Page> = new Set()
+  private pickedAt = 0
+  /**
+   * Whether Studio was found to hold on to a pick. In a frame within a frame from another address, it misses its
+   * own answer. It then takes no other pick in that frame until it gives up, and stops picking there.
+   */
+  private holds = false
+  /** What was stored first of the workflow begun here, also when a person pressed Save in this window. */
+  firstStored: StoredWorkflow | null = null
 
   constructor(popup: Page, timing: StudioTiming, signal: AbortSignal, control?: RunControl) {
     super(popup, timing, signal, control)
     const isBlank = (page: Page) => !/^https?:/.test(page.url())
     this.earlier = new Set(popup.context().pages().filter(isBlank))
+    popup.on('response', response => void this.noteFirstSave(response))
+  }
+
+  private async noteFirstSave(response: Response): Promise<void> {
+    if (response.request().method() !== 'POST' || !isSave(response.request()) || !response.ok()) return
+    this.firstStored = readStoredWorkflow(await response.json().catch(() => null))
   }
 
   /** Chrome has a tab at once, but Playwright only lists it when its page answers. This waits for the slow ones. */
@@ -61,10 +77,15 @@ export class StudioDriver extends Drawing {
   }
 
   /**
-   * Studio lists the applications of one account at a time. When this one is not among them, `onMissing` is told, and a
-   * person gets the time to switch the account.
+   * Studio lists the applications of one account at a time. When this one is not among them, `onMissing` is told
+   * which ones are, and a person gets the time to switch the account.
    */
-  async chooseApplication(name: string, onMissing: () => void = () => undefined): Promise<void> {
+  async chooseApplication(
+    wanted: string,
+    /** Told which ones there are. Answers with the right one, unless the person switches to another account. */
+    onMissing: (listed: string[], until: AbortSignal) => Promise<string>,
+  ): Promise<string> {
+    let name = wanted
     const switcher = (includeHidden: boolean) =>
       this.popup.getByRole('combobox', { name: 'Application', exact: true, includeHidden })
     const current = async () =>
@@ -77,12 +98,19 @@ export class StudioDriver extends Drawing {
     /** An open menu or dialog hides the rest of Studio, so nothing is pressed while a person is using one. */
     const isFree = async () => (await this.isSignedIn()) && (await switcher(false).count()) > 0
 
+    let listed: string[]
     const select = async (): Promise<boolean> => {
       await switcher(false).click({ timeout: this.timing.action })
       const options = this.popup.getByRole('option')
       await poll(async () => (await options.count()) > 0, { timeout: 5_000, signal: this.signal })
       const option = options.filter({ has: this.popup.getByText(name, { exact: true }) })
-      if ((await option.count()) === 0) {
+      if (!name || (await option.count()) === 0) {
+        // The logo in front can be made of letters, too. The name is on the last line.
+        const texts = await options.allInnerTexts()
+        listed = texts
+          .map(text => squash(text.trim().split('\n').at(-1) ?? ''))
+          // The search box is among the options, with an invisible character for a text.
+          .filter(text => /[\p{L}\p{N}]/u.test(text))
         await this.popup.keyboard.press('Escape')
         return false
       }
@@ -103,10 +131,13 @@ export class StudioDriver extends Drawing {
     })
     for (;;) {
       const before = await current()
-      if (before === name) return this.until(`"${name}" is open`, () => this.isSignedIn())
+      if (name && before === name) {
+        await this.until(`"${name}" is open`, () => this.isSignedIn())
+        return name
+      }
       await this.rememberTabs()
-      if (isLoaded(before) && (await isFree()) && (await select())) return
-      onMissing()
+      listed = []
+      if (isLoaded(before) && (await isFree()) && (await select())) return name
       let hasMoved = false
       const hasSwitched = async () => {
         const text = await current()
@@ -118,11 +149,32 @@ export class StudioDriver extends Drawing {
         }
         return (hasMoved || text === name) && isLoaded(text) && (await isFree())
       }
-      if (!(await poll(hasSwitched, { timeout: this.timing.signIn, signal: this.signal })))
-        throw new AuthoringError(
-          `Studio has no application named "${name}".`,
-          'Check the name in the settings, and the account in Studio.',
-        )
+      name = await this.firstOf(until => onMissing(listed, until), hasSwitched, name)
+    }
+  }
+
+  /** Waits for an answer or for something the person does in Studio instead, whichever comes first. */
+  private async firstOf<Answer>(
+    ask: (until: AbortSignal) => Promise<Answer>,
+    happened: () => Promise<boolean>,
+    otherwise: Answer,
+  ): Promise<Answer> {
+    const over = new AbortController()
+    let answer: { value: Answer } | { error: unknown } | null = null
+    const asked = ask(over.signal).then(
+      value => (answer = { value }),
+      (error: unknown) => (answer = { error }),
+    )
+    try {
+      const isOver = async () => answer ?? ((await happened()) && { value: otherwise })
+      const result = await poll(isOver, { timeout: this.timing.signIn, signal: this.signal })
+      if (!result)
+        throw new AuthoringError('Studio does not show the application.', 'Check the account in Studio.')
+      if ('error' in result) throw result.error
+      return result.value
+    } finally {
+      over.abort()
+      await asked
     }
   }
 
@@ -141,7 +193,10 @@ export class StudioDriver extends Drawing {
         .context()
         .pages()
         .filter(page => !page.isClosed() && page !== this.popup)
-    /** The first tab that is new is Studio's own, even when one that came later has loaded sooner. */
+    /**
+     * The first tab that is new is Studio's own, even when one that came later has loaded sooner. Two that open
+     * at the same moment can be listed either way. That does no harm: Studio works with the tab in front.
+     */
     const first = async () => {
       const opened = tabs().find(page => !this.earlier.has(page))
       if (opened) return /^https?:/.test(opened.url()) ? opened : null
@@ -176,7 +231,8 @@ export class StudioDriver extends Drawing {
     for (let i = 0; i < 6 && (await close.count()) > 0; i++) {
       await close
         .first()
-        .click({ timeout: 1_500 })
+        // One that is sliding out of the window cannot be pressed, and does not have to be.
+        .click({ timeout: 500 })
         .catch(() => undefined)
     }
   }
@@ -190,6 +246,7 @@ export class StudioDriver extends Drawing {
   /** Opens the workflow list, starts a new workflow, and leaves the picker armed on the application. */
   async startWorkflow(): Promise<void> {
     await this.openList()
+    this.firstStored = null
     await this.click(MARKERS.list.create)
     await this.waitForCapture()
   }
@@ -265,12 +322,16 @@ export class StudioDriver extends Drawing {
     shielded: Shield,
   ): Promise<void> {
     const before = await this.stepCount()
-    await this.resume()
-    if (!(await stillThere())) {
+    const start = async () => {
+      await this.resume()
+      if (await stillThere()) return
       await this.pause()
       throw new AuthoringError('The element closed or moved when capturing began.')
     }
-    for (let attempt = 0; attempt < 3; attempt++) {
+    if (this.holds) await this.waitForHold()
+    await start()
+    let hasWaited = false
+    for (let press = 1; press <= PRESSES; press++) {
       await this.control.acting(async () => {
         await this.hostPage.mouse.move(x - 2, y - 2)
         await shielded(() => this.hostPage.mouse.click(x, y))
@@ -286,13 +347,32 @@ export class StudioDriver extends Drawing {
         { timeout: 5_000, interval: 50, signal: this.signal },
       )
       if (added === 1) {
+        this.pickedAt = started
+        this.holds ||= hasWaited
         await this.pause()
         await this.hostPage.mouse.move(1, 1)
         return
       }
       if (added && added !== 'missed') throw new AuthoringError(`One pick added ${added} steps in Studio.`)
+      if (press === PRESSES) break
+      // Studio can say that it is capturing while a frame does not take part in it. Starting anew reaches them all.
+      await this.pause()
+      if (press === PRESSES - 1) hasWaited = await this.waitForHold()
+      await start()
     }
     throw new AuthoringError('Studio did not take the pick.', 'Look for a message from Studio on the screen.')
+  }
+
+  /** Whether Studio would not take a pick now, so that the time is free for something else. */
+  get isHolding(): boolean {
+    return this.holds && Date.now() - this.pickedAt < this.timing.pickHold
+  }
+
+  private async waitForHold(): Promise<boolean> {
+    const left = this.pickedAt + this.timing.pickHold - Date.now()
+    if (left <= 0) return false
+    await sleep(left, this.signal)
+    return true
   }
 
   async endCapture(): Promise<void> {
@@ -303,19 +383,19 @@ export class StudioDriver extends Drawing {
     await this.until('the workflow is open', () => this.isShown(MARKERS.workflow.canvas))
   }
 
-  /** Corrects the selector of a picked element. The picking method stays, and with it the frame and screen. */
-  async editSelector(order: number, selector: string): Promise<void> {
+  /** Changes where a step leads: the selector itself, the frames around the element, or both. */
+  async editSelection(order: number, change: { selector?: string; framePath?: string[] }): Promise<void> {
     await this.openStep(order)
     await this.tab('general')
-    await this.click(MARKERS.element.edit)
-    await this.until('the selector editor is open', () => this.isShown(MARKERS.element.editor))
-    const code = this.shown(MARKERS.element.editor).locator('.cm-content').first()
-    await code.focus()
-    await this.popup.keyboard.press('ControlOrMeta+a')
-    await this.popup.keyboard.press('Backspace')
-    await this.popup.keyboard.insertText(selector)
-    const kept = squash((await code.textContent()) ?? '')
-    if (kept !== squash(selector)) throw new AuthoringError('Studio did not keep the corrected selector.')
+    await this.openEditor(change.framePath !== undefined)
+    if (change.selector !== undefined) await this.typeSelector(change.selector)
+    for (const [level, name] of (change.framePath ?? []).entries()) {
+      const field = this.frameField(level)
+      if ((await field.inputValue({ timeout: this.timing.action })) === name) continue
+      await field.fill(name, { timeout: this.timing.action })
+      if ((await field.inputValue()) !== name)
+        throw new AuthoringError('Studio did not keep the corrected frame of a selector.')
+    }
     await this.click(MARKERS.element.back)
     await this.until(
       'the selector editor is closed',
@@ -324,14 +404,59 @@ export class StudioDriver extends Drawing {
     await this.closeStep()
   }
 
+  private async typeSelector(selector: string): Promise<void> {
+    const code = this.shown(MARKERS.element.editor).locator('.cm-content').first()
+    await code.focus()
+    await this.popup.keyboard.press('ControlOrMeta+a')
+    await this.popup.keyboard.press('Backspace')
+    await this.popup.keyboard.insertText(selector)
+    const kept = squash((await code.textContent()) ?? '')
+    if (kept !== squash(selector)) throw new AuthoringError('Studio did not keep the corrected selector.')
+  }
+
+  protected frameField(level: number): Locator {
+    return this.shown(MARKERS.element.editor).locator(`textarea[aria-label="${frameFieldName(level)}"]`)
+  }
+
+  /**
+   * Studio shows the frames around an element only in a browser that asked for it, and looks for that when its editor
+   * opens. So it is asked for here, in this tool's own browser, and taken back afterwards.
+   */
+  protected async openEditor(withFrames: boolean): Promise<void> {
+    const ask = (wish: string | null) =>
+      this.popup.evaluate(
+        ([key, value]) => {
+          const before = localStorage.getItem(key)
+          if (value === null) localStorage.removeItem(key)
+          else localStorage.setItem(key, value)
+          return before
+        },
+        [SHOWS_FRAMES, wish] as const,
+      )
+    const before = withFrames ? await ask('true') : null
+    try {
+      await this.click(MARKERS.element.edit)
+      await this.until('the selector editor is open', () => this.isShown(MARKERS.element.editor))
+      if (!withFrames) return
+      const opener = this.shown(MARKERS.element.editor).locator(`[aria-label="${FRAMES_OPENER}"]`)
+      await this.until('the editor shows the frames around the element', async () => {
+        if (await this.frameField(0).isVisible()) return true
+        await opener.click({ timeout: 1_000 }).catch(() => undefined)
+        return this.frameField(0).isVisible()
+      })
+    } finally {
+      if (withFrames) await ask(before)
+    }
+  }
+
   async reRecord(
     order: number,
     pick: () => Promise<{ x: number; y: number }>,
     shielded: Shield,
   ): Promise<void> {
+    if (this.holds) await this.waitForHold()
     await this.showCanvas()
-    await this.click(MARKERS.workflow.stepMore, this.stepCard(order))
-    await this.click(MARKERS.workflow.stepReRecord)
+    await this.pressInStepMenu(order, MARKERS.workflow.stepReRecord)
     await this.bringToFront(this.hostPage)
     await sleep(500, this.signal)
     await this.control.whole(async () => {
@@ -349,16 +474,19 @@ export class StudioDriver extends Drawing {
     await this.waitForCapture()
   }
 
-  /** Saves the draft and returns what the server says it stored. */
-  async save(workflowName: string): Promise<StoredWorkflow> {
+  /** In a wide window they stand beside the drawing all the time. In a narrow one, a button leads to them. */
+  protected openSettings(): Promise<void> {
+    return this.show('the workflow settings are open', MARKERS.workflow.name, MARKERS.workflow.settings)
+  }
+
+  /** Saves the draft and returns what the server says it stored. `ownId` is its ID, or null for the first save. */
+  async save(workflowName: string, ownId: string | null): Promise<StoredWorkflow> {
     await this.bringToFront(this.popup)
     await this.closeStep()
+    await this.letSaveSettle()
     await this.dismissMessages()
-    if (!(await this.isShown(MARKERS.workflow.name)) && (await this.isShown(MARKERS.workflow.settings))) {
-      await this.click(MARKERS.workflow.settings)
-    }
+    await this.openSettings()
     const name = this.shown(MARKERS.workflow.name)
-    await this.until('the workflow settings are open', () => name.isVisible())
     if ((await name.inputValue()) !== workflowName) await name.fill(workflowName)
     const save = this.shown(MARKERS.workflow.save)
     const ready = await poll(() => save.isEnabled(), { timeout: 5_000, signal: this.signal })
@@ -366,17 +494,20 @@ export class StudioDriver extends Drawing {
       const reopened = await this.reopen(workflowName)
       return reopened
     }
-    const answer = this.popup
-      .waitForResponse(response => isSave(response.request()), { timeout: this.timing.save })
-      .catch(() => null)
-    await save.click({ timeout: this.timing.action })
-    const response = await answer
+    const response = await this.savingOnly(ownId, async () => {
+      const answer = this.popup
+        .waitForResponse(response => isSave(response.request()), { timeout: this.timing.save })
+        .catch(() => null)
+      await save.click({ timeout: this.timing.action })
+      return answer
+    })
     if (!response) {
       throw new AuthoringError(
         'Studio did not answer the save.',
         'Check in Studio whether the draft is there before you resume.',
       )
     }
+    this.hasSaved = true
     return this.parse(response)
   }
 
@@ -401,9 +532,11 @@ export class StudioDriver extends Drawing {
   async reopen(workflowName: string): Promise<StoredWorkflow> {
     await this.bringToFront(this.popup)
     await this.closeStep()
+    await this.letSaveSettle()
     await this.until('the workflow list is open', async () => {
       if (await this.isShown(MARKERS.list.title)) return true
       if (await this.isShown(MARKERS.common.discard)) {
+        await this.click(MARKERS.common.discardNo)
         throw new AuthoringError('Studio says there are changes that are not saved.')
       }
       if (await this.isShown(MARKERS.home.workflowCard)) await this.click(MARKERS.home.workflowCard)
@@ -472,139 +605,5 @@ export class StudioDriver extends Drawing {
     )
     await input.fill('')
     return settled && settled === 'taken'
-  }
-
-  /** A preview left over from before would answer in place of this one. */
-  private async forgetOldPreview(): Promise<void> {
-    await this.popup.evaluate(keys => chrome.storage.local.remove(keys), PREVIEW_KEYS).catch(() => undefined)
-  }
-
-  async startPreview(): Promise<void> {
-    await this.bringToFront(this.popup)
-    await this.closeStep()
-    if (await this.isShown(MARKERS.workflow.previewStop)) await this.stopPreview()
-    await this.forgetOldPreview()
-    const draft = this.at(MARKERS.workflow.previewDraft)
-    await this.until('the preview menu is open', async () => {
-      if (await draft.isVisible()) return true
-      await this.shown(MARKERS.workflow.preview)
-        .click({ timeout: 2_000 })
-        .catch(() => undefined)
-      return Boolean(await poll(() => draft.isVisible(), { timeout: 1_500, signal: this.signal }))
-    })
-    await draft.click({ timeout: this.timing.action })
-    await this.until('the preview has started', () => this.isShown(MARKERS.workflow.previewStop))
-    await this.bringToFront(this.hostPage)
-  }
-
-  async stopPreview(): Promise<void> {
-    if (!(await this.isShown(MARKERS.workflow.previewStop))) return
-    await this.click(MARKERS.workflow.previewStop)
-    await this.until('the preview has ended', async () => !(await this.isShown(MARKERS.workflow.previewStop)))
-  }
-
-  isPreviewing(): Promise<boolean> {
-    return this.isShown(MARKERS.workflow.previewStop)
-  }
-
-  private balloonIn(frame: Frame): Locator {
-    const { balloon, message, layout } = MARKERS.playback
-    const any = [balloon, message, layout].map(marker => `[data-qa="${marker}"]`).join(', ')
-    return frame.locator(any).filter({ visible: true }).first()
-  }
-
-  /** What the preview shows on the application right now, in whichever frame it shows it. */
-  async previewSign(): Promise<PreviewSign | null> {
-    for (const frame of this.hostPage.frames()) {
-      if (frame.isDetached()) continue
-      try {
-        const balloon = this.balloonIn(frame)
-        if (await balloon.isVisible()) {
-          // Read in one go and with a short limit: a balloon can go at any moment.
-          const stepName = await balloon.evaluate(
-            (element, name) => {
-              const holder = element.hasAttribute(name) ? element : element.querySelector(`[${name}]`)
-              return holder?.getAttribute(name) ?? (element as HTMLElement).innerText
-            },
-            MARKERS.playback.stepName,
-            { timeout: 500 },
-          )
-          return {
-            kind: 'balloon',
-            stepName: squash(stepName),
-            frame,
-            hasNext: await this.isShown(MARKERS.playback.next, frame),
-            hasDone: await this.isShown(MARKERS.playback.done, frame),
-          }
-        }
-        for (const card of await frame.locator('[data-qa^="workflow-recovery["]').all()) {
-          const order = BROKEN_STEP.exec((await card.getAttribute('data-qa')) ?? '')?.[1]
-          if (order && (await card.locator('button').first().isVisible()))
-            return { kind: 'broken', order: Number(order) }
-        }
-      } catch {
-        continue
-      }
-    }
-    return null
-  }
-
-  /** How many of nine points of the balloon a user can really see. A dropdown can lie over it. */
-  balloonReach(frame: Frame): Promise<number> {
-    return this.balloonIn(frame).evaluate(balloon => {
-      const { left, top, width, height } = balloon.getBoundingClientRect()
-      const parts = [0.1, 0.5, 0.9]
-      const isBalloon = (found: Element | null) => {
-        for (let at = found; at;) {
-          if (at === balloon || at.contains(balloon) || balloon.contains(at))
-            return at !== document.body && at !== document.documentElement
-          if (at.localName.startsWith('apty-')) return true
-          const root = at.getRootNode()
-          at = root instanceof ShadowRoot ? root.host : null
-        }
-        return false
-      }
-      return parts
-        .flatMap(x => parts.map(y => ({ x: left + width * x, y: top + height * y })))
-        .filter(
-          ({ x, y }) =>
-            x >= 0 &&
-            y >= 0 &&
-            x < innerWidth &&
-            y < innerHeight &&
-            isBalloon(document.elementFromPoint(x, y)),
-        ).length
-    })
-  }
-
-  /** Which of these custom actions the balloon does not show. They are looked at and never pressed. */
-  async missingButtons(frame: Frame, labels: readonly string[]): Promise<string[]> {
-    const balloon = this.balloonIn(frame)
-    const shown = await Promise.all(
-      labels.map(label => balloon.getByText(label, { exact: true }).first().isVisible()),
-    )
-    return labels.filter((_, index) => !shown[index])
-  }
-
-  /** The highlight is drawn in the frame of its element, which need not be the balloon's. */
-  async showsHighlight(highlight: Highlight): Promise<boolean> {
-    const marker = highlight === 'focus' ? MARKERS.playback.focus : MARKERS.playback.highlight
-    for (const frame of this.hostPage.frames())
-      if (
-        !frame.isDetached() &&
-        (await this.at(marker, frame)
-          .count()
-          .catch(() => 0)) > 0
-      )
-        return true
-    return false
-  }
-
-  async pressPreviewButton(frame: Frame, button: 'next' | 'done'): Promise<void> {
-    await this.control.checkpoint()
-    await this.control.acting(
-      () => this.shown(MARKERS.playback[button], frame).click({ timeout: this.timing.action }),
-      ONE_PRESS,
-    )
   }
 }

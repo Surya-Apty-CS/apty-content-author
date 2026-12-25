@@ -1,0 +1,160 @@
+main.fixed > .plan {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 408px;
+  height: 100%;
+}
+.canvas {
+  overflow: auto;
+  padding: 28px 32px 40px;
+  background: radial-gradient(circle, var(--dots) 1px, transparent 1.3px) 0 0 / 14px 14px local;
+}
+.canvas-width {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.plan-head {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 20px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--medium);
+  background: var(--surface);
+}
+.plan-head .field {
+  margin-top: 10px;
+}
+input.title:not([type='checkbox'], [type='file']) {
+  font: 500 16px/24px var(--head);
+}
+.overall {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.overall:empty {
+  display: none;
+}
+.overall details {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--small);
+  background: var(--surface);
+}
+.editor {
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+.editor-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 14px 12px 14px 20px;
+}
+.editor-head h2 {
+  flex: 1;
+}
+.editor-content > .tabs {
+  margin: 0 20px 14px;
+}
+.editor-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 28px;
+  border-top: 1px solid var(--line);
+}
+.editor blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.proposed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: -8px;
+  padding: 2px 4px 2px 12px;
+  border-radius: var(--small);
+  background: var(--accent-tint);
+}
+.proposed b {
+  font-weight: 500;
+}
+.balloon-button {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.balloon-button .button,
+.editor fieldset > .button {
+  justify-self: start;
+}
+.plan-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.plan-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-weight: 500;
+}
+.plan-bar .button {
+  flex: none;
+}
+.plan-status.ready .icon {
+  color: var(--good);
+}
+.plan-status.open .icon {
+  color: var(--warn);
+}
+.plan-bar .error {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-bar .main {
+  margin-left: auto;
+}
+@media (max-width: 900px) {
+  main.fixed:has(.plan) {
+    overflow: auto;
+  }
+  main.fixed > .plan {
+    grid-template: auto / minmax(0, 1fr);
+    height: auto;
+  }
+  .canvas {
+    padding: 20px 16px 28px;
+  }
+  .editor {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .plan-bar {
+    position: sticky;
+    bottom: 0;
+    flex-wrap: wrap;
+    padding-inline: 16px;
+  }
+}

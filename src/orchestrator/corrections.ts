@@ -78,13 +78,14 @@ export interface Progress {
   currentId: string | null
   /** How a new step looks unless something else is said. */
   style: Style
+  /** Every ID a step of this run ever had, also of steps that were taken out. */
+  used: ReadonlySet<string>
 }
 
-const freeId = (plan: Plan, prefix: string): string => {
-  for (let number = 1; ; number++) {
-    const id = `${prefix}${number}`
-    if (!plan.steps.some(step => step.id === id)) return id
-  }
+const freeId = (used: ReadonlySet<string>, prefix: string): string => {
+  let number = 1
+  while (used.has(`${prefix}${number}`)) number++
+  return `${prefix}${number}`
 }
 
 /** Puts a step into the plan. `prefix` keeps the IDs of steps from different origins apart. */
@@ -93,8 +94,9 @@ export function insertStep(
   step: PlanStep,
   at: number,
   prefix: string,
+  used: ReadonlySet<string>,
 ): { plan: Plan; id: string } {
-  const id = freeId(plan, prefix)
+  const id = freeId(used, prefix)
   let { name } = step
   for (let copy = 2; plan.steps.some(other => normalise(other.name) === normalise(name)); copy++)
     name = `${step.name.slice(0, 74)} (${copy})`
@@ -140,6 +142,7 @@ export function branchStep(plan: Plan, branch: Branch): PlanStep {
     optional: false,
     final: false,
     settings: STUDIO_DEFAULTS,
+    own: [],
     branch,
   }
 }
@@ -194,9 +197,10 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
           ? correction.step.sampleData
           : null,
       settings: { ...STUDIO_DEFAULTS, ...progress.style },
+      own: [],
       branch: null,
     }
-    const { plan: next, id } = insertStep(plan, step, at, 'p')
+    const { plan: next, id } = insertStep(plan, step, at, 'p', progress.used)
     const added = next.steps.find(other => other.id === id)!
     const valueMissing = reviewPlan(next, progress.procedure).some(
       ({ stepId, problem }) => stepId === id && problem.includes('needs a sample value'),
@@ -212,7 +216,7 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
     if (unsaid) return no(inOwnWords(unsaid.trim()))
     const at = afterStepId ? numberOf(afterStepId) : steps.length
     const step = { ...branchStep(plan, wayFrom(plan, target, rule)), source: said }
-    const { plan: next, id } = insertStep(plan, step, at, 'b')
+    const { plan: next, id } = insertStep(plan, step, at, 'b', progress.used)
     return checked(next, id, `New branch after step ${at}: ${step.text}`, { kind: 'plan-only' })
   }
 
@@ -220,7 +224,7 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
   const number = numberOf(stepId)
   const step = steps[number - 1]
   if (!step) return no('That step is no longer in the plan.')
-  if (isDrawn(step) && ['sample-data', 'other-control', 'trigger'].includes(correction.kind))
+  if (isDrawn(step) && ['sample-data', 'other-control'].includes(correction.kind))
     return no(`Step ${number} has no control in the application, so there is nothing of that kind to change.`)
   switch (correction.kind) {
     case 'wording': {
@@ -240,9 +244,9 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
       if (!result.ok) return no(result.reason)
       const unsaid = result.names.find(name => !isSaid(name, said))
       if (unsaid) return no(inOwnWords(unsaid))
-      const { settings, optional } = result
+      const { settings, optional, touched } = result
       return checked(
-        withStep(stepId, { settings, optional }),
+        withStep(stepId, { settings, optional, own: [...new Set([...step.own, ...touched])] }),
         stepId,
         `Step ${number} is now ${[optional && 'optional', describeSettings(settings)].filter(Boolean).join(', ') || 'as Studio makes it'}.`,
         isCaptured(stepId) ? { kind: 'settings', stepId } : { kind: 'plan-only' },
@@ -283,16 +287,6 @@ export function revise(plan: Plan, { said, correction }: Pending, progress: Prog
         `Step ${number}, "${step.name}", is taken out.`,
         isCaptured(stepId) ? { kind: 'delete', stepId } : { kind: 'plan-only' },
       )
-    case 'trigger':
-      if (!isCaptured(stepId))
-        return no(`Step ${number} is not captured yet. Say it again when it is, so that it can be tested.`)
-      return {
-        ok: true,
-        plan,
-        stepId,
-        text: `Step ${number} advances in another way.`,
-        effect: { kind: 'settings', stepId },
-      }
   }
 }
 
@@ -302,12 +296,13 @@ export function renamed(step: PlanStep, label: string): Pick<PlanStep, 'name' | 
   return { name: swap(step.name).slice(0, 80), text: swap(step.text).slice(0, 300) }
 }
 
+const TOO_LATE = 'The steps are finished, so this is not changed any more. Change it in Studio.'
+
 export interface Reply {
   understood: boolean
   text: string
 }
 
-/** What a person types while a run goes on. */
 /** What the conversation has to know about the run. */
 export interface RunView {
   plan(): Plan
@@ -315,9 +310,11 @@ export interface RunView {
   canSkip(): boolean
 }
 
+/** What a person types while a run goes on. */
 export class Conversation {
   private pending: Pending[] = []
   private context: RunView | null = null
+  private hasEnded = false
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -370,6 +367,7 @@ export class Conversation {
     } catch {
       return { understood: false, text: 'Say in a sentence what should be different.' }
     }
+    if (this.hasEnded) return { understood: true, text: TOO_LATE }
     const understand = this.assistant()?.understand
     if (!this.context || !understand) {
       return { understood: false, text: 'Without an AI, only stop, pause, continue and skip are understood.' }
@@ -383,6 +381,8 @@ export class Conversation {
     }
     if (correction.kind === 'not-allowed') return { understood: true, text: NOT_ALLOWED }
     if (correction.kind === 'unclear') return { understood: false, text: correction.question }
+    // The steps can have been finished while the AI was reading.
+    if (this.hasEnded) return { understood: true, text: TOO_LATE }
     this.pending.push({ said, correction })
     const text = describeCorrection(correction, this.context.plan())
     this.notify()
@@ -395,6 +395,12 @@ export class Conversation {
 
   take(): Pending | null {
     return this.pending.shift() ?? null
+  }
+
+  /** From now on nothing can be changed. Returns what was typed and not carried out any more. */
+  end(): string[] {
+    this.hasEnded = true
+    return this.pending.splice(0).map(({ said }) => said)
   }
 }
 
@@ -421,7 +427,5 @@ function describeCorrection(correction: Pending['correction'], plan: Plan): stri
       return `Step ${at(correction.stepId)}: ${correction.setting} is "${correction.value}". ${later}`
     case 'remove-step':
       return `Step ${at(correction.stepId)} is taken out. ${later}`
-    case 'trigger':
-      return `Step ${at(correction.stepId)} advances in another way. ${later}`
   }
 }

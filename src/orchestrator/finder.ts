@@ -1,14 +1,16 @@
-import type { Assistant } from '../ai/assistant.js'
-import type { AppDriver, Marked, Target } from '../app/driver.js'
+import type { Assistant, Choice } from '../ai/assistant.js'
+import type { AppDriver, Marked } from '../app/driver.js'
+import type { FoundRecord, Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
-import { AuthoringError, StoppedError, type ElementInfo } from '../core/types.js'
-import { fits, agrees, decide, MAX_CANDIDATES, rank, type Ranked } from './target.js'
+import { AuthoringError, StoppedError, WITHHELD, type ElementInfo } from '../core/types.js'
+import { agrees, decide, fits, MAX_CANDIDATES, rank, resembles, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
 
 export interface Found {
   target: Target
-  how: 'exact label' | 'AI and labels agree' | 'chosen by you' | 'seen on the way'
+  how:
+    'exact label' | 'AI and labels agree' | 'chosen by you' | 'seen on the way' | 'the record that says this'
 }
 
 /** The control is not on the screen, but something harmless can be opened that most likely holds it. */
@@ -30,20 +32,27 @@ export interface FinderDeps {
 
 export const place = ({ info }: Target): string =>
   [
-    `${info.kind} "${info.label}"`,
+    info.label ? `${info.kind} "${info.label}"` : info.kind,
+    info.beside && `beside "${info.beside}"`,
     info.section && `in ${info.section}`,
     info.menuPath.length > 0 && `under ${info.menuPath.join(' > ')}`,
   ]
     .filter(Boolean)
     .join(' ')
 
+/** Whether its label is a name of its own. What a list offers or shows as chosen are values, often names of records. */
+export const hasOwnName = (info: ElementInfo): boolean =>
+  !info.isRecordData && info.kind !== 'option' && !WITHHELD.has(info.labelSource)
+
+/** Whether the AI may hear of it. */
+const mayBeTold = ({ info }: Target): boolean => hasOwnName(info) && !info.besideIsWithheld
+
 /** What else could carry out the action, for when the labels alone settle nothing. */
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {
   const others = wanted.filter(
-    item =>
-      !offered.includes(item) && item.info.label && !item.info.isRecordData && fits(step.action, item.info),
+    item => !offered.includes(item) && (item.info.label || item.info.beside) && fits(step.action, item.info),
   )
-  return [...offered, ...others].slice(0, MAX_CANDIDATES)
+  return [...offered, ...others].filter(mayBeTold).slice(0, MAX_CANDIDATES)
 }
 
 const askAbout = (assistant: Assistant, step: PlanStep, candidates: Target[], screen: string) =>
@@ -75,6 +84,21 @@ export async function lookAhead(step: PlanStep, app: AppDriver, assistant: Assis
   await askAbout(assistant, step, candidatesFor(step, items, decision.items), await nameOf(app))
 }
 
+/** An AI that is busy or away has no advice. That is no reason to end a run in which a person can answer. */
+function forgiving(assistant: Assistant, onTrouble: (message: string) => void): Assistant {
+  const none = (error: unknown): Choice => {
+    if (!(error instanceof AuthoringError)) throw error
+    onTrouble(error.message)
+    return { choice: null, reason: '' }
+  }
+  const { choose, wayTo } = assistant
+  return {
+    ...assistant,
+    choose: (...about) => choose(...about).catch(none),
+    ...(wayTo ? { wayTo: (...about) => wayTo(...about).catch(none) } : {}),
+  }
+}
+
 interface Advice {
   suggestion: Target | null
   agreed: boolean
@@ -101,7 +125,6 @@ async function askAssistant(
 
 const isClosed = (info: ElementInfo): boolean =>
   info.enabled &&
-  !info.isRecordData &&
   !info.behindClosedShadow &&
   Boolean(info.label) &&
   (info.expanded === false || (info.kind === 'tab' && info.selected === false))
@@ -109,19 +132,20 @@ const isClosed = (info: ElementInfo): boolean =>
 async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps): Promise<WayThere | null> {
   const { assistant, harmless, app } = deps
   if (!harmless) return null
-  const closed = await harmless(items.filter(({ info }) => isClosed(info)).slice(0, MAX_CANDIDATES))
-  if (closed.length === 0) return null
+  const closed = items.filter(({ info }) => !info.isRecordData && isClosed(info))
   // The plan often names the way itself.
   const above = step.menuPath.at(-1)
   const named = above ? closed.filter(({ info }) => similarity(above, info.label) === 1) : []
-  if (named.length === 1) return { open: named[0]!, reason: `"${step.label}" is inside it.` }
-  if (!assistant?.wayTo) return null
+  const [only] = named.length === 1 ? await harmless(named) : []
+  if (only) return { open: only, reason: `"${step.label}" is inside it.` }
+  const told = await harmless(closed.filter(mayBeTold).slice(0, MAX_CANDIDATES))
+  if (!assistant?.wayTo || told.length === 0) return null
   const { choice } = await assistant.wayTo(
     step,
-    closed.map(({ info }) => info),
+    told.map(({ info }) => info),
     await nameOf(app),
   )
-  const open = choice === null ? null : closed[choice - 1]
+  const open = choice === null ? null : told[choice - 1]
   return open ? { open, reason: `"${step.label}" is not on the screen and is most likely inside.` } : null
 }
 
@@ -140,20 +164,37 @@ const optionsFor = (
  * Finds the one element a step means, or what has to be opened to get to it, or lets a person say so.
  * Returns null when the step is skipped.
  */
-export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | WayThere | null> {
-  const { app } = deps
+export async function find(step: PlanStep, given: FinderDeps): Promise<Found | WayThere | null> {
+  const { app } = given
+  let trouble = ''
+  const assistant = given.assistant && forgiving(given.assistant, message => (trouble = message))
+  const deps = { ...given, assistant }
   let outdated = 0
   for (let attempt = 0; ; attempt++) {
     await app.settle()
-    const items = await app.inventoryWith(step.label, { timeout: attempt === 0 ? deps.timeout : 2_000 })
+    const timeout = attempt === 0 ? deps.timeout : 2_000
+    const { items, isPart, isCut } = await look(step, app, timeout)
     const wanted = await narrowRecords(step, items, app)
     const ranked = rank(step, wanted, ({ info }) => info)
-    const decision = decide(ranked)
+    let decision = decide(ranked)
+    if (decision.kind === 'certain' && isPart) decision = { kind: 'unsure', items: [decision.item] }
     if (decision.kind === 'certain') return { target: decision.item, how: 'exact label' }
+    if (decision.kind !== 'twins') {
+      const found = await recordsNamed(step, items, app)
+      const records = found.map(target => asNamed(step, target))
+      const [record] = records
+      if (record && records.length === 1) {
+        if (!found[0]!.isDoubtful) return { target: record, how: 'the record that says this' }
+        const buttons = items.filter(({ info }) => info.isRecordData && info.kind === 'button')
+        const named = (await app.recordsWith(buttons, step.label, true)).map(target => asNamed(step, target))
+        const others = 'items' in decision ? decision.items : []
+        decision = { kind: 'unsure', items: [...others, ...named, record] }
+      }
+      if (records.length > 1) decision = { kind: 'twins', items: records }
+    }
 
     let suggestion: Target | null = null
     let offered: Target[] = 'items' in decision ? decision.items : []
-    const { assistant } = deps
     if (decision.kind !== 'twins' && assistant) {
       const candidates = candidatesFor(step, wanted, offered)
       const before = await stateOf(app)
@@ -173,9 +214,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
     }
 
     const { main } = await app.screen()
-    const listed = offered
-      .filter(item => item === suggestion || similarity(step.label, item.info.label) > 0)
-      .slice(0, 6)
+    const listed = offered.filter(item => item === suggestion || resembles(step, item.info)).slice(0, 6)
     const options = optionsFor(listed, suggestion, await app.mark(listed))
     const why = main.summary.passwordField
       ? 'The application asks for a sign-in. Sign in, then choose "Look again".'
@@ -184,12 +223,20 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
         : decision.kind === 'twins'
           ? `${listed.length} controls fit equally well.`
           : listed.length > 0
-            ? 'Nothing carries exactly this label.'
+            ? isPart
+              ? 'No record was found that says exactly this. One says this and more.'
+              : 'Nothing carries exactly this label.'
             : 'Nothing on this screen fits. Bring the application to the right screen, then choose "Look again".'
     const question: HumanQuestion = {
       stepId: step.id,
       title: `Where is "${step.label}"?`,
-      detail: why,
+      detail: [
+        why,
+        isCut && 'There is more to scroll through than was looked at.',
+        trouble && `The AI could not help: ${trouble}`,
+      ]
+        .filter(Boolean)
+        .join(' '),
       options: [
         ...options,
         { id: 'retry', label: 'Look again' },
@@ -197,6 +244,7 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
         { id: 'stop', label: 'Stop the run' },
       ],
     }
+    trouble = ''
     const answer = await deps.ask(question).finally(() => app.clearPointer())
     if (answer === 'stop') throw new StoppedError()
     if (answer === 'skip') return null
@@ -209,9 +257,48 @@ export async function find(step: PlanStep, deps: FinderDeps): Promise<Found | Wa
   }
 }
 
+const isRecord = ({ kind }: PlanStep): boolean => kind === 'row' || kind === 'cell'
+
+/**
+ * What is on the screen, with the lists scrolled to where the step's control or record is. A record that says more
+ * than its value counts only when none in the whole list says exactly that: "Springfield North" can stand first.
+ */
+async function look(
+  step: PlanStep,
+  app: AppDriver,
+  timeout: number,
+): Promise<{ items: Target[]; isPart: boolean; isCut: boolean }> {
+  let isPart = false
+  let isCut = false
+  const onCut = () => (isCut = true)
+  if (!isRecord(step)) {
+    const items = await app.inventoryWith(step.label, { timeout, onCut })
+    return { items, isPart, isCut }
+  }
+  const has = async (items: Target[], exactly: boolean) =>
+    (await narrowRecords(step, items, app, exactly)).length > 0
+  const items = await app.inventoryWith(step.label, {
+    timeout,
+    onCut,
+    isEnough: async found => {
+      if (await has(found, true)) return true
+      isPart ||= await has(found, false)
+      return false
+    },
+  })
+  if (!isPart || (await has(items, true))) return { items, isPart: false, isCut }
+  const again = await app.inventoryWith(step.label, { isEnough: found => has(found, false) })
+  return { items: again, isPart, isCut }
+}
+
 /** For "open this record" the page compares the sample value itself, so no record text comes back. */
-async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
-  if (step.kind !== 'row' && step.kind !== 'cell') return items
+async function narrowRecords(
+  step: PlanStep,
+  items: Target[],
+  app: AppDriver,
+  exactly = false,
+): Promise<Target[]> {
+  if (!isRecord(step)) return items
   const data = step.sampleData
   // Without a value to look for, a button in a row is never what "open a record" means.
   const rows = items.filter(
@@ -220,10 +307,43 @@ async function narrowRecords(step: PlanStep, items: Target[], app: AppDriver): P
       (step.kind === 'cell' && info.isRecordData && (data || info.kind !== 'button')),
   )
   // Any row serves when none is named. Where several fit a name equally well, a person chooses.
-  const matching = data ? await app.recordsWith(rows, data) : rows.slice(0, 1)
-  // The label is the plan's own, because the real one is withheld.
-  return matching.map(({ frame, info }) => ({
-    frame,
-    info: { ...info, label: step.label, isRecordData: true },
-  }))
+  const matching = data ? await app.recordsWith(rows, data, exactly) : rows.slice(0, 1)
+  return matching.map(target => asNamed(step, target))
+}
+
+/** The label is the plan's own, because the real one is withheld. */
+const asNamed = (step: PlanStep, { frame, info }: Target): Target => ({
+  frame,
+  info: { ...info, label: step.label, isRecordData: true },
+})
+
+/**
+ * "Select Springfield" can mean a record in a list, although the plan takes it for a control of that name. It has to
+ * say exactly that: a missing button "New" is not the record "New York".
+ */
+async function recordsNamed(step: PlanStep, items: Target[], app: AppDriver): Promise<FoundRecord[]> {
+  if (step.kind !== null || step.action !== 'click') return []
+  const records = items.filter(({ info }) => info.isRecordData && info.kind !== 'button')
+  const cells = records.filter(({ info }) => info.kind !== 'row')
+  return app.recordsWith(cells.length > 0 ? cells : records, step.sampleData ?? step.label, true)
+}
+
+/** What a step is about since a person corrected it, if the label settles it. That can be a control in a form, too. */
+export async function findCorrected(step: PlanStep, app: AppDriver): Promise<Target | null> {
+  const items = await app.inventory()
+  const decisionWhen = (isControl: boolean) => decide(rank(step, items, ({ info }) => info, isControl))
+  const asPlanned = decisionWhen(false)
+  if (asPlanned.kind === 'certain') return asPlanned.item
+  const control = decisionWhen(true)
+  if (control.kind !== 'certain') return null
+  // The box beside a record is not what the name of the record means. In a form, the row is known to be one.
+  const inRecords = items.filter(({ info }) => info.isRecordData)
+  const records = await app.recordsWith(inRecords, step.label, true)
+  if (records.length === 0 || records.some(({ isDoubtful }) => !isDoubtful)) return null
+  // Words that can be pressed themselves are no heading of a field.
+  const pressable = inRecords.filter(
+    ({ info }) => info.tag !== 'tr' && ['link', 'button', 'other'].includes(info.kind),
+  )
+  const named = await app.recordsWith(pressable, step.label, true)
+  return named.length === 0 ? control.item : null
 }

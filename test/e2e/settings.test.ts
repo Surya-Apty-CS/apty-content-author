@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { Assistant, Correction } from '../../src/ai/assistant.js'
 import type { Branch, Plan, PlanStep } from '../../src/core/plan.js'
+import type { Ledger } from '../../src/core/ledger.js'
 import type { LiveEvent } from '../../src/core/live.js'
 import { branchStep } from '../../src/orchestrator/corrections.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
@@ -25,8 +26,8 @@ const withBench = async (bench: Promise<Bench>, work: (bench: Bench) => Promise<
   }
 }
 /** A second try can hide that the first one went wrong, and it costs seconds each time. */
-const triedAgain = (records: Array<{ stepId: string; retries: number }>) =>
-  records.filter(({ retries }) => retries > 0).map(({ stepId }) => stepId)
+const triedAgain = (ledger: Ledger) =>
+  ledger.entries().flatMap(entry => (entry.type === 'retry' ? [`${entry.stepId}: ${entry.detail}`] : []))
 const said = (event: LiveEvent, start: string) => event.type === 'doing' && event.text.startsWith(start)
 
 const NEW = { id: 's1', label: 'New', name: 'Start an office', text: 'Click New.' }
@@ -98,8 +99,8 @@ it.concurrent(
         step({ ...COUNTRY, settings: { highlight: 'focus', entryRule: 'User is an approver' } }),
         step(CLOSE),
       ])
-      const { records, problem } = await bench.run(plan)
-      expect({ problem, questions: bench.questions, again: triedAgain(records) }).toEqual({
+      const { records, problem, ledger } = await bench.run(plan)
+      expect({ problem, questions: bench.questions, again: triedAgain(ledger) }).toEqual({
         problem: null,
         questions: [],
         again: [],
@@ -133,9 +134,54 @@ it.concurrent(
 )
 
 it.concurrent(
+  "follows a person's rules in every step, by what each control really is",
+  () =>
+    withBench(openBench(apps, '/portal'), async bench => {
+      const rule = { line: 'As said', kinds: [], actions: [], label: null, position: 'any' as const }
+      const result = await bench.run({
+        workflowName: 'By the rules',
+        questions: [],
+        rules: {
+          settings: [
+            { ...rule, setting: 'highlight', value: 'highlight' },
+            { ...rule, kinds: ['menu-item'], setting: 'highlight', value: 'blink' },
+            { ...rule, kinds: ['button'], setting: 'advance', value: 'next' },
+            { ...rule, position: 'last', setting: 'side', value: 'bottom' },
+          ],
+          wording: [],
+          unused: [],
+        },
+        steps: [
+          step({ id: 's1', label: 'Common' }),
+          step({ id: 's2', label: 'Master Data', menuPath: ['Common'] }),
+          step({ id: 's3', label: 'Business Partners', menuPath: ['Common', 'Master Data'] }),
+          step({ id: 's4', label: 'New', settings: { highlight: 'none' }, own: ['highlight'] }),
+          step({ id: 's5', label: 'Name', action: 'type', sampleData: 'Example Bikes' }),
+        ],
+      })
+      expect({ problem: result.problem, questions: bench.questions }).toEqual({
+        problem: null,
+        questions: [],
+      })
+      const { steps } = draftOf('By the rules')
+      expect(steps.map(({ name, look, triggers }) => [name, look.highlight, look.side, triggers[0]])).toEqual(
+        [
+          ['Do s1 Common', 'blink', null, 'CLICK_ELEMENT'],
+          ['Do s2 Master Data', 'blink', null, 'CLICK_ELEMENT'],
+          ['Do s3 Business Partners', 'blink', null, 'CLICK_ELEMENT'],
+          ['Do s4 New', 'none', null, 'CLICK_NEXT'],
+          ['Do s5 Name', 'highlight', 'BOTTOM', 'CLICK_NEXT'],
+        ],
+      )
+      expect(result.records.map(({ outcome }) => outcome)).not.toContain('NEEDS YOU')
+    }),
+  TIMEOUT,
+)
+
+it.concurrent(
   'puts messages and a branch in their places, and plays the way on which the rule does not hold',
   () =>
-    withBench(openBench(apps, '/office'), async bench => {
+    withBench(openBench(apps, '/office', undefined, { losesCard: true }), async bench => {
       const steps = [
         message({
           id: 'm1',
@@ -152,8 +198,8 @@ it.concurrent(
       const base = planOf('With a branch', steps)
       const split = branch('b1', base, { to: 'step', stepId: 's4' })
       const plan = { ...base, steps: [...steps.slice(0, 3), split, ...steps.slice(3)] }
-      const { records, problem } = await bench.run(plan)
-      expect({ problem, questions: bench.questions, again: triedAgain(records) }).toEqual({
+      const { records, problem, ledger } = await bench.run(plan)
+      expect({ problem, questions: bench.questions, again: triedAgain(ledger) }).toEqual({
         problem: null,
         questions: [],
         again: [],
@@ -186,14 +232,14 @@ it.concurrent(
   'follows a branch whose rule holds, and does not call the steps it passes over tested',
   () =>
     withBench(
-      openBench(apps, '/office', () => 'stop', { holds: ['User is new'] }),
+      openBench(apps, '/office', () => 'stop', { holds: ['User is new'], losesMenu: true }),
       async bench => {
         const steps = [step(NEW), step(NAME), step(COUNTRY), step(CLOSE)]
         const base = planOf('Rule holds', steps)
         const split = branch('b1', base, { to: 'step', stepId: 's4' })
         const jump = { ...base, steps: [steps[0]!, split, ...steps.slice(1)] }
-        const { records, problem } = await bench.run(jump)
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        const { records, problem, ledger } = await bench.run(jump)
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
         const preview = records.map(({ checks }) => checks.find(({ name }) => name === 'preview')!)
         expect(preview.map(({ status }) => status)).toEqual([
           'pass',
@@ -222,7 +268,7 @@ it.concurrent(
 )
 
 it.concurrent(
-  'starts the preview at an entry point whose rule holds, and leads into another workflow',
+  'previews from the first step in spite of an entry point, and leads into another workflow',
   () =>
     withBench(
       openBench(apps, '/office', () => 'stop', { holds: ['User is an approver'] }),
@@ -234,14 +280,20 @@ it.concurrent(
           step(COUNTRY),
           step(CLOSE),
         ])
-        const { records, problem } = await bench.run(plan)
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
-        const first = records[0]!.checks.find(({ name }) => name === 'preview')
-        expect(first).toMatchObject({
-          status: 'not-tested',
-          detail: 'The workflow started at a later step, so it was not played.',
-        })
-        expect(records.slice(1).map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED'])
+        const { records, problem, ledger } = await bench.run(plan)
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
+        const isDone = (done: typeof records) => {
+          expect(done.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED', 'PASSED'])
+          expect(done.map(({ state }) => state)).toEqual(Array(4).fill('previewed'))
+          expect(done[1]!.note).toContain('went in after the preview')
+          const entries = draftOf('Second door').steps.map(({ look }) => look.hasEntryRule)
+          expect(entries).toEqual([false, true, false, false])
+        }
+        isDone(records)
+        // Now the draft has the entry point from the start.
+        const resumed = await bench.run(plan, { resume: ledger.runId })
+        expect(resumed.problem).toBeNull()
+        isDone(resumed.records)
 
         const steps = [step(NEW), step(COUNTRY), step(CLOSE)]
         const away = branch('b1', planOf('x', steps), {
@@ -256,6 +308,22 @@ it.concurrent(
           'another workflow',
         )
         expect(draftOf('Elsewhere').steps[1]!.branch).toEqual({ hasRule: true, to: 'workflow', order: null })
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'works in a narrow window as well, where the workflow settings are a screen of their own',
+  () =>
+    withBench(
+      openBench(apps, '/office', () => 'stop', { narrow: true }),
+      async bench => {
+        const { records, problem, ledger } = await bench.run(
+          planOf('Narrow', [step(NEW), step(COUNTRY), step(CLOSE)]),
+        )
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
+        expect(records.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED'])
       },
     ),
   TIMEOUT,
@@ -323,13 +391,13 @@ it.concurrent(
         ]
         const lost = branch('b1', planOf('x', steps), { rule: 'Also missing' })
         const plan = planOf('Without them', [steps[0]!, lost, ...steps.slice(1)])
-        const { records, problem } = await bench.run(plan)
-        expect({ problem, again: triedAgain(records) }).toEqual({ problem: null, again: [] })
+        const { records, problem, ledger } = await bench.run(plan)
+        expect({ problem, again: triedAgain(ledger) }).toEqual({ problem: null, again: [] })
         expect(bench.questions.map(({ title }) => title)).toEqual([
           'Studio does not offer "Lost film"',
           'Studio does not offer "Unfinished film"',
-          'Studio does not offer "Nobody made this"',
           'Studio does not offer "Also missing"',
+          'Studio does not offer "Nobody made this"',
         ])
         expect(bench.questions[1]!.detail).toContain('in grey')
         expect(records[0]!.note).toContain('left out')
@@ -345,7 +413,7 @@ it.concurrent(
 it.concurrent(
   'changes settings, messages and branches while it runs, also in steps that are saved',
   () =>
-    withBench(openBench(apps, '/office'), async bench => {
+    withBench(openBench(apps, '/office', undefined, { losesMenu: true }), async bench => {
       const assistant = understanding({
         blink: { kind: 'setting', stepId: 's1', setting: 'highlight', value: 'blink' },
         'extra button': {
@@ -362,9 +430,16 @@ it.concurrent(
         },
         'no welcome': { kind: 'remove-step', stepId: 'm1' },
       })
+      const readMore = {
+        label: 'Read more',
+        as: 'link',
+        opens: 'link',
+        target: 'Intranet page',
+        step: null,
+      } as const
       const plan = planOf('Changed on the way', [
         message({ id: 'm1', name: 'Welcome', text: 'Hello.' }),
-        step(NEW),
+        step({ ...NEW, settings: { buttons: [readMore] } }),
         step(COUNTRY),
         step(CLOSE),
       ])
@@ -374,7 +449,7 @@ it.concurrent(
         'approver branch: User is an approver',
       ]
       let isPlayed = false
-      const { records, problem } = await bench.run(plan, {
+      const { records, problem, ledger } = await bench.run(plan, {
         assistant,
         procedure: plan.steps.map(({ source }) => source).join('\n'),
         onLive: (event, { say }) => {
@@ -386,14 +461,17 @@ it.concurrent(
           }
         },
       })
-      expect({ problem, questions: bench.questions, again: triedAgain(records) }).toEqual({
+      expect({ problem, questions: bench.questions, again: triedAgain(ledger) }).toEqual({
         problem: null,
         questions: [],
         again: [],
       })
       const draft = draftOf('Changed on the way')
       expect(draft.steps.map(({ kind }) => kind)).toEqual(['control', 'branch', 'control', 'control'])
-      expect(draft.steps[0]!.look).toMatchObject({ highlight: 'blink', buttons: [{ label: 'Watch' }] })
+      expect(draft.steps[0]!.look).toMatchObject({
+        highlight: 'blink',
+        buttons: [{ label: 'Read more' }, { label: 'Watch' }],
+      })
       expect(draft.steps[1]!.branch).toMatchObject({ hasRule: true, to: 'end' })
       expect(records.map(({ outcome }) => outcome)).toEqual(['PASSED', 'PASSED', 'PASSED', 'PASSED'])
     }),

@@ -58,6 +58,18 @@ describe('consequenceOf', () => {
   it('goes by the LN command code when the label says nothing', () => {
     expect(consequenceOf(info({ label: '???', code: 'std-file.save' }), ln)).toBe('final')
     expect(consequenceOf(info({ label: '', code: 'std-edit.new' }), ln)).toBe('none')
+    expect(consequenceOf(info({ label: '???', code: 'std-file.save_and_print' }), ln)).toBe('final')
+    expect(consequenceOf(info({ label: '???', code: 'std-file.saved' }), ln)).toBe('none')
+    // Not among the final ones, but nobody would call it harmless.
+    expect(consequenceOf(info({ label: '', code: 'form-order.close_and_save' }), ln)).toBe('unclear')
+    expect(consequenceOf(info({ label: 'Close', code: 'form-order.close_and_save' }), ln)).toBe('none')
+    for (const label of ['✓', '✕', '\ue872', ' '])
+      for (const code of [null, 'form-order.apply', 'form-order.check_in', 'form-order.cancel_order'])
+        expect(consequenceOf(info({ label, code }), ln)).toBe('unclear')
+    // A name from beside it can only make it worse.
+    const beside = { labelSource: 'nearby text' as const, code: 'form-order.apply' }
+    expect(consequenceOf(info({ ...beside, label: 'Delete' }), ln)).toBe('final')
+    expect(consequenceOf(info({ ...beside, label: 'Address' }), ln)).toBe('unclear')
   })
 
   it('takes a tree entry for a screen, and is not sure about pop-up menus, links and nameless buttons', () => {
@@ -95,6 +107,29 @@ describe('judge', () => {
     expect(judge({ ...base, step: planStep(), info: info({ label: 'Submit' }) }).kind).toBe('capture-only')
   })
 
+  it.each([
+    'Authorize',
+    'Resubmit',
+    'Unpost',
+    'Terminate Contract',
+    'Cancel Order',
+    'Close Order',
+    'Cancel order (Esc)',
+    'Close order Details cannot be changed any more',
+  ])('never presses "%s", also when the plan does not call it final', label => {
+    expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('capture-only')
+  })
+
+  it.each([
+    'Close order details',
+    'Close order details panel (Esc)',
+    'Cancel order search',
+    'Create invoice report',
+    'Post codes',
+  ])('presses "%s", which only opens or closes something', label => {
+    expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('allow')
+  })
+
   it('never presses anything for a message or a branch', () => {
     for (const action of ['message', 'branch'] as const)
       expect(judge({ ...base, step: planStep({ action }), info: info() }).kind).toBe('refuse')
@@ -111,6 +146,13 @@ describe('judge', () => {
     expect(judge({ ...base, step, info: info({ label: 'Actions', tag: 'select' }) }).kind).toBe('ask')
     const harmless = planStep({ action: 'select', sampleData: 'Germany' })
     expect(judge({ ...base, step: harmless, info: info({ label: 'Country' }) }).kind).toBe('allow')
+  })
+
+  it('asks before pressing a cell of a list that is looked for by the name of an act', () => {
+    const cell = info({ kind: 'cell', label: 'Actions', isRecordData: true, consequence: 'none' })
+    const verdict = (sampleData: string) =>
+      judge({ ...base, step: planStep({ kind: 'cell', sampleData }), info: cell }).kind
+    expect(['Post invoice', 'Delete', 'Riverton'].map(verdict)).toEqual(['ask', 'ask', 'allow'])
   })
 
   it('asks before a switch that acts at once, and lets a box in a form be ticked', () => {
@@ -179,6 +221,7 @@ describe('the one press of "Save" a person can allow', () => {
 
   it('goes by what the button really is', () => {
     expect(kindFor({ label: 'Save', code: 'std-edit.delete' }, ln)).toBe('capture-only')
+    expect(kindFor({ label: 'Save', code: 'std-file.save_exit' }, ln)).toBe('capture-only')
     // The label is the plan's word here. The real one is withheld, and it is not a plain save.
     expect(kindFor({ label: 'Save', isRecordData: true })).toBe('capture-only')
     expect(kindFor({ label: 'Save', labelSource: 'nearby text' })).toBe('capture-only')

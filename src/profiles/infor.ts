@@ -73,7 +73,7 @@ export const inforLn = profile({
     {
       match: '[id]',
       attribute: 'id',
-      pattern: '-((?:std|form|list|text|menu|view)-[a-z]+\\.[a-z0-9.]+)(?:-n\\d+)?$',
+      pattern: '-((?:std|form|list|text|menu|view)-[a-z]+\\.[a-z0-9._]+)(?:-n\\d+)?$',
       template: '[id*="-$1"]',
       reason: 'the button by its command code',
     },
@@ -90,7 +90,7 @@ export const inforLn = profile({
     {
       match: '[id]',
       attribute: 'id',
-      pattern: '((?:std|form|list|text|menu|view)-[a-z]+\\.[a-z0-9.]+?)(?:-n\\d+)?$',
+      pattern: '((?:std|form|list|text|menu|view)-[a-z]+\\.[a-z0-9._]+?)(?:-n\\d+)?$',
     },
     { match: '[id]', attribute: 'id', pattern: '-([a-z]{4,6}\\d{3}\\.[a-z0-9]+)(?:-|$)' },
     { match: '[id^="node-"]', attribute: 'id', pattern: '^node-(.+)$' },

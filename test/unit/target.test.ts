@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlanStep } from '../../src/core/plan.js'
-import type { ElementInfo } from '../../src/core/types.js'
+import { MAYBE_RECORD, type ElementInfo } from '../../src/core/types.js'
 import { agrees, decide, rank } from '../../src/orchestrator/target.js'
 import { info, planStep } from './make.js'
 
@@ -14,6 +14,20 @@ describe('choosing a control without AI', () => {
       kind: 'certain',
       item: wanted,
     })
+  })
+
+  it('sees that another one fits as well, although its name can be that of a record', () => {
+    const box = { label: 'Active', kind: 'checkbox' } as const
+    const items = [info({ id: 1, ...box }), info({ id: 2, ...box, labelSource: MAYBE_RECORD })]
+    const step = planStep({ label: 'Active' })
+    expect(decided(step, items)).toEqual({ kind: 'twins', items })
+    expect(decided(step, [items[0]!, { ...items[1]!, kind: 'link' }]).kind).toBe('certain')
+    const pressed = [
+      info({ id: 1, label: 'Active', kind: 'link' }),
+      { ...items[1]!, kind: 'button' as const },
+    ]
+    expect(decided(step, pressed).kind).toBe('twins')
+    expect(decided({ ...step, kind: 'link' }, pressed).kind).toBe('certain')
   })
 
   it('tells two "Master Data" folders apart by their path', () => {
@@ -46,6 +60,33 @@ describe('choosing a control without AI', () => {
     expect(decided(step, [filter, field])).toEqual({ kind: 'certain', item: field })
     expect(decided({ ...step, kind: 'filter' }, [filter, field])).toEqual({ kind: 'certain', item: filter })
     expect(decided(step, [filter]).kind).toBe('nothing')
+  })
+
+  it('takes the field a lookup button stands beside for its name', () => {
+    const items = [
+      info({ id: 1, label: 'Zoom', beside: 'Address' }),
+      info({ id: 2, label: 'Zoom', beside: 'Contact' }),
+      info({ id: 3, label: 'Address', kind: 'text' }),
+    ]
+    for (const label of ['Address', 'Address lookup', 'magnifying glass next to Address'])
+      expect(decided(planStep({ label }), items).kind).toBe(label.includes('next') ? 'unsure' : 'certain')
+    expect(decided(planStep({ label: 'Address' }), items)).toEqual({ kind: 'certain', item: items[0] })
+    expect(decided(planStep({ label: 'Address', action: 'type' }), items)).toMatchObject({ item: items[2] })
+  })
+
+  it('prefers what carries the name itself, unless the plan speaks of a button', () => {
+    const tab = info({ id: 1, label: 'Address', kind: 'tab' })
+    const lookup = info({ id: 2, label: 'Zoom', beside: 'Address' })
+    for (const items of [
+      [tab, lookup],
+      [lookup, tab],
+    ]) {
+      expect(decided(planStep({ label: 'Address' }), items)).toEqual({ kind: 'certain', item: tab })
+      expect(decided(planStep({ label: 'Address', kind: 'button' }), items)).toEqual({
+        kind: 'certain',
+        item: lookup,
+      })
+    }
   })
 
   it('never types into a button or clicks a record nobody asked for', () => {

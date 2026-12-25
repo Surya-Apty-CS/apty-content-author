@@ -25,6 +25,7 @@ let listing = []
 let query = ''
 let flow = null
 let dirty = false
+let settling = null
 let open = null
 let balloons = false
 let menu = null
@@ -54,13 +55,16 @@ const api = async (method, path, body) => {
   })
   return response.ok ? response.json() : Promise.reject(new Error(String(response.status)))
 }
-const toHost = message => hostTab !== null && chrome.tabs.sendMessage(hostTab, message).catch(() => undefined)
+const toHost = message =>
+  hostTab !== null &&
+  chrome.tabs.sendMessage(hostTab, { ...message, pickHold: config.pickHold }).catch(() => undefined)
 const toggle = (qa, checked, onchange) => {
   const input = el('input', { type: 'checkbox', onchange: event => onchange(event.target.checked) })
   input.checked = checked
   return el('label', { 'data-qa': qa }, input)
 }
 const change = () => {
+  clearTimeout(settling)
   dirty = true
 }
 
@@ -75,8 +79,20 @@ const choices = (names, action) =>
   el(
     'div',
     { role: 'listbox' },
+    // As in Studio, the search box counts as an option, and all its text is one invisible character.
+    el(
+      'div',
+      { role: 'option' },
+      el('span', {}, '\u200b'),
+      el('input', { placeholder: 'Search by name...' }),
+    ),
     ...names.map((name, index) =>
-      el('div', { role: 'option', onclick: () => show(action(index, name)) }, el('span', {}, name)),
+      el(
+        'div',
+        { role: 'option', onclick: () => show(action(index, name)) },
+        el('div', {}, name.slice(0, 1)),
+        el('div', {}, name),
+      ),
     ),
   )
 
@@ -198,52 +214,75 @@ const screens = {
       button(`${F}back-button`, 'Back', leave),
       el(
         'div',
-        { 'data-qa': `${W}flowchart-canvas` },
+        { 'data-qa': `${W}flowchart-canvas`, onwheel: moveDrawing, onscroll: undoScroll },
+        el('div', { id: 'drawing' }, ...items),
+      ),
+      el(
+        'div',
+        { id: 'over-drawing' },
         toggle(`${W}show-balloons-switch`, balloons, on => {
           balloons = on
           draw()
         }),
-        ...items,
       ),
-      button(`${W}continue-button`, 'Settings', () => {
-        screen = 'settings'
-        draw()
-      }),
+      // In a wide window, what is open beside the drawing is a branch, or else the settings of the workflow.
+      ...(config.narrow
+        ? [
+            button(`${W}continue-button`, 'Settings', () => {
+              screen = 'settings'
+              draw()
+            }),
+          ]
+        : side
+          ? []
+          : workflowSettings()),
       preview
-        ? button(`${W}preview-stop-button`, 'Stop preview', stopPreview)
-        : button(`${W}preview-button`, 'Preview', () => {
-            menu = 'preview'
-            draw()
-          }),
+        ? Object.assign(button(`${W}preview-stop-button`, 'Stop preview', stopPreview), {
+            disabled: preview.isEnding === true,
+          })
+        : flow.id
+          ? button(`${W}preview-button`, 'Preview', () => {
+              menu = 'preview'
+              draw()
+            })
+          : null,
       menu === 'preview' ? button(`${W}preview-draft-menu-item`, 'Draft', startPreview) : null,
       menu === 'discard'
-        ? el('div', { 'data-qa': 'studio-popup-common-discard-dialog' }, 'Discard changes?')
+        ? el(
+            'div',
+            { 'data-qa': 'studio-popup-common-discard-dialog' },
+            'Discard changes?',
+            button('studio-popup-common-discard-dialog-confirm-btn', 'Yes', () => {
+              menu = null
+              return openList()
+            }),
+            button('studio-popup-common-discard-dialog-cancel-btn', 'No', () => show(null)),
+          )
         : null,
     ]
   },
-  settings: () => {
-    const name = el('input', {
-      'data-qa': `${W}name-input`,
-      oninput: event => {
-        flow.locales[0].name = event.target.value
-        change()
-        save.disabled = false
-      },
-    })
-    name.value = flow.locales[0].name
-    const save = button(`${W}create-button`, 'Save', saveFlow)
-    save.disabled = !dirty
-    return [
-      button(`${F}back-button`, 'Back', () => {
-        screen = 'canvas'
-        draw()
-      }),
-      el('span', { 'data-qa': `${F}title` }, 'Workflow settings'),
-      name,
-      save,
-    ]
-  },
+  settings: () => [
+    button(`${F}back-button`, 'Back', () => {
+      screen = 'canvas'
+      draw()
+    }),
+    ...workflowSettings(),
+  ],
   step: stepForm,
+}
+const workflowSettings = () => {
+  const name = el('input', {
+    'data-qa': `${W}name-input`,
+    oninput: event => {
+      flow.locales[0].name = event.target.value
+      change()
+      save.disabled = false
+    },
+  })
+  name.value = flow.locales[0].name
+  const save = button(`${W}create-button`, 'Save', saveFlow)
+  save.disabled = !dirty
+  return [el('span', { 'data-qa': `${F}title` }, 'Workflow settings'), name, save]
 }
 const plus = index =>
   el(
@@ -315,9 +354,35 @@ const insert = (index, given) => {
   change()
   return step
 }
+// As in Studio, the drawing is moved by the wheel only, and what lies at its top edge is under a bar.
+let moved = 0
+let shownSteps = 0
+const placeDrawing = (to = moved) => {
+  const drawing = document.getElementById('drawing')
+  if (!drawing) return
+  const room = drawing.parentElement.clientHeight - drawing.offsetHeight - 40
+  moved = Math.min(40, Math.max(room, to))
+  drawing.style.transform = `translateY(${moved}px)`
+}
+const moveDrawing = event => placeDrawing(moved - event.deltaY / 2)
+const undoScroll = event => event.currentTarget.scrollTo(0, 0)
+/** A step that was added is chosen, and Studio brings the chosen one into sight. */
+const followNewStep = () => {
+  if (screen !== 'canvas') return
+  placeDrawing(flow.steps.length > shownSteps ? -Infinity : moved)
+  shownSteps = flow.steps.length
+  // An open menu lies over everything in Studio, and is never cut off.
+  const open = document.querySelector('#drawing .menu')?.getBoundingClientRect()
+  const { bottom } = document.getElementById('drawing').parentElement.getBoundingClientRect()
+  if (open && open.bottom > bottom) {
+    moved -= open.bottom - bottom
+    document.getElementById('drawing').style.transform = `translateY(${moved}px)`
+  }
+}
 const draw = () => {
   root.replaceChildren(...[...screens[screen](), ...panels()].filter(Boolean))
   if (screen === 'list') rows()
+  followNewStep()
 }
 let searching = 0
 const rows = () => {
@@ -362,8 +427,10 @@ async function chooseApp(name) {
   // Another application has another page, and another host than a run may use.
   const url = new URL(isWanted ? config.url : '/office?wait=1500', config.url)
   if (!isWanted) url.hostname = 'other.localhost'
+  const openSecond = () => chrome.tabs.create({ url: config.url, active: false })
+  if (isWanted && config.opensTwice === 'before') await openSecond()
   hostTab = (await chrome.tabs.create({ url: url.href })).id
-  if (isWanted && config.opensTwice) await chrome.tabs.create({ url: config.url, active: false })
+  if (isWanted && config.opensTwice === 'after') await openSecond()
   loading = false
   draw()
 }
@@ -407,13 +474,22 @@ async function saveFlow() {
     flow.steps.forEach(step => {
       step.advanceOn = ['CLICK_NEXT']
     })
-  flow = await api(flow.id ? 'PUT' : 'POST', flow.id ? `/workflow/${flow.id}` : '/workflow', flow)
+  const answer = await api(flow.id ? 'PUT' : 'POST', flow.id ? `/workflow/${flow.id}` : '/workflow', flow)
+  // Only now does the answer take the place of what is on the screen, whatever has changed there meanwhile.
+  await new Promise(resolve => setTimeout(resolve, 150))
+  flow = answer
   if (config.losesTriggers)
     flow.steps.forEach(step => {
       step.advanceOn = ['CLICK_NEXT']
     })
-  dirty = false
   draw()
+  // Studio compares only after a pause. Then it draws anew, and a menu between two steps is gone.
+  clearTimeout(settling)
+  settling = setTimeout(() => {
+    dirty = false
+    if (menu?.startsWith?.('plus-')) menu = null
+    if (screen !== 'list' && screen !== 'home') draw()
+  }, 300)
 }
 const otherStep = stepId =>
   newStep({
@@ -449,14 +525,24 @@ const showStep = () => {
         workflow: flow.locales[0].name,
         last: preview.index === flow.steps.length - 1,
         run: preview.run,
+        frameDelay: config.frameDelay ?? 500,
       })
-    : stopPreview()
+    : endPreview()
 }
-function startPreview() {
+/** After its last step a preview goes by itself, and the button to stop it goes a moment later than the balloon. */
+function endPreview() {
+  const ending = preview
+  ending.isEnding = true
+  toHost({ type: 'hide' })
+  draw()
+  setTimeout(() => preview === ending && stopPreview(), 400)
+}
+async function startPreview() {
   menu = null
-  const entry = flow.steps.findLastIndex(({ enableEntryPoint, entryPointRuleId: rule }) =>
-    (config.holds ?? []).some(name => enableEntryPoint && rule === `id of ${name}`),
-  )
+  // Studio plays what is stored, so it saves first.
+  if (dirty) await saveFlow()
+  // A preview does not ask whether the rule of an entry point holds.
+  const entry = flow.steps.findLastIndex(({ enableEntryPoint }) => enableEntryPoint)
   preview = { index: Math.max(0, entry), run: Date.now() }
   draw()
   showStep()
@@ -467,6 +553,16 @@ function stopPreview() {
   draw()
 }
 
+// Studio can draw anew at any moment. Here it does so right before the first press on every kind of entry.
+const lost = new Set()
+document.addEventListener('pointerover', event => {
+  const entry = event.target.closest('[data-qa$="-menu-item"], [role="menuitem"]')
+  const name = entry?.dataset.qa ?? entry?.textContent
+  if (!config.losesMenu || !entry || lost.has(name)) return
+  lost.add(name)
+  menu = null
+  draw()
+})
 // A press beside an open menu closes it, as Studio's menus do.
 document.addEventListener('mousedown', event => {
   if (!menu || event.target.closest('button, [role]')) return
@@ -481,10 +577,12 @@ document.addEventListener('keydown', event => {
 })
 // Studio works with the tab in front. When another one comes forward, a preview is over.
 chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  if (!preview || tabId === hostTab) return
+  if (hostTab === null || tabId === hostTab) return
   // A tab that has only just opened has no address yet, and one can be gone again already.
   const { url } = await chrome.tabs.get(tabId).catch(() => ({}))
-  if (!url?.startsWith('chrome-extension:')) stopPreview()
+  if (preview) {
+    if (!url?.startsWith('chrome-extension:')) stopPreview()
+  } else if (!capturing && url?.startsWith(new URL(config.url).origin)) hostTab = tabId
 })
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.tab?.id !== hostTab) return

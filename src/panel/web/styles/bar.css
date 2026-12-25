@@ -1,0 +1,157 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 12px 32px;
+  min-height: 60px;
+  padding: 10px 24px;
+  background: var(--bar);
+  color: #fff;
+}
+.bar :focus-visible {
+  outline-color: #d0b3ff;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--bar-text-2);
+  font: 500 16px/1.2 var(--head);
+  white-space: nowrap;
+}
+.brand b {
+  color: #fff;
+  font-weight: 500;
+}
+.brand svg {
+  width: 28px;
+  height: 28px;
+}
+.brand rect {
+  fill: #ff591a;
+}
+.brand path {
+  fill: #fff;
+}
+.stages {
+  display: flex;
+  gap: 24px;
+  color: var(--bar-text-2);
+  font-weight: 500;
+  font-size: 13px;
+}
+.stages li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stages .marker {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--bar-line);
+  border-radius: 50%;
+  font-size: 12px;
+}
+.stages .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
+}
+.stages [aria-current] {
+  color: #fff;
+}
+.stages [aria-current] .marker {
+  border-color: #ff591a;
+  background: #ff591a;
+}
+.stages .done .marker {
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.16);
+  color: #fff;
+}
+.mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mode::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.5);
+}
+.mode.busy::before {
+  background: #66bb6a;
+}
+.mode.open {
+  color: #ffb74d;
+}
+.mode.open::before {
+  background: currentcolor;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mode[hidden] + .controls {
+  margin-left: auto;
+}
+.bar-button {
+  min-height: 36px;
+  padding: 5px 14px;
+  border-color: var(--bar-line);
+  font-size: 14px;
+  line-height: 22px;
+}
+.bar-button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.12);
+}
+.bar-button:disabled {
+  background: rgb(255 255 255 / 0.12);
+  color: var(--bar-text-2);
+}
+.bar-button.stop {
+  color: #ff9a93;
+}
+.speed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 8px;
+  color: var(--bar-text-2);
+  font-size: 13px;
+}
+.speed select {
+  width: auto;
+  min-height: 36px;
+  padding: 4px 32px 4px 12px;
+  border-color: var(--bar-line);
+  background-color: var(--bar);
+  color: #fff;
+  font-size: 14px;
+}
+.speed select:hover {
+  border-color: #fff;
+}
+/* The names of the other parts give way to what is needed more. */
+@media (max-width: 1180px) {
+  .bar:has(.controls:not([hidden])) .stages {
+    gap: 10px;
+  }
+  .bar:has(.controls:not([hidden])) .stages li:not([aria-current]) {
+    gap: 0;
+    font-size: 0;
+  }
+}
+@media (max-width: 760px) {
+  .bar {
+    flex-wrap: wrap;
+    padding-inline: 16px;
+  }
+}
