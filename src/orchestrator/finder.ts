@@ -3,7 +3,7 @@ import type { AppDriver, Marked } from '../app/driver.js'
 import type { Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
-import { AuthoringError, CHOSEN_VALUE, StoppedError, type ElementInfo } from '../core/types.js'
+import { AuthoringError, StoppedError, WITHHELD, type ElementInfo } from '../core/types.js'
 import { agrees, decide, fits, MAX_CANDIDATES, rank, resembles, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
 
@@ -42,7 +42,7 @@ export const place = ({ info }: Target): string =>
 
 /** Whether the AI may hear of it. What a list offers or shows as chosen are values, often the names of records. */
 const mayBeTold = ({ info }: Target): boolean =>
-  !info.isRecordData && info.kind !== 'option' && info.labelSource !== CHOSEN_VALUE
+  !info.isRecordData && info.kind !== 'option' && !WITHHELD.has(info.labelSource)
 
 /** What else could carry out the action, for when the labels alone settle nothing. */
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {

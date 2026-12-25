@@ -424,6 +424,11 @@ it.concurrent(
   40_000,
 )
 
+it('knows a field by the words before it, also when they are not told to the AI', async () => {
+  const table = `<table><tr><td>Number</td><td>10</td></tr><tr><td>Remark</td><td><input></td></tr></table>`
+  expect(await search('Remark', { action: 'type' }, table)).toMatchObject({ kind: 'text', questions: [] })
+})
+
 it('tells the AI of controls, and not of what they show', async () => {
   const told: ElementInfo[] = []
   const assistant = {
@@ -443,9 +448,15 @@ it('tells the AI of controls, and not of what they show', async () => {
       <tr><td><input><button title="Address search" class="icon-lookup"></button></td></tr></table>
     <table><tr><th>Customer</th><th><button aria-haspopup="listbox">Status</button></th><th></th></tr>
       <tr><td>Jane Example</td><td><input></td><td><input></td></tr></table>
+    <table><tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input></td></tr></table>
+    <table><tr><td>Number</td><td>10</td></tr><tr><td>Address five:</td><td><input></td></tr></table>
+    <table><tr><td>Address six</td><td><input></td></tr><tr><td>Address seven</td><td><input></td></tr></table>
     <div onclick="1">Address four <span role="combobox">Jane Example</span></div>`
+  await search('Address', { action: 'type' }, body, 1_000, assistant)
   await search('Address', {}, body, 1_000, assistant)
-  expect(told.map(({ label }) => label)).toEqual(expect.arrayContaining(['Address card', 'Address list']))
+  expect(told.map(({ label }) => label)).toEqual(
+    expect.arrayContaining(['Address card', 'Address list', 'Address five', 'Address six', 'Address seven']),
+  )
   const words = told.map(({ label, sectionForAi, beside }) => [label, sectionForAi, beside]).join()
   expect(words).not.toMatch(/Example|Ltd/)
   for (const kept of ['Orders', 'Bills', 'Goods']) expect(words).toContain(kept)

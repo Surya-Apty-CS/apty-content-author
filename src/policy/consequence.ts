@@ -1,5 +1,5 @@
 import { normalise } from '../core/text.js'
-import type { Consequence, ElementInfo } from '../core/types.js'
+import { MAYBE_RECORD, type Consequence, type ElementInfo } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 
 /** Words on buttons that commit, send or destroy something, in the languages the applications ship in. */
@@ -83,7 +83,7 @@ const HARMLESS = /\b(?:save as$|post code|remove filters?|clear filters?|send to
 const FINAL = new Set(FINAL_WORDS)
 const DOUBTFUL = new Set(DOUBTFUL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
-export const BORROWED: ReadonlySet<string> = new Set(['nearby text', 'column'])
+export const BORROWED: ReadonlySet<string> = new Set(['nearby text', MAYBE_RECORD, 'column'])
 /** Whether nothing but its picture tells one control from another. */
 export const isKnownByPicture = (
   info: Pick<ElementInfo, 'label' | 'labelSource' | 'isRecordData'>,

@@ -85,8 +85,12 @@ export interface CheckResult {
 /** `unclear` is for a person to decide. */
 export type Consequence = 'none' | 'unclear' | 'final'
 
-/** Where the label of a dropdown comes from that shows nothing but what was chosen. It must not leave the computer. */
+/** Where the label of a dropdown comes from that shows nothing but what was chosen. */
 export const CHOSEN_VALUE = 'chosen value'
+/** Where a label comes from that names a field, or the record of its row: nothing in the table says which. */
+export const MAYBE_RECORD = 'nearby text in a table'
+/** Labels from here must not leave the computer. */
+export const WITHHELD: ReadonlySet<string> = new Set([CHOSEN_VALUE, MAYBE_RECORD])
 
 /** Lets a key into a field. Its label and row can change with every key, so only the place counts. */
 export const TYPING = 'typing'

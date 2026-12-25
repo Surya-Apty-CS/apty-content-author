@@ -5,7 +5,13 @@ import { HandedBack } from '../core/control.js'
 import { isDrawn, MAX_STEP_NAME, type PlanStep } from '../core/plan.js'
 import { STUDIO_DEFAULTS } from '../core/settings.js'
 import { clip, normalise } from '../core/text.js'
-import { AuthoringError, StoppedError, type ActionKind, type ElementInfo } from '../core/types.js'
+import {
+  AuthoringError,
+  MAYBE_RECORD,
+  StoppedError,
+  type ActionKind,
+  type ElementInfo,
+} from '../core/types.js'
 import { applyCorrections } from './apply.js'
 import { commit, insertDrawn } from './commit.js'
 import { insertStep, renamed } from './corrections.js'
@@ -412,7 +418,10 @@ export class Author {
       checks: [
         {
           name: 'meaning',
-          status: found.how === 'exact label' && info.labelSource === 'nearby text' ? 'caution' : 'pass',
+          status:
+            found.how === 'exact label' && ['nearby text', MAYBE_RECORD].includes(info.labelSource)
+              ? 'caution'
+              : 'pass',
           detail: `Found by: ${found.how}.`,
         },
       ],

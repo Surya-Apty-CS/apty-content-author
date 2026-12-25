@@ -1,6 +1,13 @@
 import { squash } from '../core/text.js'
 import { consequenceOf, isFinalWord } from '../policy/consequence.js'
-import { CHOSEN_VALUE, type Consequence, type ElementInfo, type ElementKind } from '../core/types.js'
+import {
+  CHOSEN_VALUE,
+  MAYBE_RECORD,
+  WITHHELD,
+  type Consequence,
+  type ElementInfo,
+  type ElementKind,
+} from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 import { isPassingClass } from './selectors.js'
 import {
@@ -252,6 +259,22 @@ function nearbyText(element: Element, row: Element | null): string {
   return ''
 }
 
+/**
+ * Whether the first rows of the table around a field can hold its headings, though nothing marks them. What stands
+ * before the field is then the record.
+ */
+function canBeInList(field: Element): boolean {
+  const row = closest(field, 'tr') as HTMLTableRowElement | null
+  const table = row?.closest('table')
+  if (!row || !table) return false
+  const above = Array.from({ length: Math.min(3, row.rowIndex) }, (_, at) => [...table.rows[at]!.cells])
+  return above.some(
+    cells =>
+      cells.every(cell => fieldsIn(cell) === 0) &&
+      cells.filter(cell => visibleText(cell, { limit: 1 })).length > 1,
+  )
+}
+
 const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title', 'alt']
 
 export function labelOf(element: Element, profile: AppProfile): { label: string; source: string } {
@@ -308,7 +331,14 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     ['placeholder', () => element.getAttribute('placeholder') ?? ''],
     ['column', () => columnOf(element)],
     [CHOSEN_VALUE, () => (showsValue(element) ? columnOf(element, true) : '')],
-    ['nearby text', () => (showsValue(element) ? nearbyText(element, rowOf(element, profile)) : '')],
+    [
+      'nearby text',
+      () => {
+        const text = showsValue(element) ? nearbyText(element, rowOf(element, profile)) : ''
+        return text.endsWith(':') || !canBeInList(element) ? text : ''
+      },
+    ],
+    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element, rowOf(element, profile)) : '')],
   ]
   for (const [source, read] of answers) {
     const label = squash(read()).replace(/[\s*:]+$/, '')
@@ -348,7 +378,7 @@ function besideOf(
     if (!field) continue
     const isMeant = says || !holdsLookup(holder)
     const name = labelOf(field, profile)
-    return isMeant && name.source !== CHOSEN_VALUE ? name.label : ''
+    return isMeant && !WITHHELD.has(name.source) ? name.label : ''
   }
   return ''
 }
