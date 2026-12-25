@@ -25,6 +25,9 @@ function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 
   const app = {
     page: { url: () => url },
     show: async (target: Target) => target,
+    pointedAt: async (target: Target) => ({ ...target, info: info(now) }),
+    mark: async () => [],
+    clearPointer: async () => undefined,
     perform,
     frames: {
       call: async (_: unknown, name: string) => (name === 'describe' ? info(now) : { profileId: 'generic' }),

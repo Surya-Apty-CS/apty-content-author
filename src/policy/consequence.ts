@@ -84,6 +84,10 @@ const FINAL = new Set(FINAL_WORDS)
 const DOUBTFUL = new Set(DOUBTFUL_WORDS)
 /** Names taken from around a control. They do not tell what it does. */
 export const BORROWED: ReadonlySet<string> = new Set(['nearby text', 'column'])
+/** Whether nothing but its picture tells one control from another. */
+export const isKnownByPicture = (
+  info: Pick<ElementInfo, 'label' | 'labelSource' | 'isRecordData'>,
+): boolean => !normalise(info.label) || BORROWED.has(info.labelSource) || info.isRecordData
 const NAMES_A_PLACE = new Set(['menu-item', 'tab', 'link'])
 
 export type Pressable = Pick<

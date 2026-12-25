@@ -6,6 +6,7 @@ import type {
   SelectorProblem,
   SelectorProposal,
   StoredSelection,
+  TYPING,
   WatchedEvents,
 } from '../core/types.js'
 import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
@@ -99,6 +100,8 @@ export interface PageAgent {
   /** Null when this page never watched it, as after the frame has loaded another one. */
   events(id: number): WatchedEvents | null
   valueMatches(id: number, expected: string): boolean
+  /** Whether a field holds exactly this. */
+  holds(id: number, text: string): boolean
   /** Which of these say this: all of it, or among other words. One inside another counts once. */
   recordsWith(ids: readonly number[], expected: string): Array<{ id: number; whole: boolean }>
   quietFor(): number
@@ -112,7 +115,7 @@ export interface PageAgent {
   frameMatches(element: Element, selector: string): boolean
   frameSelector(element: Element): string
   /** Lets the next press through only if it lands on this element, unchanged. `null` lets none through. */
-  arm(id: number | null, expected: Judged | null): void
+  arm(id: number | null, expected: Judged | typeof TYPING | null): void
   disarm(): PressResult
   /**
    * Holds back every press that Studio's picker did not take. The picker listens on the document, before
@@ -482,6 +485,11 @@ function createAgent(): PageAgent {
       if (!a || !b) return a === b
       const digits = (text: string) => text.replace(/\D/g, '').replace(/^0+/, '')
       return a === b || a.includes(b) || (/^[\d\s]+$/.test(b) && digits(a) === digits(b))
+    },
+
+    holds(id, text) {
+      const element = elementOf(id)
+      return element !== null && ((element as HTMLInputElement).value ?? element.textContent) === text
     },
 
     recordsWith(ids, expected) {

@@ -1,3 +1,4 @@
+import { isGone } from '../app/frames.js'
 import type { Target } from '../app/screen.js'
 import { prove, type Proof } from '../checker/selection.js'
 import { HandedBack } from '../core/control.js'
@@ -483,7 +484,10 @@ class Preview {
       const why =
         'The preview plays the workflow from the start. What comes after this step can only be tested once it is pressed again, which stores another record.'
       // From here on. It can be away already when the person is asked, and that alone is no press.
-      await app.watch(target)
+      await app.watch(target).catch((error: unknown) => {
+        // It can be gone with its frame already, because the person was quick.
+        if (!isGone(error)) throw error
+      })
       if ((await this.run.leaveToPerson(step, target, why)) === 'left') {
         this.repairs.left.add(step.id)
         return false

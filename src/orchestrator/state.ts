@@ -6,7 +6,7 @@ import type { StepRecord } from '../core/ledger.js'
 import { isMadeUp, type PlanStep } from '../core/plan.js'
 import { AuthoringError, StoppedError, ValueRefused, type ElementInfo, type Outcome } from '../core/types.js'
 import { poll } from '../core/wait.js'
-import { isPlainSave } from '../policy/consequence.js'
+import { isKnownByPicture, isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
 import { askAboutHost, askAboutHosts, type HostDeps } from './hosts.js'
@@ -95,19 +95,30 @@ export class RunState extends RunRecords {
 
   /** Whether a step may be carried out. Where the gate has doubts, a person decides. */
   async permit(step: PlanStep, found: Target): Promise<boolean> {
+    const { app } = this.context
     // One reading serves the verdict, the question and the approval, so all three are about the same control.
-    const exact = await this.context.app.frames.call(found.frame, 'describe', found.info.id)
+    let exact = await app.frames.call(found.frame, 'describe', found.info.id)
     // A menu can have closed. It is judged by what was seen, and again when it is open for the press.
-    const info = exact ? { ...exact, label: exact.isRecordData ? found.info.label : exact.label } : found.info
-    const target = { frame: found.frame, info }
+    const read = () =>
+      exact ? { ...exact, label: exact.isRecordData ? found.info.label : exact.label } : found.info
+    let info = read()
     await this.needHost(await frameUrl(found.frame), step.id)
-    const verdict = await this.judged(step, target)
+    let verdict = await this.judged(step, { frame: found.frame, info })
+    if (verdict.kind === 'ask' && exact && isKnownByPicture(exact)) {
+      // The picture that is asked about is the one that is there when it is pressed.
+      exact = (await app.pointedAt({ frame: found.frame, info: exact }))?.info ?? exact
+      info = read()
+      verdict = await this.judged(step, { frame: found.frame, info })
+    }
     if (verdict.kind === 'allow') return true
     if (verdict.kind === 'refuse') throw new AuthoringError(verdict.reason)
     if (verdict.kind === 'capture-only') {
       this.note(step.id, `${verdict.reason} It is captured and never pressed.`)
       return false
     }
+    // Without a name in the question, only the frame around it says which one is meant.
+    const isMarked = exact !== null && isKnownByPicture(exact)
+    if (isMarked) await app.mark([{ frame: found.frame, info }])
     const answer = await this.ask({
       stepId: step.id,
       title: verdict.reason,
@@ -118,6 +129,7 @@ export class RunState extends RunRecords {
         { id: 'stop', label: 'Stop the run' },
       ],
     })
+    if (isMarked) await app.clearPointer()
     if (answer === 'stop') throw new StoppedError()
     if (answer === 'go' && exact) this.approved.set(step.id, approvalOf(step, info))
     return answer === 'go'

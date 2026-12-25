@@ -88,6 +88,9 @@ export type Consequence = 'none' | 'unclear' | 'final'
 /** Where the label of a dropdown comes from that shows nothing but what was chosen. It must not leave the computer. */
 export const CHOSEN_VALUE = 'chosen value'
 
+/** Lets a key into a field. Its label and row can change with every key, so only the place counts. */
+export const TYPING = 'typing'
+
 /** One element of one frame, as the page agent reports it. Never carries a field's value. */
 export interface ElementInfo {
   id: number
@@ -122,16 +125,10 @@ export interface ElementInfo {
   consequence: Consequence
   /** Part of a navigation tree or bar, where an entry names a screen. */
   inNavigation: boolean
-  /**
-   * Tells whether this is still the control a person allowed, without giving away its text: what it is, and after
-   * a slash what it looks like if it does not say what it is. Empty in lists.
-   */
+  /** Tells whether this is still the control a person allowed, without giving away its text. Empty in lists. */
   fingerprint: string
   rect: { x: number; y: number; width: number; height: number }
 }
-
-/** Whether two fingerprints differ in the picture at most, which many buttons change under the pointer. */
-export const isSameButForPicture = (a: string, b: string): boolean => a.split('/')[0] === b.split('/')[0]
 
 export interface FrameSummary {
   profileId: string

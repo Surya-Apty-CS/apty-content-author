@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import type { Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppDriver } from '../../src/app/driver.js'
+import type { Target } from '../../src/app/screen.js'
 import type { ElementInfo } from '../../src/core/types.js'
 import { frameUrl } from '../../src/app/frames.js'
 import { hostOf } from '../../src/policy/gate.js'
@@ -82,6 +83,45 @@ describe('typing', () => {
     )
     await app.perform(await named(app, 'Partner'), 'type', value).catch(() => undefined)
     expect(await typed(app, '#a')).toBe(expected)
+  })
+
+  it.each([
+    ['puts the cursor at the beginning', 'a.oninput = () => { draw(a.value); a.focus() }'],
+    [
+      'cuts what was typed',
+      'a.oninput = () => { draw(a.value.slice(0, 4)); a.focus(); a.setSelectionRange(9, 9) }',
+    ],
+    [
+      'goes on to the next record',
+      "a.oninput = () => { if (a.value.length === 5) { stored.textContent = a.value; draw(''); a.focus() } }",
+    ],
+  ])('stops in a field that %s when it is drawn again', async (_, listen) => {
+    const app = await open(
+      browser,
+      page(`<div class="WindowBase"></div><div id="box"></div><button>Next</button><p id="stored"></p><script>
+        const draw = value => { box.innerHTML = '<label>Partner <input id="a" value="' + value + '"></label>'; ${listen} }
+        draw('')</script>`),
+    )
+    await expect(app.perform(await named(app, 'Partner'), 'type', 'Example Bikes')).rejects.toThrow(
+      'did not keep the cursor',
+    )
+    expect((await typed(app, '#a')).length).toBeLessThan(6)
+  })
+
+  it.each([
+    [
+      'counts the letters',
+      '<label>Reject reason <span id="n">0/50</span> <input id="a" oninput="n.textContent = this.value.length + `/50`"></label>',
+    ],
+    [
+      'stands in a list',
+      '<table><tr><th>Name</th><th>Reject reason</th></tr><tr><td>North</td><td><input id="a"></td></tr></table>',
+    ],
+  ])('writes several words into a field with a final word in its name that %s', async (_, body) => {
+    const app = await open(browser, page(`<div class="WindowBase"></div>${body}`))
+    const field = (await app.inventory()).find(({ info }) => info.tag === 'input')!
+    await app.perform(field, 'type', 'Not as ordered')
+    expect(await typed(app, '#a')).toBe('Not as ordered')
   })
 
   it('never sends a line break as the Enter key', async () => {
@@ -169,34 +209,98 @@ describe('a control without a name', () => {
     const after = await prints()
     expect(after[0]).not.toBe(before[0])
     expect(after[1]).toBe(before[1])
+    // Some libraries give the box around the picture the name of the wave.
+    await app.page.evaluate(() => {
+      document.querySelector('#b')!.innerHTML = '<span class="ripple-box"><i class="icon-pencil"></i></span>'
+    })
+    const [pencil] = await prints()
+    await app.page.evaluate(() => (document.querySelector('#b i')!.className = 'icon-bin'))
+    expect((await prints())[0]).not.toBe(pencil)
   })
+
+  /** Presses a control as a run does, for a person who allows it whenever they are asked. */
+  const pressing = (app: AppDriver) => {
+    const step = planStep({ label: 'Edit' })
+    let questions = 0
+    const run = new RunState({
+      app,
+      config: { application: { allowedHosts: [new URL(app.page.url()).host] }, profiles: {} },
+      ledger: { plan: { steps: [step] }, write: () => undefined },
+      listener: { step: () => undefined, phase: () => undefined },
+      human: { ask: async () => ({ option: (questions++, 'go') }), tell: () => undefined },
+      signal: new AbortController().signal,
+    } as unknown as RunContext)
+    const press = async (target: Target) => {
+      await run.perform(step, target)
+      await app.page.mouse.move(600, 600)
+    }
+    return { press, questions: () => questions }
+  }
+  const done = (app: AppDriver) => app.page.locator('#done').textContent()
 
   it.each([
     [
-      'draws a ripple',
-      'onmousedown="b.insertAdjacentHTML(`beforeend`, `<span class=MuiTouchRipple-child></span>`)"',
+      'draws a wave',
+      '<button HERE onmousedown="this.insertAdjacentHTML(`beforeend`, `<span class=MuiTouchRipple-child></span>`)"><i class="icon-out"></i></button>',
     ],
     [
-      'shows a pressed picture',
-      'onmousedown="i.className = `icon-down`" onmouseup="i.className = `icon-up`"',
+      'draws a wave as a picture',
+      '<button HERE onmousedown="this.insertAdjacentHTML(`beforeend`, `<svg class=ripple-effect><circle class=ripple-effect /></svg>`)"><i class="icon-out"></i></button>',
     ],
     [
-      'shows another one under the pointer',
-      'onmouseover="i.className = `icon-over`" onmouseout="i.className = `icon-out`"',
+      'shows another picture under the pointer',
+      '<button HERE onmouseover="i.className = `icon-over`" onmouseout="i.className = `icon-out`"><i id="i" class="icon-out"></i></button>',
     ],
-  ])('can be pressed when it %s', async (_, more) => {
-    const app = await open(
-      browser,
-      page(
-        `<button id="b" onclick="done.textContent += 'x'" ${more}><i id="i" class="icon-out"></i></button><p id="done"></p>`,
-      ),
-    )
-    const [button] = await app.inventory()
-    for (let press = 0; press < 2; press++) {
-      await app.perform(button!, 'click', null)
-      await app.page.mouse.move(600, 600)
+    [
+      'does so as a link in a list',
+      '<table><tr><th>Name</th><th>Actions</th></tr><tr><td>North</td><td><a href="#" HERE onmouseover="i.className = `icon-over`" onmouseout="i.className = `icon-out`"><i id="i" class="icon-out" style="display: block; width: 20px; height: 20px"></i></a></td></tr></table>',
+    ],
+    [
+      'stands in a list under the button of a filter',
+      '<table><tr><th>Name</th><th><button aria-haspopup="listbox">Status</button></th></tr><tr><td>North</td><td><a href="#" HERE><i class="icon-out" style="display: block; width: 20px; height: 20px"></i></a></td></tr></table>',
+    ],
+  ])('is pressed after one question when it %s', async (_, body) => {
+    const pressed = `onclick="done.textContent += 'x'; return false"`
+    const app = await open(browser, page(`${body.replace('HERE', pressed)}<p id="done"></p>`))
+    const target = (await app.inventory()).filter(({ info }) => ['button', 'a'].includes(info.tag)).at(-1)!
+    const { press, questions } = pressing(app)
+    await press(target)
+    await press(target)
+    expect(await done(app)).toBe('xx')
+    expect(questions()).toBe(1)
+  })
+
+  // The same buttons get other pictures and tasks, as in a list that React or Vue draws without keys.
+  const toolbar = (
+    event: string,
+  ) => `<div role="toolbar" id="bar"></div><input id="f" aria-label="Name"><p id="done"></p><script>
+    const draw = names => {
+      names.forEach((name, i) => {
+        const button = bar.children[i] ?? bar.appendChild(document.createElement('button'))
+        if (!button.firstChild) button.innerHTML = '<i style="display: block; width: 20px; height: 20px"></i>'
+        button.firstChild.className = 'icon-' + name
+        button.onclick = () => (done.textContent = name)
+      })
+      while (bar.children.length > names.length) bar.lastElementChild.remove()
     }
-    expect(await app.page.locator('#done').textContent()).toBe('xx')
+    draw(['copy', 'pencil', 'trash'])
+    ${event} = () => draw(['pencil', 'trash'])</script>`
+  const icon = '<i class="icon-pencil" style="display: block; width: 20px; height: 20px"></i>'
+  const link = (event: string) =>
+    `<a id="l" href="#edit" ${event}="l.href = '#delete'" onclick="done.textContent = l.hash">${icon}</a><p id="done"></p>`
+  it.each([
+    ['its toolbar is drawn again when the pointer comes', toolbar('bar.onmouseenter')],
+    ['its toolbar is drawn again when it is pressed', toolbar('bar.children[1].onmousedown')],
+    ['its toolbar is drawn again when a field is left', toolbar('f.onblur')],
+    ['its address changes under the pointer', link('onmouseover')],
+    ['its address changes when it is pressed', link('onmousedown')],
+  ])('is not pressed as another one when %s', async (_, body) => {
+    const app = await open(browser, page(body))
+    if (body.includes('f.onblur')) await app.page.locator('#f').focus()
+    const buttons = (await app.inventory()).filter(({ info }) => ['button', 'a'].includes(info.tag))
+    const { press } = pressing(app)
+    await expect(press(buttons[1] ?? buttons[0]!)).rejects.toThrow(/changed (?:right )?(?:before|while)/)
+    expect(await done(app)).toBe('')
   })
 
   it('is not pressed when it becomes another one under the pointer', async () => {

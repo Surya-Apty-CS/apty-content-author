@@ -4,14 +4,15 @@ import type { Box, Speed } from '../core/live.js'
 import { normalise } from '../core/text.js'
 import {
   AuthoringError,
-  isSameButForPicture,
+  TYPING,
   ValueRefused,
   type ActionKind,
+  type ElementInfo,
   type WatchedEvents,
 } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
-import type { PressResult } from '../page/guard.js'
-import { consequenceOf, isWorse } from '../policy/consequence.js'
+import type { Judged, PressResult } from '../page/guard.js'
+import { consequenceOf, isKnownByPicture, isWorse } from '../policy/consequence.js'
 import { getProfile, type AppProfile } from '../profiles/index.js'
 import { isAway, isGone } from './frames.js'
 import { AppScreen, type Target } from './screen.js'
@@ -30,6 +31,11 @@ const TRAVEL: Record<Speed, { travel: number; rest: number; key: number }> = {
 
 /** How long a list may take to show its choices. */
 const CHOICES = 5_000
+/** How long a control gets to look different with the pointer on it. */
+const HOVER = 80
+
+const changedBefore = ({ label }: ElementInfo): AuthoringError =>
+  new AuthoringError(`"${label}" changed right before it was pressed, so nothing was done.`, 'Try again.')
 
 /** Works the application as a person would. Every press waits for the control, and is guarded in the page. */
 export class AppDriver extends AppScreen {
@@ -143,8 +149,8 @@ export class AppDriver extends AppScreen {
     { frame, info }: Target,
     action: () => Promise<void>,
     sends: Partial<Sends> = ONE_PRESS,
+    expected: Judged | typeof TYPING = { fingerprint: info.fingerprint, consequence: info.consequence },
   ): Promise<void> {
-    const { fingerprint, consequence } = info
     const inAll = <T>(work: (each: Frame) => Promise<T>): Promise<Array<T | null>> =>
       Promise.all(
         this.frames
@@ -152,7 +158,7 @@ export class AppDriver extends AppScreen {
           .map(each => Promise.race([work(each).catch(() => null), sleep(1_000).then(() => null)])),
       )
     await inAll(each => (each === frame ? Promise.resolve() : this.frames.call(each, 'arm', null, null)))
-    await this.frames.call(frame, 'arm', info.id, { fingerprint, consequence })
+    await this.frames.call(frame, 'arm', info.id, expected)
     const results = new Map<Frame, PressResult>()
     try {
       await this.live.control.acting(action, sends)
@@ -160,10 +166,7 @@ export class AppDriver extends AppScreen {
       await inAll(async each => results.set(each, await this.frames.call(each, 'disarm')))
     }
     if ([...results.values()].includes('blocked')) {
-      throw new AuthoringError(
-        `"${info.label}" changed right before it was pressed, so nothing was done.`,
-        'Try again.',
-      )
+      throw changedBefore(info)
     }
     if ([...results.values()].includes('interrupted')) {
       throw new AuthoringError(
@@ -180,17 +183,25 @@ export class AppDriver extends AppScreen {
   }
 
   /**
-   * The control with the pointer on it, where a button without a name can show another picture. It was judged a
-   * moment ago. If more than its picture has changed since, the guard holds the press back.
+   * A control as it is with the pointer on it, where many pictures change. Null when it cannot be reached. One that
+   * stays another one when the pointer has left it again is not the one that was found.
    */
-  private async pointedAt(target: Target, x: number, y: number): Promise<Target> {
-    const { label, labelSource, fingerprint, consequence } = target.info
-    if (label && labelSource !== 'column') return target
-    await this.page.mouse.move(x, y)
-    const now = await this.exactly(target)
-    const isSame =
-      isSameButForPicture(now.info.fingerprint, fingerprint) && now.info.consequence === consequence
-    return isSame ? now : target
+  async pointedAt(target: Target): Promise<Target | null> {
+    const shown = await this.show(target)
+    const point = await this.aim(shown).catch((error: unknown) => {
+      if (!(error instanceof AuthoringError)) throw error
+      return null
+    })
+    if (!point) return null
+    await this.restPointer()
+    const before = await this.exactly(shown)
+    await this.page.mouse.move(point.x, point.y)
+    await sleep(HOVER, this.signal)
+    const seen = await this.exactly(shown)
+    await this.restPointer()
+    const { info } = await this.exactly(shown)
+    if (info.fingerprint !== before.info.fingerprint) throw changedBefore(info)
+    return seen
   }
 
   /** Carries out one step the way a person would. `check` sees the element as it is right before the action, and stops it by throwing. */
@@ -218,26 +229,36 @@ export class AppDriver extends AppScreen {
     await this.pointTo(target, seen.x, seen.y)
     // The page can have moved while the pointer was on its way.
     const { x, y } = await this.aim(target)
-    const now = await this.exactly(target)
+    let now = await this.exactly(target)
+    if (['click', 'right-click'].includes(action) && isKnownByPicture(now.info)) {
+      const { label, consequence, fingerprint } = now.info
+      await this.page.mouse.move(x, y)
+      await sleep(HOVER, this.signal)
+      now = await this.exactly(target)
+      // Whether another picture is the one that a person allowed is for `check` to say.
+      const isSame = now.info.label === label && now.info.consequence === consequence
+      if (!isSame || (!check && now.info.fingerprint !== fingerprint)) throw changedBefore(now.info)
+    }
     await check?.(now)
-    await control.whole(() => this.act(now, action, data, { x, y }))
+    const done = await control.whole(() => this.act(now, action, data, { x, y }))
     await this.settle()
-    await this.confirm(target, action, data)
+    await this.confirm(done, action, data)
   }
 
+  /** Returns the control as it is then. A field can be another element after it was filled in. */
   private async act(
     now: Target,
     action: ActionKind,
     data: string | null,
     { x, y }: { x: number; y: number },
-  ): Promise<void> {
+  ): Promise<Target> {
     const { mouse, keyboard } = this.page
     switch (action) {
       case 'click':
-        await this.press(await this.pointedAt(now, x, y), () => mouse.click(x, y))
+        await this.press(now, () => mouse.click(x, y))
         break
       case 'right-click':
-        await this.press(await this.pointedAt(now, x, y), () => mouse.click(x, y, { button: 'right' }))
+        await this.press(now, () => mouse.click(x, y, { button: 'right' }))
         break
       case 'hover':
         await mouse.move(x, y)
@@ -254,32 +275,36 @@ export class AppDriver extends AppScreen {
       case 'type':
       case 'date':
       case 'lookup':
-        await this.enter(now, data ?? '', x, y)
-        break
+        return this.enter(now, data ?? '', x, y)
       case 'select':
         await this.choose(now, data ?? '', x, y)
         break
     }
+    return now
   }
 
-  private async enter(target: Target, value: string, x: number, y: number): Promise<void> {
+  private async enter(target: Target, value: string, x: number, y: number): Promise<Target> {
     const { info, frame } = target
     if (info.readOnly) {
       throw new ValueRefused(`"${info.label}" cannot be typed in.`, 'It may need its lookup button instead.')
     }
     const handle = (await this.frames.handle(frame, info.id))!
+    let field = target
     const native = info.type === 'date' || info.type === 'time' || info.type === 'month'
     if (native) {
       await this.live.control.acting(() => handle.fill(value, { timeout: this.timing.action }))
     } else {
       await this.press(target, () => this.page.mouse.click(x, y))
       await handle.focus()
-      let field = target
-      const assertCursor = async () => {
+      const assertCursor = async (typed = '') => {
         if ((await this.state(field)).focused) return
-        // Some applications draw the field again after each key, and put the cursor back into it.
-        const again = await this.renew(field)
-        if (again && (await this.state(again)).focused) {
+        // Some applications draw the field again after each key. It is the same one if it holds what was typed.
+        const again = typed ? await this.renew(field) : null
+        if (
+          again &&
+          (await this.state(again)).focused &&
+          (await this.frames.call(again.frame, 'holds', again.info.id, typed))
+        ) {
           field = again
           return
         }
@@ -300,18 +325,21 @@ export class AppDriver extends AppScreen {
       await control.acting(async () => {
         const { keyboard } = this.page
         if (dataEntry !== 'type' || !isOneLine) return keyboard.insertText(value)
+        let typed = ''
         for (const letter of value) {
           // A message can open halfway and take the cursor to one of its buttons.
-          await assertCursor()
+          await assertCursor(typed)
+          typed += letter
           // The space key would press that button, so it is guarded like a press.
           await (letter === ' '
-            ? this.press(await this.exactly(field), () => keyboard.press('Space'), KEYS)
+            ? this.press(field, () => keyboard.press('Space'), KEYS, TYPING)
             : keyboard.type(letter))
           await sleep(TRAVEL[speed()].key, this.signal)
         }
       }, KEYS)
     }
     await this.live.control.acting(() => this.page.keyboard.press('Tab'), KEYS)
+    return field
   }
 
   private async profileOf(frame: Frame): Promise<AppProfile> {
@@ -399,6 +427,6 @@ export class AppDriver extends AppScreen {
   async restPointer(): Promise<void> {
     await this.clearPointer()
     await this.page.mouse.move(1, 1)
-    await sleep(80, this.signal)
+    await sleep(HOVER, this.signal)
   }
 }

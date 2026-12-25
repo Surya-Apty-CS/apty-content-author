@@ -370,7 +370,10 @@ it('tells the AI of controls, and not of what they show', async () => {
     <section><header><h2>Orders</h2><button aria-haspopup="listbox">Jane Example</button></header><button>Address one</button></section>
     <fieldset><legend>Bills <span role="combobox">Jane Example</span></legend><button>Address two</button></fieldset>
     <section aria-labelledby="t"><p id="t">Goods <span role="combobox">Jane Example</span></p><button>Address three</button></section>
-    <table><tr><th>Owner <button aria-haspopup="listbox">Jane Example</button></th></tr><tr><td><input></td></tr></table>`
+    <table><tr><th>Owner <button aria-haspopup="listbox">Jane Example</button></th></tr><tr><td><input></td></tr></table>
+    <table><tr><th>Customer</th><th><button aria-haspopup="listbox">Status</button></th><th></th></tr>
+      <tr><td>Jane Example</td><td><input></td><td><input></td></tr></table>
+    <div onclick="1">Address four <span role="combobox">Jane Example</span></div>`
   await search('Address', {}, body, 1_000, assistant)
   expect(told.map(({ label }) => label)).toEqual(expect.arrayContaining(['Address card', 'Address list']))
   const words = told.map(({ label, sectionForAi, beside }) => [label, sectionForAi, beside]).join()

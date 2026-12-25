@@ -173,7 +173,8 @@ export function rowOf(element: Element, profile: AppProfile): Element | null {
   return hasHeader(table) && !closest(row, '[role="presentation"]') ? row : null
 }
 
-function columnOf(element: Element): string {
+/** The heading above a cell. `withValues` reads the button of a filter in it, too, which can show what was chosen. */
+function columnOf(element: Element, withValues = false): string {
   const cell = closest(element, 'td, [role="gridcell"], [role="cell"]')
   const table = cell && closest(cell, 'table, [role="grid"], [role="treegrid"], [role="table"]')
   if (!cell || !table) return ''
@@ -186,7 +187,7 @@ function columnOf(element: Element): string {
   )
   const header =
     headers.find(item => Number(item.getAttribute('aria-colindex')) === index) ?? headers[index - 1]
-  return header ? nameIn(header, 80) : ''
+  return header ? (withValues ? visibleText(header, { limit: 80 }) : nameIn(header, 80)) : ''
 }
 
 const VALUES = `${FIELDS}, [role="combobox"], [role="listbox"], [role="spinbutton"], [role="searchbox"]`
@@ -216,15 +217,23 @@ const byIds = (element: Element, attribute: string): string =>
     .filter(Boolean)
     .join(' ')
 
-function nearbyText(element: Element): string {
+function nearbyText(element: Element, row: Element | null): string {
   const cell = closest(element, 'td')
-  const before = cell?.previousElementSibling
+  // What stands beside a field in a list is the record.
+  const before = row ? null : cell?.previousElementSibling
   if (before && !before.querySelector(MAYBE_VALUES)) {
     const text = visibleText(before, { limit: 80 })
     if (text) return text
   }
   let current: Element | null = element
   for (let level = 0; current && level < 4; level++) {
+    if (
+      row &&
+      (current === row ||
+        current.matches('td, [role="gridcell"], [role="cell"]') ||
+        current.parentElement === row)
+    )
+      return ''
     for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       if (sibling.querySelector(MAYBE_VALUES) || sibling.matches(MAYBE_VALUES)) return ''
       const text = isRendered(sibling) ? visibleText(sibling, { limit: 80 }) : ''
@@ -238,6 +247,7 @@ function nearbyText(element: Element): string {
 const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title', 'alt']
 
 export function labelOf(element: Element, profile: AppProfile): { label: string; source: string } {
+  let holdsValue = element.matches(LIST_OPENER)
   const answers: Array<[string, () => string]> = [
     ['aria-labelledby', () => byIds(element, 'aria-labelledby')],
     ['aria-label', () => element.getAttribute('aria-label') ?? ''],
@@ -253,13 +263,18 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
       () => (element instanceof HTMLInputElement && BUTTON_INPUTS.has(element.type) ? element.value : ''),
     ],
     [
-      element.matches(LIST_OPENER) ? CHOSEN_VALUE : 'text',
+      'text',
       () =>
         showsValue(element)
           ? ''
           : visibleText(element, {
               limit: 120,
-              skip: inner => profile.menu !== null && inner.matches(profile.menu.item + ', [role="group"]'),
+              skip: inner => {
+                if (profile.menu !== null && inner.matches(profile.menu.item + ', [role="group"]'))
+                  return true
+                holdsValue ||= inner.matches(MAYBE_VALUES) && isRendered(inner)
+                return false
+              },
             }),
     ],
     [
@@ -284,11 +299,12 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     ],
     ['placeholder', () => element.getAttribute('placeholder') ?? ''],
     ['column', () => columnOf(element)],
-    ['nearby text', () => (showsValue(element) ? nearbyText(element) : '')],
+    [CHOSEN_VALUE, () => (showsValue(element) ? columnOf(element, true) : '')],
+    ['nearby text', () => (showsValue(element) ? nearbyText(element, rowOf(element, profile)) : '')],
   ]
   for (const [source, read] of answers) {
     const label = squash(read()).replace(/[\s*:]+$/, '')
-    if (label) return { label, source }
+    if (label) return { label, source: source === 'text' && holdsValue ? CHOSEN_VALUE : source }
   }
   return { label: '', source: 'none' }
 }
@@ -585,13 +601,17 @@ function rowIdentity(row: Element, element: Element, id: number, profile: AppPro
 }
 
 const PICTURE = ['src', 'href', 'xlink:href', 'data-icon', 'd']
+const DRAWN = 'path, use, image, img, i, [class*="icon" i]'
 /** What a control looks like that does not say what it is. A class that comes and goes says nothing. */
 function pictureOf(element: Element, profile: AppProfile): string {
   const { label, source } = labelOf(element, profile)
   const isNamed = label !== '' && source !== 'column'
   if (isNamed || element.matches('td, tr') || !['button', 'link', 'other'].includes(kindOf(element, profile)))
     return ''
-  const ripples = [...element.querySelectorAll('[class*="ripple" i]')]
+  // The wave that some buttons draw when they are pressed. Some call the box around their picture the same.
+  const ripples = [...element.querySelectorAll('[class*="ripple" i]')].filter(
+    part => !part.matches(DRAWN) && !part.querySelector(DRAWN),
+  )
   return [element, ...element.querySelectorAll('*')]
     .filter(part => !ripples.some(ripple => ripple.contains(part)))
     .flatMap(part => [
@@ -605,14 +625,11 @@ function fingerprintOf(element: Element, id: number, profile: AppProfile): strin
   const row = rowOf(element, profile)
   const text = [
     labelOf(element, profile).label,
+    pictureOf(element, profile),
     inWords(sectionsOf(element)),
     codeOf(element, profile) ?? '',
     row ? rowIdentity(row, element, id, profile) : '',
   ].join('\n')
-  return `${hashOf(text)}/${hashOf(pictureOf(element, profile))}`
-}
-
-function hashOf(text: string): string {
   let hash = 0x811c9dc5
   for (let index = 0; index < text.length; index++)
     hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)

@@ -3,10 +3,10 @@
  * nothing can change between the judgement and the press.
  */
 import { normalise } from '../core/text.js'
-import { isSameButForPicture, type ElementInfo } from '../core/types.js'
+import { TYPING, type ElementInfo } from '../core/types.js'
 import { BORROWED, isWorse } from '../policy/consequence.js'
 import type { AppProfile } from '../profiles/types.js'
-import { codeOf, consequence, describeExactly, isCandidate, kindOf, labelOf } from './describe.js'
+import { codeOf, consequence, describeExactly, isCandidate, isField, kindOf, labelOf } from './describe.js'
 import { ancestors, contains, deepestAt, isClosedHost, shadowOf } from './tree.js'
 
 /** What the gate judged. The control must still be exactly that when it is pressed. */
@@ -79,7 +79,7 @@ export function pressedInstead(
 export interface PressGuard {
   /** Has to be called again after `document.open()`. Listening twice does nothing. */
   listen(): void
-  arm(element: Element | null, expected: Judged | null): void
+  arm(element: Element | null, expected: Judged | typeof TYPING | null): void
   disarm(): PressResult
   shield(up: boolean): void
 }
@@ -87,7 +87,7 @@ export interface PressGuard {
 export function createGuard(profile: () => AppProfile, idOf: (element: Element) => number): PressGuard {
   let guard: {
     element: Element | null
-    expected: Judged | null
+    expected: Judged | typeof TYPING | null
     until: number
     isOver: boolean
     result: PressResult
@@ -112,6 +112,7 @@ export function createGuard(profile: () => AppProfile, idOf: (element: Element) 
     const { element, expected } = guard!
     const found = landing(event)
     if (!element?.isConnected || !expected || !found || !contains(element, found)) return false
+    if (expected === TYPING) return isField(element)
     const current = profile()
     if (pressedInstead(found, element, current) === 'doubtful') return false
     const now = describeExactly(element, idOf(element), current)
@@ -122,20 +123,16 @@ export function createGuard(profile: () => AppProfile, idOf: (element: Element) 
   const mayGoOn = (event: Event): boolean => {
     const { element, expected } = guard!
     const found = landing(event)
-    if (!found) return true
+    if (!found || (expected === TYPING && isField(found))) return true
     const current = profile()
-    if (element && contains(element, found)) {
+    if (element && expected !== TYPING && contains(element, found)) {
       if (pressedInstead(found, element, current) === 'doubtful') return false
       if (consequence(element, current) !== expected?.consequence) return false
-      // A harmless control may rename itself while pressed. One that a person allowed must stay what it was. Only its
-      // picture may show that it is pressed.
+      // A harmless control may rename itself while pressed. One that a person allowed must stay what it was.
       return (
         expected.consequence === 'none' ||
         !element.isConnected ||
-        isSameButForPicture(
-          describeExactly(element, idOf(element), current).fingerprint,
-          expected.fingerprint,
-        )
+        describeExactly(element, idOf(element), current).fingerprint === expected.fingerprint
       )
     }
     for (const node of ancestors(found, true)) {
