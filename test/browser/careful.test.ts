@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import type { Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppDriver } from '../../src/app/driver.js'
-import type { Target } from '../../src/app/screen.js'
+import type { LiveOptions, Target } from '../../src/app/screen.js'
 import type { ElementInfo } from '../../src/core/types.js'
 import { frameUrl } from '../../src/app/frames.js'
 import { hostOf } from '../../src/policy/gate.js'
@@ -73,6 +73,12 @@ describe('typing', () => {
       'oninput="const next = this.cloneNode(); next.value = this.value; this.replaceWith(next); next.focus(); next.setSelectionRange(99, 99)"',
       'Exa mple',
       'Exa mple',
+    ],
+    [
+      'is drawn again after each key and holds a value',
+      'value="1" oninput="const next = this.cloneNode(); next.value = this.value; this.replaceWith(next); next.focus(); next.setSelectionRange(99, 99)"',
+      '25',
+      '25',
     ],
   ])('fills a field that %s', async (_, more, value, expected) => {
     const app = await open(
@@ -237,7 +243,7 @@ describe('a control without a name', () => {
   })
 
   /** Presses a control as a run does, for a person who allows it whenever they are asked. */
-  const pressing = (app: AppDriver) => {
+  const pressing = (app: AppDriver, onAsk: () => Promise<unknown> = async () => undefined) => {
     const step = planStep({ label: 'Edit' })
     let questions = 0
     const run = new RunState({
@@ -245,14 +251,20 @@ describe('a control without a name', () => {
       config: { application: { allowedHosts: [new URL(app.page.url()).host] }, profiles: {} },
       ledger: { plan: { steps: [step] }, write: () => undefined },
       listener: { step: () => undefined, phase: () => undefined },
-      human: { ask: async () => ({ option: (questions++, 'go') }), tell: () => undefined },
+      human: {
+        ask: async () => {
+          await onAsk()
+          return { option: (questions++, 'go') }
+        },
+        tell: () => undefined,
+      },
       signal: new AbortController().signal,
     } as unknown as RunContext)
     const press = async (target: Target) => {
       await run.perform(step, target)
       await app.page.mouse.move(600, 600)
     }
-    return { press, questions: () => questions }
+    return { press, permit: (target: Target) => run.permit(step, target), questions: () => questions }
   }
   const done = (app: AppDriver) => app.page.locator('#done').textContent()
 
@@ -286,6 +298,58 @@ describe('a control without a name', () => {
     await press(target)
     expect(await done(app)).toBe('xx')
     expect(questions()).toBe(1)
+  })
+
+  it('is on the page as it will be pressed while the person is asked', async () => {
+    const app = await open(
+      browser,
+      page(
+        `<button onmouseenter="i.className = 'icon-remove'" onmouseleave="i.className = 'icon-check'"><i id="i" class="icon-check"></i></button>`,
+      ),
+    )
+    const shown: Array<string | null> = []
+    const [button] = await app.inventory()
+    await pressing(app, async () => shown.push(await app.page.locator('#i').getAttribute('class'))).press(
+      button!,
+    )
+    expect(shown).toEqual(['icon-remove'])
+  })
+
+  const row = (more: string) =>
+    `<table><tr><th>Name</th><th>Time</th><th>Actions</th></tr><tr id="r"><td>North</td><td id="t">0</td><td id="c"><button onclick="done.textContent += 'x'"><i class="icon-9" style="display: block; width: 20px; height: 20px"></i></button></td></tr></table><p id="done"></p><script>${more}</script>`
+  it.each([
+    [
+      'is there only while the pointer is',
+      'const { innerHTML } = c; r.onmouseenter = () => (c.innerHTML = innerHTML); r.onmouseleave = () => (c.innerHTML = "")',
+    ],
+    ['stands beside a clock', 'setInterval(() => t.textContent++, 50)'],
+  ])('is asked about when it %s', async (_, more) => {
+    const app = await open(browser, page(row(more)))
+    await app.page.mouse.move(600, 600)
+    const { x, y, width, height } = (await app.page.locator('#r').boundingBox())!
+    await app.page.mouse.move(x + width / 4, y + height / 2)
+    const button = (await app.inventory()).find(({ info }) => info.tag === 'button')!
+    const { permit, questions } = pressing(app)
+    expect(await permit(button)).toBe(true)
+    expect(questions()).toBe(1)
+    expect(await app.page.locator('button').count()).toBe(1)
+  })
+
+  it('is left alone by the pointer while a person has the application', async () => {
+    const app = await open(
+      browser,
+      page(
+        `<button onmouseover="done.textContent = 'over'"><i class="icon-9" style="display: block; width: 20px; height: 20px"></i></button><p id="done"></p>`,
+      ),
+    )
+    const [button] = await app.inventory()
+    const { control } = Reflect.get(app, 'live') as LiveOptions
+    control.takeOver()
+    const asked = pressing(app).permit(button!)
+    await app.page.waitForTimeout(800)
+    expect(await done(app)).toBe('')
+    control.resume()
+    expect(await asked).toBe(true)
   })
 
   // The same buttons get other pictures and tasks, as in a list that React or Vue draws without keys.

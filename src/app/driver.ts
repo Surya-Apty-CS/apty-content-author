@@ -183,25 +183,29 @@ export class AppDriver extends AppScreen {
   }
 
   /**
-   * A control as it is with the pointer on it, where many pictures change. Null when it cannot be reached. One that
-   * stays another one when the pointer has left it again is not the one that was found.
+   * A control as it is with the pointer on it, where many pictures change. The pointer stays there, so that a person
+   * sees what they are asked about, and because some controls are there only as long as it does. Null when the control
+   * cannot be reached, or stays another one than `target` when the pointer has left it again.
    */
   async pointedAt(target: Target): Promise<Target | null> {
-    const shown = await this.show(target)
-    const point = await this.aim(shown).catch((error: unknown) => {
+    await this.live.control.hold()
+    try {
+      const shown = await this.show(target)
+      const { x, y } = await this.aim(shown)
+      const pointed = async () => {
+        await this.page.mouse.move(x, y)
+        await sleep(HOVER, this.signal)
+        return this.exactly(shown)
+      }
+      const seen = await pointed()
+      const { fingerprint } = target.info
+      if (seen.info.fingerprint === fingerprint) return seen
+      await this.restPointer()
+      return (await this.exactly(shown)).info.fingerprint === fingerprint ? await pointed() : null
+    } catch (error) {
       if (!(error instanceof AuthoringError)) throw error
       return null
-    })
-    if (!point) return null
-    await this.restPointer()
-    const before = await this.exactly(shown)
-    await this.page.mouse.move(point.x, point.y)
-    await sleep(HOVER, this.signal)
-    const seen = await this.exactly(shown)
-    await this.restPointer()
-    const { info } = await this.exactly(shown)
-    if (info.fingerprint !== before.info.fingerprint) throw changedBefore(info)
-    return seen
+    }
   }
 
   /** Carries out one step the way a person would. `check` sees the element as it is right before the action, and stops it by throwing. */
@@ -299,7 +303,7 @@ export class AppDriver extends AppScreen {
       const assertCursor = async (typed = '') => {
         if ((await this.state(field)).focused) return
         // Some applications draw the field again after each key. It is the same one if it holds what was typed.
-        const again = typed ? await this.renew(field) : null
+        const again = await this.renew(field)
         if (
           again &&
           (await this.state(again)).focused &&
