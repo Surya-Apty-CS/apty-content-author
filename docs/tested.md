@@ -65,10 +65,12 @@ pick, and takes no other pick for a while in frames within frames of another sit
   element is kept, and the run goes on afterwards
 - An answer of the AI about a screen that has changed meanwhile
 - A page that pretends a person pressed something, and a message about a person that gets lost
-- Buttons without a name that show another picture under the pointer or while they are pressed, and ones that become
-  another button
-- A field that does not keep the cursor, one that is drawn again after each key, one that lets only digits through, a sample value with a line break, a list that fits several records, a dialog while a
-  person is at work, and a part of the page from a host that is not allowed
+- Buttons without a name that show another picture under the pointer, and ones that become another button when the
+  pointer comes, when they are pressed, or when a field is left
+- A field that does not keep the cursor, one that is drawn again after each key, also with the text cut or for the next
+  record, one that lets only digits through, and one with a button inside
+- A sample value with a line break, a list that fits several records, a dialog while a person is at work, and a part of
+  the page from a host that is not allowed
 - Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
   and requests to publish or to switch off a safety rule, which are refused
 - The panel with the keyboard alone, on a small window, and from one open point of a long plan to the next

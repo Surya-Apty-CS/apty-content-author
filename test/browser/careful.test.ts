@@ -131,10 +131,13 @@ describe('typing', () => {
       const app = await open(
         browser,
         page(
-          `<div class="WindowBase"></div><div role="combobox" aria-label="Remark" tabindex="-1" style="width: 300px"><input id="a" oninput="if (this.value === 'Not') b.focus()">${button.replace('HERE', pressed)}</div><p id="done"></p>`,
+          `<div class="WindowBase"></div><div role="combobox" aria-label="Remark" style="width: 300px"><input id="a" style="width: 200px" oninput="if (this.value === 'Not') b.focus()">${button.replace('HERE', pressed)}</div><p id="done"></p>`,
         ),
       )
-      await expect(app.perform(await named(app, 'Remark'), 'type', 'Not as ordered')).rejects.toThrow()
+      await expect(app.perform(await named(app, 'Remark'), 'type', 'Not as ordered')).rejects.toThrow(
+        'changed right before',
+      )
+      expect(await typed(app, '#a')).toBe('Not')
       expect(await app.page.locator('#done').textContent()).toBe('')
     },
   )
