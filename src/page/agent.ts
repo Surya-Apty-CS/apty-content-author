@@ -23,6 +23,7 @@ import {
   inOneGo,
 } from './describe.js'
 import { createGuard, pressedInstead, type Judged, type PressResult } from './guard.js'
+import { allDrawn, standsAlone } from './layout.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
 import { isPassingFrame, propose, selectorProblems } from './selectors.js'
@@ -104,7 +105,7 @@ export interface PageAgent {
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
   framed(boxes: ReadonlyArray<PointerPlace['box']>): void
-  /** `next` goes to the end at once in a list that has all of its rows on the page already. */
+  /** `next` goes to the end at once when nothing changed for a while and all rows are on the page already. */
   scrollList(direction: 'start' | 'next'): boolean
   /** Whether anything had to move. */
   scrollIntoView(id: number): boolean
@@ -125,6 +126,8 @@ const KEPT_PRESSES = 30
 const MESSAGE_PAUSE = 50
 const DETECT_AGAIN = 1_000
 const ROOM = 20_000
+/** After so many pages of a list without a change it is worth a look whether all of it is there. */
+const QUIET_PAGES = 3
 
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
@@ -132,45 +135,6 @@ type Host = typeof globalThis & { [KEY]?: PageAgent }
 /** Often drawn as a box in a box, where both carry the name and take the press. */
 const PRESSED_AS_ONE: ReadonlySet<string> = new Set(['button', 'link', 'menu-item', 'tab'])
 const NATIVE: ReadonlySet<string> = new Set(['a', 'button', 'input', 'summary'])
-
-/** Whether a part of a row stands on a line of its own. A word that is marked in a longer name does not. */
-function hasOwnLine(part: Element, row: Element): boolean {
-  const displayOf = (node: Node) => (node instanceof Element ? getComputedStyle(node).display : 'inline')
-  const isBreak = (node: Node) =>
-    node instanceof HTMLBRElement || !/^(?:inline|none|contents)/.test(displayOf(node))
-  const hasCompany = (node: Node, side: 'previousSibling' | 'nextSibling'): boolean => {
-    for (let other = node[side]; other && !isBreak(other); other = other[side])
-      if (displayOf(other) !== 'none' && other.textContent?.trim()) return true
-    return false
-  }
-  for (let node = part; node !== row; node = node.parentElement!) {
-    if (isBreak(node)) return true
-    if (!node.parentElement || hasCompany(node, 'previousSibling') || hasCompany(node, 'nextSibling'))
-      return false
-  }
-  return true
-}
-
-/** Whether text or fields stand everywhere in a list. One that draws only some of its rows leaves the rest empty. */
-function isAllDrawn(scroller: Element): boolean {
-  const isPage = scroller === document.scrollingElement
-  const top = isPage ? -scrollY : scroller.getBoundingClientRect().top - scroller.scrollTop
-  const parts: Array<{ from: number; to: number }> = []
-  walk(document, element => {
-    const isDrawn =
-      isField(element) || [...element.childNodes].some(node => node instanceof Text && node.data.trim())
-    if (!isDrawn || !contains(scroller, element)) return
-    const box = element.getBoundingClientRect()
-    if (box.height > 0) parts.push({ from: box.top - top, to: box.bottom - top })
-  })
-  parts.push({ from: scroller.scrollHeight, to: scroller.scrollHeight })
-  let drawnTo = 0
-  for (const { from, to } of parts.toSorted((a, b) => a.from - b.from)) {
-    if (from - drawnTo > scroller.clientHeight) return false
-    drawnTo = Math.max(drawnTo, to)
-  }
-  return true
-}
 
 function createAgent(): PageAgent {
   let settings: Settings = { profileId: null, overrides: {}, samples: [] }
@@ -184,6 +148,8 @@ function createAgent(): PageAgent {
   let lastWalk: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
 
   let presses: PersonInput[] = []
+  let scrolledAt = -Infinity
+  let quietPages = 0
 
   const send = (message: PageMessage): void => {
     const channel = settings.channel && (Reflect.get(globalThis, settings.channel) as unknown)
@@ -291,7 +257,8 @@ function createAgent(): PageAgent {
     walk(document, element => {
       if (element.scrollHeight <= element.clientHeight + 20 || element.clientHeight < 40) return
       const { overflowY } = getComputedStyle(element)
-      if ((overflowY === 'auto' || overflowY === 'scroll') && isRendered(element)) found.push(element)
+      if ((overflowY === 'auto' || overflowY === 'scroll') && isRendered(element) && !isField(element))
+        found.push(element)
     })
     const page = document.scrollingElement
     if (page && page.scrollHeight > page.clientHeight + 20 && !found.includes(page)) found.push(page)
@@ -529,17 +496,17 @@ function createAgent(): PageAgent {
         const text = says(element)
         // In whole words, because "BP10" is not "BP100".
         const isPart = ` ${text} `.includes(` ${wanted} `)
-        const isRow = rowOf(element, current) === element
         // One column says it, and not just any part: a search result marks what was looked for.
         const isColumn = (part: Element) =>
-          part.matches('td, [role="gridcell"], [role="cell"]') ||
-          hasOwnLine(part, element) ||
-          (isRow && part.parentElement === element) ||
-          kindOf(part, current) === 'cell'
+          part.matches('td, [role="gridcell"], [role="cell"]') || kindOf(part, current) === 'cell'
         const whole =
           text === wanted ||
           [...element.querySelectorAll('input')].some(field => says(field) === wanted) ||
-          (isPart && [...element.querySelectorAll('*')].some(part => isColumn(part) && says(part) === wanted))
+          (isPart &&
+            [...element.querySelectorAll('*')].some(
+              part =>
+                says(part) === wanted && isRendered(part) && (isColumn(part) || standsAlone(part, element)),
+            ))
         if (whole || isPart) found.push({ element, id, whole })
       }
       return found.map(({ id, whole }) => ({ id, whole }))
@@ -567,10 +534,14 @@ function createAgent(): PageAgent {
 
     scrollList(direction) {
       let moved = false
-      for (const element of scrollers()) {
+      quietPages = direction === 'next' && lastChange < scrolledAt ? quietPages + 1 : 0
+      const found = scrollers()
+      const full = quietPages < QUIET_PAGES ? null : allDrawn(found)
+      scrolledAt = performance.now()
+      for (const element of found) {
         const before = element.scrollTop
         if (direction === 'start') element.scrollTop = 0
-        else if (isAllDrawn(element)) element.scrollTop = element.scrollHeight
+        else if (full?.has(element)) element.scrollTop = element.scrollHeight
         else element.scrollTop += Math.max(40, element.clientHeight * 0.8)
         moved ||= Math.abs(element.scrollTop - before) > 1
       }

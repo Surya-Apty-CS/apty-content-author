@@ -169,6 +169,27 @@ export function visibleText(element: Element, { skip, limit = 400 }: TextOptions
   return parts.join('').replace(/\s+/g, ' ').trim().slice(0, limit)
 }
 
+export const holderOf = (text: Text): Element =>
+  text.assignedSlot ?? text.parentElement ?? (text.getRootNode() as ShadowRoot).host
+
+/** Texts for screen readers stand in a box of one pixel. */
+function isSqueezed(element: Element): boolean {
+  const { width, height } = element.getBoundingClientRect()
+  return (width <= 1 || height <= 1) && getComputedStyle(element).overflow !== 'visible'
+}
+
+/** The pieces of text that are seen in an element, from first to last. */
+export function* textsIn(element: Element): Generator<Text> {
+  if (NOT_CONTENT.has(element.tagName) || element.matches(FIELD)) return
+  if (element.localName !== 'slot' && (!isRendered(element) || isSqueezed(element))) return
+  const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : []
+  const nodes = assigned.length > 0 ? assigned : (shadowOf(element) ?? element).childNodes
+  for (const node of nodes) {
+    if (node instanceof Text) yield node
+    else if (node instanceof Element) yield* textsIn(node)
+  }
+}
+
 /** What is at this point of the window, inside every component around it. */
 export function deepestAt(x: number, y: number): Element | null {
   let found = document.elementFromPoint(x, y)

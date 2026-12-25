@@ -49,8 +49,11 @@ export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_0
 
 /** A screen on which nothing has moved for this long is not about to show something new. */
 const STILL = 5_000
-/** How long lists may be scrolled through for a record, and for a control, which hardly ever stands in one. */
-const SCROLLING = { record: 40_000, control: 8_000 }
+/** How long a page and its lists may be scrolled through for one thing. */
+const SCROLLING = 40_000
+/** How long the search for a control goes on without one that was not there before, as in a long list of records. */
+const NOTHING_NEW = 8_000
+const ROWS: ReadonlySet<string> = new Set(['row', 'cell'])
 
 export interface LiveOptions {
   control: RunControl
@@ -276,15 +279,21 @@ export class AppScreen {
     if (inPlace && (await looksRight(inPlace))) return inPlace
     const seen = inPlace ?? (await this.inventory())
     if (!scroll) return seen
-    const deadline = Date.now() + SCROLLING[isEnough ? 'record' : 'control']
+    const deadline = Date.now() + SCROLLING
+    const known = new Set<string>()
+    let newAt = Date.now()
     let isAtEnd = !(await this.scrollLists('start'))
     for (;;) {
       const items = await this.inventory()
       if (await looksRight(items)) return items
+      const before = known.size
+      for (const { info } of items)
+        if (!info.isRecordData && !ROWS.has(info.kind)) known.add(`${info.id} ${info.label}`)
+      if (isEnough || known.size > before) newAt = Date.now()
       const hasMoved = await this.scrollLists('next')
       if (!hasMoved && isAtEnd) break
       isAtEnd = !hasMoved
-      if (hasMoved && Date.now() > deadline) {
+      if (hasMoved && Date.now() > Math.min(deadline, newAt + NOTHING_NEW)) {
         onCut?.()
         break
       }

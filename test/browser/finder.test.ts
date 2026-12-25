@@ -106,6 +106,19 @@ it.concurrent.each([
     { 1: '<mark>Springfield</mark> North', 9: 'Springfield' },
     'Springfield',
   ],
+  ...[
+    '<div style="display: flex"><mark>Springfield</mark>&nbsp;North</div>',
+    '<div style="display: flex; gap: 6px"><span>Springfield</span><span>North</span></div>',
+    '<span style="display: inline-flex"><b>Springfield</b> North</span>',
+    '<b style="float: left">Springfield</b>&nbsp;North',
+    '<div style="width: 90px"><b>Springfield</b> Northern</div>',
+    'Springfield North<div style="display: none"><div>City</div><div>Springfield</div></div>',
+    'Springfield North<div style="position: absolute; width: 1px; height: 1px; overflow: hidden"><p>Springfield</p></div>',
+  ].map((longer): [string, Record<number, string>, string] => [
+    `stands below ${longer}`,
+    { 1: longer, 9: 'Springfield' },
+    'Springfield',
+  ]),
 ])('finds a record that %s', async (_, names, text) => {
   const found = await search('Name', { kind: 'cell', sampleData: 'Springfield' }, longList(citiesBut(names)))
   expect(found).toMatchObject({ text, questions: [] })
@@ -195,6 +208,21 @@ it.concurrent.each([
     '<i data-automation-id="fsm-list"></i>',
     '<div class="listview"><ul><li style="cursor: pointer"><p class="listview-heading">NAME</p><p>Second line</p></li></ul></div>',
   ],
+  [
+    'the name of a tile without lines of its own',
+    '<i data-automation-id="fsm-list"></i>',
+    '<div class="listview"><ul><li style="cursor: pointer"><b>NAME</b><br>Second line</li></ul></div>',
+  ],
+  [
+    'a link with a remark that nobody sees',
+    '',
+    '<tr><td style="cursor: pointer"><a>NAME</a><!-- a word --><span hidden>more</span><br>Second line</td></tr>',
+  ],
+  [
+    'a column of a row that is laid out as flexible boxes',
+    '',
+    '<div role="row" style="display: flex; gap: 20px; cursor: pointer"><span>NAME</span><span>2</span></div>',
+  ],
   ['a link above a second line', '', '<tr><td style="cursor: pointer"><a>NAME</a><br>Second line</td></tr>'],
   [
     'a part of a row, one deeper',
@@ -212,6 +240,59 @@ it.concurrent.each([
   expect(found.questions).toEqual([])
   expect(found.text).toContain(sampleData)
 })
+
+it.concurrent('asks about a marked word in a tile, and does not take it for the name', async () => {
+  const list =
+    '<i data-automation-id="fsm-list"></i><div class="listview"><ul><li><mark>Springfield</mark> North</li><li>Riverton</li></ul></div>'
+  const { text, questions } = await search('Name', { kind: 'cell', sampleData: 'Springfield' }, list)
+  expect(text).toBeNull()
+  expect(questions[0]!.detail).toContain('One says this and more.')
+})
+
+/** Sections with a heading, whose fields are only made when they come into view. */
+const lazyForm = (sections: number, fields: number) => `
+  ${Array.from({ length: sections }, (_, at) => `<h2>Section ${at}</h2><div id="s${at}" style="min-height: ${fields * 60}px"></div>`).join('')}<script>
+    const draw = () => {
+      for (const part of document.querySelectorAll('div[id]')) {
+        const { top, bottom } = part.getBoundingClientRect()
+        if (part.childElementCount || bottom < 0 || top > innerHeight) continue
+        const from = Number(part.id.slice(1)) * ${fields}
+        for (let i = 1; i <= ${fields}; i++) part.insertAdjacentHTML('beforeend', '<label style="display: block; height: 60px">Field ' + (from + i) + ' <input></label>')
+      }
+    }
+    onscroll = draw
+    draw()</script>`
+
+it.concurrent.each([
+  ['in the middle of short sections', lazyForm(10, 8), 'Amount'],
+  ['at the end of a long form', lazyForm(12, 25), 'Amount'],
+])(
+  'finds a field that is only drawn when it comes into view, %s',
+  async (where, form, label) => {
+    const place = where.includes('middle') ? 47 : 300
+    const body = form.replace(
+      '60px">Field \' + (from + i)',
+      `60px">' + (from + i === ${place} ? 'Amount' : 'Field ' + (from + i))`,
+    )
+    const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+    const items = await app.inventoryWith(label, { timeout: 500 })
+    expect(items.map(({ info }) => info.label)).toContain(label)
+  },
+  60_000,
+)
+
+it.concurrent(
+  'does not read a long log or note page by page',
+  async () => {
+    const lines = Array.from({ length: 2_000 }, (_, line) => `line ${line}`).join('\n')
+    const log = `<pre style="height: 200px; overflow: auto">${lines}</pre><textarea rows="5">${lines}</textarea>`
+    const started = Date.now()
+    const { questions } = await search('Name', { kind: 'cell', sampleData: 'Dover' }, log + LIST)
+    expect(questions[0]!.detail).not.toContain('scroll')
+    expect(Date.now() - started).toBeLessThan(15_000)
+  },
+  60_000,
+)
 
 it.concurrent('opens the way that the plan names, whatever it is marked as', async () => {
   const body = `<button aria-haspopup="listbox" aria-expanded="false">More</button>`
@@ -235,7 +316,7 @@ it.concurrent(
     expect(Date.now() - started).toBeLessThan(20_000)
     const { questions } = await search('Name', { kind: 'cell', sampleData: 'Springfield' }, list)
     expect(questions[0]!.detail).toBe(
-      'No record was found that says exactly this. One says this and more. The list is long and was not read to its end.',
+      'No record was found that says exactly this. One says this and more. There is more to scroll through than was looked at.',
     )
   },
   90_000,

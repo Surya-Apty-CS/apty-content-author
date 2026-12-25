@@ -129,14 +129,13 @@ const isClosed = (info: ElementInfo): boolean =>
 async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps): Promise<WayThere | null> {
   const { assistant, harmless, app } = deps
   if (!harmless) return null
-  const closed = await harmless(
-    items.filter(({ info }) => !info.isRecordData && isClosed(info)).slice(0, MAX_CANDIDATES),
-  )
+  const closed = items.filter(({ info }) => !info.isRecordData && isClosed(info))
   // The plan often names the way itself.
   const above = step.menuPath.at(-1)
   const named = above ? closed.filter(({ info }) => similarity(above, info.label) === 1) : []
-  if (named.length === 1) return { open: named[0]!, reason: `"${step.label}" is inside it.` }
-  const told = closed.filter(mayBeTold)
+  const [only] = named.length === 1 ? await harmless(named) : []
+  if (only) return { open: only, reason: `"${step.label}" is inside it.` }
+  const told = await harmless(closed.filter(mayBeTold).slice(0, MAX_CANDIDATES))
   if (!assistant?.wayTo || told.length === 0) return null
   const { choice } = await assistant.wayTo(
     step,
@@ -222,7 +221,7 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
       title: `Where is "${step.label}"?`,
       detail: [
         why,
-        isCut && 'The list is long and was not read to its end.',
+        isCut && 'There is more to scroll through than was looked at.',
         trouble && `The AI could not help: ${trouble}`,
       ]
         .filter(Boolean)
@@ -258,17 +257,18 @@ async function look(
   app: AppDriver,
   timeout: number,
 ): Promise<{ items: Target[]; isPart: boolean; isCut: boolean }> {
+  let isPart = false
+  let isCut = false
+  const onCut = () => (isCut = true)
   if (!isRecord(step)) {
-    const items = await app.inventoryWith(step.label, { timeout })
-    return { items, isPart: false, isCut: false }
+    const items = await app.inventoryWith(step.label, { timeout, onCut })
+    return { items, isPart, isCut }
   }
   const has = async (items: Target[], exactly: boolean) =>
     (await narrowRecords(step, items, app, exactly)).length > 0
-  let isPart = false
-  let isCut = false
   const items = await app.inventoryWith(step.label, {
     timeout,
-    onCut: () => (isCut = true),
+    onCut,
     isEnough: async found => {
       if (await has(found, true)) return true
       isPart ||= await has(found, false)
