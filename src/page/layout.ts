@@ -1,6 +1,6 @@
 /** Where things stand on the screen: what is seen as one name, and whether a list has all of its rows. */
 import { isField } from './describe.js'
-import { ancestors, contains, holderOf, isRendered, parentOf, textsIn, walk } from './tree.js'
+import { ancestors, closest, contains, holderOf, isRendered, parentOf, textsIn, walk } from './tree.js'
 
 /** Words of one name stand closer together than this, and columns do not. */
 const COLUMN_GAP = 16
@@ -80,13 +80,10 @@ function areApart(before: Text, after: Text): boolean {
   return inOrder.some((box, at) => at > 0 && box.left - inOrder[at - 1]!.right >= COLUMN_GAP)
 }
 
-const isSeen = (color: string): boolean => !/^(?:transparent|rgba\(.*, 0\))$/.test(color)
-
 /** Whether something is a badge, or a picture with letters in it. It stands beside a name and is no part of it. */
 function isBadge(element: Element): boolean {
-  const { display, borderTopLeftRadius, borderTopWidth, borderTopColor, backgroundColor } =
-    getComputedStyle(element)
-  const isSetOff = (parseFloat(borderTopWidth) > 0 && isSeen(borderTopColor)) || isSeen(backgroundColor)
+  const { display, borderTopLeftRadius, borderTopWidth, backgroundColor } = getComputedStyle(element)
+  const isSetOff = parseFloat(borderTopWidth) > 0 || !/^(?:transparent|rgba\(.*, 0\))$/.test(backgroundColor)
   return display !== 'inline' && parseFloat(borderTopLeftRadius) > 0 && isSetOff
 }
 
@@ -133,7 +130,8 @@ export function wordsNear(scrollers: readonly Element[]): Map<Element, boolean> 
   )
   walk(document, element => {
     const text = [...element.childNodes].find(node => node instanceof Text && node.data.trim())
-    if (!text) return
+    // The pointer stays where it is, and many rows show more words under it.
+    if (!text || closest(element, 'tr, li, [role="row"]')?.matches(':hover')) return
     const { top, bottom } = rangeOf(text as Text).getBoundingClientRect()
     if (bottom <= top) return
     const around = [...ancestors(element, true)].flatMap(outer => views.get(outer) ?? [])

@@ -88,8 +88,8 @@ export class Author {
   private readonly seen = new Map<string, Target>()
   /** Final controls a person does not want to press. */
   private readonly left = new Set<string>()
-  /** Mandatory fields a person was asked about. */
-  private readonly asked = new Set<string>()
+  /** Mandatory fields a person does not want a step for. */
+  private readonly declined = new Set<string>()
 
   constructor(
     private readonly run: RunState,
@@ -315,10 +315,12 @@ export class Author {
     for (const target of await app.inventory()) {
       const { info } = target
       const action = FIELD_ACTION[info.kind]
-      const key = `${normalise(info.section)} ${normalise(info.label)}`
+      // What can be the name of a record can stand in a list, with a field like it in every row.
+      const isNamed = hasOwnName(info)
+      const key = `${normalise(info.section)} ${isNamed ? normalise(info.label) : ''}`
       if (!action || !info.required || info.hasValue || !info.rendered || !info.enabled || info.readOnly)
         continue
-      if (!info.label || info.isRecordData || planned.has(normalise(info.label)) || this.asked.has(key))
+      if (!info.label || info.isRecordData || planned.has(normalise(info.label)) || this.declined.has(key))
         continue
       const { option, text } = await run.askFor({
         stepId: step.id,
@@ -326,20 +328,20 @@ export class Author {
         detail: 'Nothing in the plan fills it in, so a user would get stuck here.',
         options: [
           { id: 'add', label: 'Add a step for it, with this value' },
-          { id: 'leave', label: 'It needs no step' },
+          { id: 'leave', label: isNamed ? 'It needs no step' : 'It and the fields like it need no step' },
           { id: 'stop', label: 'Stop the run' },
         ],
         input: { label: 'Sample value', value: '' },
       })
       if (option === 'stop') throw new StoppedError()
-      this.asked.add(key)
       const value = text.trim()
       if (option !== 'add' || !value) {
+        this.declined.add(key)
         run.note(step.id, `"${info.label}" is mandatory and has no step.`)
         continue
       }
       // The plan goes to the AI, and its words into the workflow.
-      const label = hasOwnName(info) ? info.label : 'the mandatory field'
+      const label = isNamed ? info.label : 'the mandatory field'
       this.addBefore(
         step,
         {
@@ -450,8 +452,9 @@ export class Author {
 
     if ((await run.verdictOn(step, target)).kind === 'capture-only' && (await this.askForMandatory(step)))
       return false
-    const permitted = await run.permit(step, target)
+    // Before the pointer goes there for a question, because some controls have another class under it.
     const proof = await prove(app, target, config.profiles)
+    const permitted = await run.permit(step, target)
     const work: Work = {
       step,
       target,

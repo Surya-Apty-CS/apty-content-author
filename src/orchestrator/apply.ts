@@ -118,12 +118,14 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
   const work = run.work.get(stepId)!
   const { info } = target
   const step = run.followRules(work.step, info.kind)
+  // Before the pointer goes there for a question, because some controls have another class under it.
+  const proof = await prove(app, target, config.profiles)
   const permitted = await run.permit(step, target)
   const settings = settingsOf(step, chooseTrigger(step, info, null))
   Object.assign(work, {
     step,
     target,
-    proof: await prove(app, target, config.profiles),
+    proof,
     captureOnly: !permitted,
     events: null,
     settings,
