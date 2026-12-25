@@ -11,6 +11,7 @@ export const info = (changes: Partial<ElementInfo> = {}): ElementInfo => ({
   label: 'New',
   labelSource: 'text',
   beside: '',
+  besideIsWithheld: false,
   section: '',
   sectionForAi: '',
   menuPath: [],

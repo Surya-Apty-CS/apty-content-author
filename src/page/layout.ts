@@ -33,9 +33,14 @@ function hasOwnLine(element: Element): boolean {
 /** Whether a part takes a line for itself with words that do not fill it, as a column over the full width does. */
 function takesLine(part: Element | undefined, around: Element, words: Text): boolean {
   if (!part || getComputedStyle(part).display === 'inline') return false
+  // A link or a slot has no width of its own. The line belongs to what is around it.
+  const frame = [...ancestors(around, true)].find(
+    outer => !/^(?:inline|contents)$/.test(getComputedStyle(outer).display),
+  )
+  if (!frame) return false
   const lines = rangeOf(words).getClientRects()
-  const { paddingLeft, paddingRight } = getComputedStyle(around)
-  const room = around.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+  const { paddingLeft, paddingRight } = getComputedStyle(frame)
+  const room = frame.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
   const { width } = part.getBoundingClientRect()
   // Words in more than one line fill any part that they stand in.
   return lines.length === 1 && width >= room - 1 && width - lines[0]!.width >= COLUMN_GAP
@@ -65,20 +70,23 @@ function areApart(before: Text, after: Text): boolean {
       takesLine(one[one.indexOf(shared) - 1], shared, before) ||
       takesLine(other[other.indexOf(shared) - 1], shared, after)
     )
-  const icons = [...shared.querySelectorAll('svg, img, i')].filter(
-    node => isBetween(node) && isRendered(node),
-  )
-  const inOrder = [left, ...icons.map(icon => icon.getBoundingClientRect()), right].toSorted(
-    (a, b) => a.left - b.left,
-  )
+  // One that is placed elsewhere, as at the end of the cell, says nothing about the room between the two.
+  const [from, to] = [Math.min(left.right, right.right), Math.max(left.left, right.left)]
+  const icons = [...shared.querySelectorAll('svg, img, i')]
+    .filter(node => isBetween(node) && isRendered(node))
+    .map(icon => icon.getBoundingClientRect())
+    .filter(box => box.left >= from - 1 && box.right <= to + 1)
+  const inOrder = [left, ...icons, right].toSorted((a, b) => a.left - b.left)
   return inOrder.some((box, at) => at > 0 && box.left - inOrder[at - 1]!.right >= COLUMN_GAP)
 }
 
-/** Whether something is an icon, or a badge or picture with letters in it. It stands beside a name and is no part of it. */
-function isOrnament(element: Element): boolean {
-  if (element.getAttribute('aria-hidden') === 'true') return true
-  const { display, borderTopLeftRadius, borderTopWidth, backgroundColor } = getComputedStyle(element)
-  const isSetOff = parseFloat(borderTopWidth) > 0 || !/^(?:transparent|rgba\(.*, 0\))$/.test(backgroundColor)
+const isSeen = (color: string): boolean => !/^(?:transparent|rgba\(.*, 0\))$/.test(color)
+
+/** Whether something is a badge, or a picture with letters in it. It stands beside a name and is no part of it. */
+function isBadge(element: Element): boolean {
+  const { display, borderTopLeftRadius, borderTopWidth, borderTopColor, backgroundColor } =
+    getComputedStyle(element)
+  const isSetOff = (parseFloat(borderTopWidth) > 0 && isSeen(borderTopColor)) || isSeen(backgroundColor)
   return display !== 'inline' && parseFloat(borderTopLeftRadius) > 0 && isSetOff
 }
 
@@ -86,18 +94,18 @@ function isOrnament(element: Element): boolean {
 export function standsAlone(part: Element, row: Element): boolean {
   const texts = [...textsIn(row)].filter(text => text.data.trim())
   const isOwn = (text: Text) => contains(part, holderOf(text))
-  const isWord = (text: Text): boolean => {
-    if (!/[\p{L}\p{N}]/u.test(text.data)) return false
-    const around = [...ancestors(holderOf(text), true)]
-    return !around
-      .slice(
-        0,
-        around.findIndex(element => contains(element, part)),
-      )
-      .some(isOrnament)
-  }
   const [first, last] = [texts.findIndex(isOwn), texts.findLastIndex(isOwn)]
   if (first < 0) return false
+  const own = [...ancestors(holderOf(texts[first]!), true)]
+  const isWord = (text: Text): boolean => {
+    if (!/[\p{L}\p{N}]/u.test(text.data)) return false
+    const all = [...ancestors(holderOf(text), true)]
+    const shared = all.findIndex(element => own.includes(element))
+    const around = all.slice(0, shared)
+    if (around.some(element => element.getAttribute('aria-hidden') === 'true')) return false
+    // Where the name is in a badge itself, the others are more names, as in a list of tags.
+    return !around.some(isBadge) || own.slice(0, own.indexOf(all[shared]!)).some(isBadge)
+  }
   const before = texts.findLastIndex((text, at) => at < first && isWord(text))
   const after = texts.findIndex((text, at) => at > last && isWord(text))
   // A sign between two names, as in "Smith & Jones", holds them together and is no gap.
@@ -106,26 +114,34 @@ export function standsAlone(part: Element, row: Element): boolean {
   return (before < 0 || isParted(before, first)) && (after < 0 || isParted(last, after))
 }
 
-/** The words that come into view next: those in the height of a view below what each scrolled part shows. */
-export function wordsAhead(scrollers: readonly Element[]): Map<Text, string> {
-  const found = new Map<Text, string>()
+/** The words that stand in an element itself. A number in them may go on counting. */
+export const wordsOf = (element: Element): string =>
+  [...element.childNodes]
+    .map(node => (node instanceof Text ? node.data : ''))
+    .join('')
+    .replace(/\d+/g, '#')
+    .trim()
+
+/** What has words in the view of a scrolled part, or in the height of a view below it, and whether they are in view. */
+export function wordsNear(scrollers: readonly Element[]): Map<Element, boolean> {
+  const found = new Map<Element, boolean>()
   const views = new Map(
     scrollers.map(scroller => {
-      const isPage = scroller === document.scrollingElement
-      const from = isPage ? innerHeight : scroller.getBoundingClientRect().bottom
-      return [scroller, { from, to: from + scroller.clientHeight }]
+      const from = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top
+      return [scroller, { from, to: from + scroller.clientHeight, next: from + 2 * scroller.clientHeight }]
     }),
   )
   walk(document, element => {
-    for (const node of element.childNodes) {
-      if (!(node instanceof Text) || !node.data.trim()) continue
-      const { top, height } = rangeOf(node).getBoundingClientRect()
-      const isAhead = (around: Element): boolean => {
-        const view = views.get(around)
-        return view !== undefined && top >= view.from && top < view.to
-      }
-      if (height > 0 && [...ancestors(element, true)].some(isAhead)) found.set(node, node.data)
-    }
+    const text = [...element.childNodes].find(node => node instanceof Text && node.data.trim())
+    if (!text) return
+    const { top, bottom } = rangeOf(text as Text).getBoundingClientRect()
+    if (bottom <= top) return
+    const around = [...ancestors(element, true)].flatMap(outer => views.get(outer) ?? [])
+    if (around.some(({ from, next }) => bottom > from && top < next))
+      found.set(
+        element,
+        around.every(({ from, to }) => bottom > from && top < to),
+      )
   })
   return found
 }

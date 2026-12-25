@@ -107,6 +107,8 @@ export interface ElementInfo {
   labelSource: string
   /** For a button that belongs to a field, such as the magnifying glass beside it: the label of that field. */
   beside: string
+  /** That label can be the record of the row, and must not leave the computer. */
+  besideIsWithheld: boolean
   section: string
   /** The section as the AI is told: without the title of the page, which often is the name of a record. */
   sectionForAi: string

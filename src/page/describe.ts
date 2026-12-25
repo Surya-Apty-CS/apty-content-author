@@ -3,7 +3,6 @@ import { consequenceOf, isFinalWord } from '../policy/consequence.js'
 import {
   CHOSEN_VALUE,
   MAYBE_RECORD,
-  WITHHELD,
   type Consequence,
   type ElementInfo,
   type ElementKind,
@@ -232,23 +231,15 @@ const byIds = (element: Element, attribute: string): string =>
     .filter(Boolean)
     .join(' ')
 
-function nearbyText(element: Element, row: Element | null): string {
+function nearbyText(element: Element): string {
   const cell = closest(element, 'td')
-  // What stands beside a field in a list is the record.
-  const before = row ? null : cell?.previousElementSibling
+  const before = cell?.previousElementSibling
   if (before && !before.querySelector(MAYBE_VALUES)) {
     const text = visibleText(before, { limit: 80 })
     if (text) return text
   }
   let current: Element | null = element
   for (let level = 0; current && level < 4; level++) {
-    if (
-      row &&
-      (current === row ||
-        current.matches('td, [role="gridcell"], [role="cell"]') ||
-        current.parentElement === row)
-    )
-      return ''
     for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
       if (sibling.querySelector(MAYBE_VALUES) || sibling.matches(MAYBE_VALUES)) return ''
       const text = isRendered(sibling) ? visibleText(sibling, { limit: 80 }) : ''
@@ -341,11 +332,11 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     [
       'nearby text',
       () => {
-        const text = showsValue(element) ? nearbyText(element, rowOf(element, profile)) : ''
+        const text = showsValue(element) && !rowOf(element, profile) ? nearbyText(element) : ''
         return text.endsWith(':') || !canBeInList(element) ? text : ''
       },
     ],
-    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element, rowOf(element, profile)) : '')],
+    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element) : '')],
   ]
   for (const [source, read] of answers) {
     const label = squash(read()).replace(/[\s*:]+$/, '')
@@ -372,22 +363,25 @@ function besideOf(
   element: Element,
   { kind, label }: { kind: ElementKind; label: string },
   profile: AppProfile,
-) {
-  if (!['button', 'link', 'other'].includes(kind) || isField(element)) return ''
+): Pick<ElementInfo, 'beside' | 'besideIsWithheld'> {
+  const none = { beside: '', besideIsWithheld: false }
+  if (!['button', 'link', 'other'].includes(kind) || isField(element)) return none
   const says = hasLookup(element)
-  if (label && !says) return ''
+  if (label && !says) return none
   let holder = element.parentElement
   for (let level = 0; holder && level < 3; level++, holder = holder.parentElement) {
     // The field of another row is not its own.
-    if (holdsSeveralFields(holder) || holder.matches('tbody, table')) return ''
+    if (holdsSeveralFields(holder) || holder.matches('tbody, table')) return none
     if (fieldsIn(holder) === 0) continue
     const field = holder.querySelector('input:not([type="hidden"]), select, textarea')
     if (!field) continue
     const isMeant = says || !holdsLookup(holder)
     const name = labelOf(field, profile)
-    return isMeant && !WITHHELD.has(name.source) ? name.label : ''
+    return isMeant && name.source !== CHOSEN_VALUE
+      ? { beside: name.label, besideIsWithheld: name.source === MAYBE_RECORD }
+      : none
   }
-  return ''
+  return none
 }
 
 const SECTION =
@@ -717,7 +711,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     kind,
     label,
     labelSource: isRecordData ? 'list column (contents withheld)' : found.source,
-    beside: isRecordData ? '' : besideOf(element, { kind, label }, profile),
+    ...(isRecordData ? { beside: '', besideIsWithheld: false } : besideOf(element, { kind, label }, profile)),
     section: inWords(sections),
     sectionForAi: inWords(sections.filter(({ isTitle }) => !isTitle)),
     menuPath: menuPathOf(element, profile),

@@ -35,6 +35,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
 - Stopping in the middle of a correction: it is carried out when the run is resumed, and what was seen before it no longer counts
+- Going on after a stop on a page that has the same field in two sections: a person is asked, and the wrong one is left alone
 - A step that is said to be about another control: it does not pass on the old one, also when the run is stopped at the
   question about the right one, and the preview captures the right one once it is there
 - A step that a person took out before a stop: it does not come back, and its results do not go to another step
@@ -71,7 +72,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
   record, one that lets only digits through, and one with a button inside
 - Records whose name holds another one, joined by a sign, a dash or an icon: these are asked about. Pictures with
   letters, badges and icons beside a name do not count as a part of it
-- Long lists beside a clock, a button that counts the seconds, and lists that fetch more rows at their end
+- Long lists beside a clock or with a running time in each row, a button that counts the seconds, and lists that fetch
+  more rows at their end or fill them when they come into view
+- Buttons that are there only while the pointer is on their row, and a pointer that keeps still while a person is at work
 - A sample value with a line break, a list that fits several records, a dialog while a person is at work, and a part of
   the page from a host that is not allowed
 - Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;

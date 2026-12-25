@@ -24,7 +24,7 @@ import {
   inOneGo,
 } from './describe.js'
 import { createGuard, pressedInstead, type Judged, type PressResult } from './guard.js'
-import { allDrawn, standsAlone, wordsAhead } from './layout.js'
+import { allDrawn, standsAlone, wordsNear, wordsOf } from './layout.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
 import { isPassingFrame, propose, selectorProblems } from './selectors.js'
@@ -151,7 +151,7 @@ function createAgent(): PageAgent {
   let lastWalk: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
 
   let presses: PersonInput[] = []
-  let ahead = new Map<Text, string>()
+  const noted = new Map<Element, string>()
   let steadyPages = 0
 
   const send = (message: PageMessage): void => {
@@ -542,12 +542,16 @@ function createAgent(): PageAgent {
 
     scrollList(direction) {
       let moved = false
-      // Only the rows on the way count. A clock, or new rows at the end, say nothing about them.
-      const isSteady = [...ahead].every(([text, words]) => text.isConnected && text.data === words)
-      steadyPages = direction === 'next' && isSteady ? steadyPages + 1 : 0
       const found = scrollers()
+      // Only the rows on the way count, all since the count began, because some are filled late or beside words that
+      // were there. A clock, or new rows at the end, say nothing about them.
+      const isSteady =
+        noted.size === 0 ||
+        ([...noted].every(([element, words]) => element.isConnected && wordsOf(element) === words) &&
+          [...wordsNear(found)].every(([element, isInView]) => !isInView || noted.has(element)))
+      steadyPages = direction === 'next' && isSteady ? steadyPages + 1 : 0
       const full = steadyPages < STEADY_PAGES ? null : allDrawn(found)
-      ahead = direction === 'next' ? wordsAhead(found) : new Map()
+      if (steadyPages === 0 || full?.size) noted.clear()
       for (const element of found) {
         const before = element.scrollTop
         if (direction === 'start') element.scrollTop = 0
@@ -555,6 +559,8 @@ function createAgent(): PageAgent {
         else element.scrollTop += Math.max(40, element.clientHeight * 0.8)
         moved ||= Math.abs(element.scrollTop - before) > 1
       }
+      // As they are before the application has seen that they were scrolled.
+      if (!full?.size) for (const element of wordsNear(found).keys()) noted.set(element, wordsOf(element))
       return moved
     },
 

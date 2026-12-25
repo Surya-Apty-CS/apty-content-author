@@ -42,7 +42,7 @@ export const place = ({ info }: Target): string =>
 
 /** Whether the AI may hear of it. What a list offers or shows as chosen are values, often the names of records. */
 const mayBeTold = ({ info }: Target): boolean =>
-  !info.isRecordData && info.kind !== 'option' && !WITHHELD.has(info.labelSource)
+  !info.isRecordData && info.kind !== 'option' && !WITHHELD.has(info.labelSource) && !info.besideIsWithheld
 
 /** What else could carry out the action, for when the labels alone settle nothing. */
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {

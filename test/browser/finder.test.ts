@@ -99,6 +99,10 @@ const longList = (names: string[], later = 0, more = '') => `
 const citiesBut = (changes: Record<number, string>, count = 100) =>
   Array.from({ length: count }, (_, index) => changes[index + 1] ?? `City ${index + 1}`)
 
+/** A link as Bootstrap draws it: the border is there, and nobody sees it. */
+const BUTTON = 'display: inline-block; border: 1px solid transparent; border-radius: 6px'
+const TAG = 'display: inline-block; border: 1px solid; border-radius: 4px; padding: 0 4px; margin: 0 2px'
+
 it.concurrent.each([
   ['stands below one that only begins like it', { 1: 'Springfield North', 61: 'Springfield' }, 'Springfield'],
   [
@@ -117,6 +121,10 @@ it.concurrent.each([
     '<b>Springfield</b> &mdash; <span>North</span>',
     '<a>Springfield</a><span style="padding: 0 8px">/</span><a>North</a>',
     '<b>Springfield</b> <svg width="12" height="12"><path d="M0 0h12v12z"/></svg> <b>North</b>',
+    `<a style="${BUTTON}">Springfield</a> <a style="${BUTTON}">North</a>`,
+    `<span style="${TAG}">Springfield</span><span style="${TAG}">Riverton</span>`,
+    '<div style="width: 300px"><a>Springfield</a> <svg style="float: right" width="12" height="12"><path d="M0 0h12v12z"/></svg><a>North</a></div>',
+    '<div style="width: 100px"><a><span style="display: inline-block; padding-left: 20px">Springfield</span> Northern</a></div>',
     'Springfield North<div style="display: none"><div>City</div><div>Springfield</div></div>',
     'Springfield North<div style="position: absolute; width: 1px; height: 1px; overflow: hidden"><p>Springfield</p></div>',
   ].map((longer): [string, Record<number, string>, string] => [
@@ -176,7 +184,22 @@ const blockList = (count: number, size: number) => `
     list.onscroll = draw
     draw()</script>`
 
+/** Rows that are all there with their number, and get the rest when they come into view. */
+const lateList = (count: number) => `
+  <div id="list" role="grid" style="height: 300px; overflow-y: auto">
+    <div role="row"><div role="columnheader">City</div></div>${Array.from(
+      { length: count },
+      (_, at) => `<div role="row" style="display: flex; gap: 30px; height: 25px"><div>${at + 1}</div></div>`,
+    ).join('')}</div><script>
+    const seen = new IntersectionObserver(all => all.forEach(({ isIntersecting, target }) => {
+      if (!isIntersecting) return
+      seen.unobserve(target)
+      target.insertAdjacentHTML('beforeend', '<div role="gridcell" style="cursor: pointer">City ' + target.textContent + '</div>')
+    }), { root: list })
+    for (const row of [...list.children].slice(1)) seen.observe(row)</script>`
+
 it.concurrent.each([
+  ['get their words when they come into view', lateList(200), 'City 120'],
   ['are drawn a moment after it was scrolled', longList(citiesBut({}), 300), 'City 60'],
   ['are many', longList(citiesBut({}, 300)), 'City 250'],
   ['are the same ones with other words in them', reusingList(300), 'City 60'],
@@ -197,7 +220,8 @@ it.concurrent.each([
   'finds a row in a list whose rows %s',
   async (_, list, sampleData) => {
     const found = await search('Name', { kind: 'cell', sampleData }, list)
-    expect(found).toMatchObject({ text: sampleData, questions: [] })
+    expect(found.questions).toEqual([])
+    expect(found.text).toMatch(new RegExp(`${sampleData}$`))
   },
   40_000,
 )
@@ -382,7 +406,15 @@ const growingList = (rows: number, more: number, most: number) => `
       setTimeout(add, 100, ${more})
     }</script>`
 
+/** Rows that are all there, each with a time that goes on. */
+const runningList = `
+  <div id="list" role="grid" style="height: 200px; overflow-y: auto">${'<div role="row" style="height: 25px"><div role="gridcell">City</div><div class="left">600 s</div></div>'.repeat(1_000)}</div><script>
+    let steps = 0, left = 600
+    list.onscroll = () => { steps++ }
+    setInterval(() => { left--; document.querySelectorAll('.left').forEach(cell => { cell.firstChild.data = left + ' s' }) }, 300)</script>`
+
 it.concurrent.each([
+  ['with a time in each row', runningList, 'Dover', 12],
   ['with a clock beside it', growingList(1_000, 0, 1_000), 'Dover', 12],
   ['that fetches more rows at its end', growingList(100, 100, 5_000), 'City 850', 20],
 ])(
@@ -429,6 +461,14 @@ it('knows a field by the words before it, also when they are not told to the AI'
   expect(await search('Remark', { action: 'type' }, table)).toMatchObject({ kind: 'text', questions: [] })
 })
 
+it.each([
+  ['in heading cells', '<tr><th>City</th><td><input></td></tr><tr><th>Remark</th><td><input></td></tr>'],
+  ['below a title', '<tr><th colspan="2">Address</th></tr><tr><td>Remark:</td><td><input></td></tr>'],
+])('knows a field by the words before it %s', async (_, rows) => {
+  const found = await search('Remark', { action: 'type' }, `<table>${rows}</table>`)
+  expect(found).toMatchObject({ kind: 'text', questions: [] })
+})
+
 it('tells the AI of controls, and not of what they show', async () => {
   const told: ElementInfo[] = []
   const assistant = {
@@ -448,6 +488,9 @@ it('tells the AI of controls, and not of what they show', async () => {
       <tr><td><input><button title="Address search" class="icon-lookup"></button></td></tr></table>
     <table><tr><th>Customer</th><th><button aria-haspopup="listbox">Status</button></th><th></th></tr>
       <tr><td>Jane Example</td><td><input></td><td><input></td></tr></table>
+    <table><tr><th>Customer</th></tr><tr><td><b>Jane Example</b> <input></td></tr></table>
+    <table><tr><th>No</th><th>Customer</th></tr>
+      <tr><td>1</td><td><b>Jane Example</b><input><button class="icon-lookup"></button></td></tr></table>
     <table><tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input></td></tr></table>
     <table><tr><td><input type="checkbox"></td><td>Customer</td><td>Remark</td></tr>
       <tr><td><input type="checkbox"></td><td>Jane Example</td><td><input></td></tr></table>
