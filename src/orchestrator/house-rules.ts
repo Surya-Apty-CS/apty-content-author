@@ -4,7 +4,14 @@ import { z } from 'zod'
 import type { Assistant } from '../ai/assistant.js'
 import type { Config } from '../core/config.js'
 import { visibleOnly } from '../core/procedure.js'
-import { HouseRulesSchema, NO_RULES, ruleLines, type HouseRules } from '../core/rules.js'
+import {
+  HouseRulesSchema,
+  LONGEST_RULE,
+  MOST_RULES,
+  NO_RULES,
+  ruleLines,
+  type HouseRules,
+} from '../core/rules.js'
 import { AuthoringError } from '../core/types.js'
 import { refusalFor } from './corrections.js'
 
@@ -27,6 +34,11 @@ const KeptSchema = z.object({
   lines: z.array(z.string()),
   rules: HouseRulesSchema,
 })
+
+const tooMuch = (line: string, at: number): string | null => {
+  if (at >= MOST_RULES) return `Only the first ${MOST_RULES} rules count.`
+  return line.length > LONGEST_RULE ? `A rule can have up to ${LONGEST_RULE} characters.` : null
+}
 
 export function openRules(
   { rulesFile, runsDir }: Pick<Config, 'rulesFile' | 'runsDir'>,
@@ -51,8 +63,8 @@ export function openRules(
     if (before) return before
     const all = lines()
     // The same limits as for what is typed during a run, and before any AI sees it.
-    const refused = all.flatMap(line => {
-      const why = refusalFor(line)
+    const refused = all.flatMap((line, at) => {
+      const why = tooMuch(line, at) ?? refusalFor(line)
       return why ? [{ line, why }] : []
     })
     const open = all.filter(line => !refused.some(other => other.line === line))

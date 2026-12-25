@@ -62,6 +62,14 @@ it('names the first step that needs a person, and why', () => {
   )
 })
 
+it('shows at once what a step that passed is not sure about', () => {
+  const unsure = done('s1', {
+    checks: [{ name: 'lasting', status: 'caution', detail: 'It goes by a place.' }],
+  })
+  expect(renderHtml(reportOf([unsure]))).toContain('<details open>')
+  expect(renderHtml(reportOf([done('s1')]))).not.toContain('<details open>')
+})
+
 it('shows text from the application as text', () => {
   const html = renderHtml(reportOf([done('s1', { performed: false })], '<img src=x onerror=alert(1)>'))
   expect(html).not.toContain('<img')

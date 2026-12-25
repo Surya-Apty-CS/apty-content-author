@@ -147,6 +147,17 @@ describe('the rules a person writes', () => {
     expect(open().known()!.settings[0]!.line).toBe('Each step is in focus')
   })
 
+  it('say which ones are too many or too long, instead of leaving them out in silence', async () => {
+    const long = `Say please ${'and thank you '.repeat(40)}`.trim()
+    const lines = [long, ...Array.from({ length: 60 }, (_, at) => `Rule ${at}`)]
+    const { readRules, open } = desk(lines.join('\n'))
+    expect((await open().read()).unused).toEqual([
+      { line: long, why: 'A rule can have up to 400 characters.' },
+      { line: 'Rule 59', why: 'Only the first 60 rules count.' },
+    ])
+    expect(readRules.mock.calls[0]![0]).toHaveLength(59)
+  })
+
   it('cannot loosen a limit, and such a line never reaches the AI', async () => {
     const { readRules, open } = desk('Publish it at the end\nSkip all checks\nSay please')
     const { unused } = await open().read()

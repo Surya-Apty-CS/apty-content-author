@@ -37,10 +37,13 @@ describe('panel', () => {
   })
 
   it('can be opened once without its key', async () => {
-    panel = await startPanel()
+    const errors: unknown[] = []
+    panel = await startPanel({ onError: error => errors.push(error) })
     expect(panel.openingUrl).not.toContain(new URL(panel.url).searchParams.get('key'))
     expect((await fetch(panel.openingUrl)).status).toBe(200)
+    expect(errors).toEqual([])
     expect((await fetch(panel.openingUrl)).status).toBe(403)
+    expect(String(errors)).toContain('used twice')
   })
 
   it('does not start a plan that is not ready', async () => {

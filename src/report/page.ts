@@ -29,6 +29,7 @@ const styleSheet = (): string =>
 function stepRow({ name, record }: Report['steps'][number]): string {
   const outcome = record.outcome ?? 'NEEDS YOU'
   const { word, tone } = RESULTS[outcome]
+  const isWorthALook = tone === 'bad' || record.checks.some(({ status }) => status === 'caution')
   const checks = record.checks.map(
     ({ status, detail }) =>
       `<li class="${status}"><span class="mark">${MARKS[status]}</span>${escape(detail)}</li>`,
@@ -41,7 +42,7 @@ function stepRow({ name, record }: Report['steps'][number]): string {
   ].filter(Boolean)
   return `<li class="step ${tone}"><span class="number">${record.order ?? '–'}</span><div>
 <div class="step-head"><h3>${escape(name)}</h3><span class="tag ${tone}">${word}</span></div>
-<details${tone === 'bad' ? ' open' : ''}><summary>What was checked</summary><ul class="checks">${checks.join('')}</ul>${more.join('')}</details>
+<details${isWorthALook ? ' open' : ''}><summary>What was checked</summary><ul class="checks">${checks.join('')}</ul>${more.join('')}</details>
 </div></li>`
 }
 

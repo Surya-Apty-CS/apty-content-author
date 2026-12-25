@@ -57,6 +57,16 @@ it('hands over each step once, and waits for the next one', async () => {
   expect(await take()).toBe('')
 })
 
+it('names the lines that no step was made of, once everything is read', async () => {
+  const { reading, take, write, end } = open()
+  const first = take()
+  write(planOf(STEPS.slice(0, 2)))
+  await first
+  expect(reading.isOver).toBe(false)
+  end(planOf(STEPS.slice(0, 4)))
+  expect((await reading.take()).open).toEqual(['No step was made of "Click Close".'])
+})
+
 it('does not hand over messages alone at the start, because nothing can be built from them', async () => {
   const hint = planStep({ id: 'm', action: 'message', label: 'Hint', name: 'Hint', source: 'Click New' })
   const { take, write } = open()

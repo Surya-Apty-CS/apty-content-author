@@ -38,8 +38,8 @@ export type HouseRules = z.infer<typeof HouseRulesSchema>
 
 export const NO_RULES: HouseRules = { settings: [], wording: [], unused: [] }
 
-const MOST_LINES = 60
-const LONGEST_LINE = 400
+export const MOST_RULES = 60
+export const LONGEST_RULE = 400
 
 /** The rules in a text: one per line, without signs in front. A line that starts with # is a remark. */
 export const ruleLines = (text: string): string[] =>
@@ -47,8 +47,6 @@ export const ruleLines = (text: string): string[] =>
     .split(/\r?\n/)
     .map(line => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim())
     .filter(line => line && !line.startsWith('#'))
-    .slice(0, MOST_LINES)
-    .map(line => line.slice(0, LONGEST_LINE))
 
 export interface Ruled extends Adjustable {
   id: string

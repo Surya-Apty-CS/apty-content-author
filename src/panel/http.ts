@@ -74,6 +74,7 @@ export async function openSite({ pages, actions, onError }: Site): Promise<OpenS
   const key = randomBytes(24).toString('hex')
   const opening = randomBytes(24).toString('hex')
   let ticket: string | null = opening
+  let usedTicket: string | null = null
   setTimeout(() => (ticket = null), TICKET_LIFE).unref()
 
   const allowed = (request: IncomingMessage, url: URL): boolean => {
@@ -119,9 +120,17 @@ export async function openSite({ pages, actions, onError }: Site): Promise<OpenS
   const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')
     for (const [name, value] of Object.entries(HEADERS)) response.setHeader(name, value)
+    if (url.pathname === '/open' && same(url.searchParams.get('ticket'), usedTicket))
+      onError(
+        new AuthoringError(
+          'The address that opens the panel was used twice.',
+          'If the panel does not show in your browser, somebody else on this computer may have it. Stop the run then.',
+        ),
+      )
     if (!allowed(request, url))
       return void response.writeHead(403).end('Open the panel with the full address shown in the terminal.')
     if (url.pathname === '/open') {
+      usedTicket = ticket
       ticket = null
       return void response.writeHead(302, { location: `/?key=${key}` }).end()
     }

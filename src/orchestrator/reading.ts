@@ -1,4 +1,4 @@
-import { isDrawn, type Plan, type PlanStep } from '../core/plan.js'
+import { isDrawn, reviewPlan, type Plan, type PlanStep } from '../core/plan.js'
 import { settlePlan } from '../core/settle.js'
 import { normalise } from '../core/text.js'
 
@@ -21,6 +21,9 @@ function startAfter(known: readonly Mark[], steps: readonly Mark[]): number | nu
   return place === undefined ? null : place + 1
 }
 
+const linesWithoutStep = (plan: Plan, text: string): string[] =>
+  reviewPlan(plan, text).flatMap(({ lacks, line }) => (lacks === 'step' && line ? [line] : []))
+
 /**
  * A text the AI is still reading. Its steps are taken from here while it goes on, so that the first ones are
  * made long before the last ones are known.
@@ -42,7 +45,11 @@ export class Reading {
     private readonly known: readonly Mark[] = [],
   ) {
     const take = (plan: Plan): void => {
-      this.plan = settlePlan(plan, text)
+      const settled = settlePlan(plan, text)
+      // Only at the end, because until then the lines that follow have no step yet.
+      const left = this.ended === 'yes' ? linesWithoutStep(settled, text) : []
+      const note = `No step was made of ${left.map(line => `"${line}"`).join(', ')}.`
+      this.plan = left.length > 0 ? { ...settled, open: [...(settled.open ?? []), note] } : settled
       this.show?.(this.plan)
       this.wake()
     }
