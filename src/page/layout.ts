@@ -30,6 +30,17 @@ function hasOwnLine(element: Element): boolean {
   return float === 'none' && !(around && /grid$/.test(around.display))
 }
 
+/** Whether a part takes a line for itself with words that do not fill it, as a column over the full width does. */
+function takesLine(part: Element | undefined, around: Element, words: Text): boolean {
+  if (!part || getComputedStyle(part).display === 'inline') return false
+  const lines = rangeOf(words).getClientRects()
+  const { paddingLeft, paddingRight } = getComputedStyle(around)
+  const room = around.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+  const { width } = part.getBoundingClientRect()
+  // Words in more than one line fill any part that they stand in.
+  return lines.length === 1 && width >= room - 1 && width - lines[0]!.width >= COLUMN_GAP
+}
+
 /** Whether two pieces of text that follow one another are seen as two things: on two lines, or in two columns. */
 function areApart(before: Text, after: Text): boolean {
   const [one, other] = [before, after].map(text => [...ancestors(holderOf(text), true)]) as [
@@ -47,19 +58,76 @@ function areApart(before: Text, after: Text): boolean {
   const [left, right] = [[...rangeOf(before).getClientRects()].at(-1), rangeOf(after).getClientRects()[0]]
   if (!left || !right) return false
   const isBeside = left.top < right.bottom && right.top < left.bottom
-  // A long name goes on in the next line. Only a grid puts something else there.
-  if (!isBeside) return /grid$/.test(getComputedStyle(shared).display)
-  return Math.max(right.left - left.right, left.left - right.right) >= COLUMN_GAP
+  // A long name goes on in the next line. Something else is there in a grid, or when one of the two takes the line.
+  if (!isBeside)
+    return (
+      /grid$/.test(getComputedStyle(shared).display) ||
+      takesLine(one[one.indexOf(shared) - 1], shared, before) ||
+      takesLine(other[other.indexOf(shared) - 1], shared, after)
+    )
+  const icons = [...shared.querySelectorAll('svg, img, i')].filter(
+    node => isBetween(node) && isRendered(node),
+  )
+  const inOrder = [left, ...icons.map(icon => icon.getBoundingClientRect()), right].toSorted(
+    (a, b) => a.left - b.left,
+  )
+  return inOrder.some((box, at) => at > 0 && box.left - inOrder[at - 1]!.right >= COLUMN_GAP)
+}
+
+/** Whether something is an icon, or a badge or picture with letters in it. It stands beside a name and is no part of it. */
+function isOrnament(element: Element): boolean {
+  if (element.getAttribute('aria-hidden') === 'true') return true
+  const { display, borderTopLeftRadius, borderTopWidth, backgroundColor } = getComputedStyle(element)
+  const isSetOff = parseFloat(borderTopWidth) > 0 || !/^(?:transparent|rgba\(.*, 0\))$/.test(backgroundColor)
+  return display !== 'inline' && parseFloat(borderTopLeftRadius) > 0 && isSetOff
 }
 
 /** Whether a part of a row is a column or a line by itself. A word that is marked in a longer name is not. */
 export function standsAlone(part: Element, row: Element): boolean {
-  const texts = [...textsIn(row)].filter(text => /[\p{L}\p{N}]/u.test(text.data))
+  const texts = [...textsIn(row)].filter(text => text.data.trim())
   const isOwn = (text: Text) => contains(part, holderOf(text))
+  const isWord = (text: Text): boolean => {
+    if (!/[\p{L}\p{N}]/u.test(text.data)) return false
+    const around = [...ancestors(holderOf(text), true)]
+    return !around
+      .slice(
+        0,
+        around.findIndex(element => contains(element, part)),
+      )
+      .some(isOrnament)
+  }
   const [first, last] = [texts.findIndex(isOwn), texts.findLastIndex(isOwn)]
   if (first < 0) return false
-  const [before, after] = [texts[first - 1], texts[last + 1]]
-  return (!before || areApart(before, texts[first]!)) && (!after || areApart(texts[last]!, after))
+  const before = texts.findLastIndex((text, at) => at < first && isWord(text))
+  const after = texts.findIndex((text, at) => at > last && isWord(text))
+  // A sign between two names, as in "Smith & Jones", holds them together and is no gap.
+  const isParted = (from: number, to: number): boolean =>
+    texts.slice(from, to).some((text, at) => areApart(text, texts[from + at + 1]!))
+  return (before < 0 || isParted(before, first)) && (after < 0 || isParted(last, after))
+}
+
+/** The words that come into view next: those in the height of a view below what each scrolled part shows. */
+export function wordsAhead(scrollers: readonly Element[]): Map<Text, string> {
+  const found = new Map<Text, string>()
+  const views = new Map(
+    scrollers.map(scroller => {
+      const isPage = scroller === document.scrollingElement
+      const from = isPage ? innerHeight : scroller.getBoundingClientRect().bottom
+      return [scroller, { from, to: from + scroller.clientHeight }]
+    }),
+  )
+  walk(document, element => {
+    for (const node of element.childNodes) {
+      if (!(node instanceof Text) || !node.data.trim()) continue
+      const { top, height } = rangeOf(node).getBoundingClientRect()
+      const isAhead = (around: Element): boolean => {
+        const view = views.get(around)
+        return view !== undefined && top >= view.from && top < view.to
+      }
+      if (height > 0 && [...ancestors(element, true)].some(isAhead)) found.set(node, node.data)
+    }
+  })
+  return found
 }
 
 /** Those of some scrolled parts that have text or fields everywhere. A list that draws only some rows leaves gaps. */

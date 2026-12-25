@@ -24,7 +24,7 @@ import {
   inOneGo,
 } from './describe.js'
 import { createGuard, pressedInstead, type Judged, type PressResult } from './guard.js'
-import { allDrawn, standsAlone } from './layout.js'
+import { allDrawn, standsAlone, wordsAhead } from './layout.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
 import { isPassingFrame, propose, selectorProblems } from './selectors.js'
@@ -108,7 +108,7 @@ export interface PageAgent {
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
   framed(boxes: ReadonlyArray<PointerPlace['box']>): void
-  /** `next` goes to the end at once when nothing changed for a while and all rows are on the page already. */
+  /** `next` goes to the end at once when the last pages came into view as they were, and all rows are there already. */
   scrollList(direction: 'start' | 'next'): boolean
   /** Whether anything had to move. */
   scrollIntoView(id: number): boolean
@@ -129,8 +129,8 @@ const KEPT_PRESSES = 30
 const MESSAGE_PAUSE = 50
 const DETECT_AGAIN = 1_000
 const ROOM = 20_000
-/** After so many pages of a list without a change it is worth a look whether all of it is there. */
-const QUIET_PAGES = 3
+/** After so many pages of a list that came into view as they were, it is worth a look whether all of it is there. */
+const STEADY_PAGES = 3
 
 const KEY = Symbol.for('apty-content-author')
 type Host = typeof globalThis & { [KEY]?: PageAgent }
@@ -151,8 +151,8 @@ function createAgent(): PageAgent {
   let lastWalk: WalkResult = { visited: 0, shadowRoots: 0, closedRoots: 0, truncated: false }
 
   let presses: PersonInput[] = []
-  let scrolledAt = -Infinity
-  let quietPages = 0
+  let ahead = new Map<Text, string>()
+  let steadyPages = 0
 
   const send = (message: PageMessage): void => {
     const channel = settings.channel && (Reflect.get(globalThis, settings.channel) as unknown)
@@ -542,10 +542,12 @@ function createAgent(): PageAgent {
 
     scrollList(direction) {
       let moved = false
-      quietPages = direction === 'next' && lastChange < scrolledAt ? quietPages + 1 : 0
+      // Only the rows on the way count. A clock, or new rows at the end, say nothing about them.
+      const isSteady = [...ahead].every(([text, words]) => text.isConnected && text.data === words)
+      steadyPages = direction === 'next' && isSteady ? steadyPages + 1 : 0
       const found = scrollers()
-      const full = quietPages < QUIET_PAGES ? null : allDrawn(found)
-      scrolledAt = performance.now()
+      const full = steadyPages < STEADY_PAGES ? null : allDrawn(found)
+      ahead = direction === 'next' ? wordsAhead(found) : new Map()
       for (const element of found) {
         const before = element.scrollTop
         if (direction === 'start') element.scrollTop = 0

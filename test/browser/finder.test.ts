@@ -112,6 +112,11 @@ it.concurrent.each([
     '<span style="display: inline-flex"><b>Springfield</b> North</span>',
     '<b style="float: left">Springfield</b>&nbsp;North',
     '<div style="width: 90px"><b>Springfield</b> Northern</div>',
+    '<div style="display: flex; flex-wrap: wrap; width: 90px"><b>Springfield</b><span>Northern</span></div>',
+    '<a>Springfield</a> &amp; <a>North</a>',
+    '<b>Springfield</b> &mdash; <span>North</span>',
+    '<a>Springfield</a><span style="padding: 0 8px">/</span><a>North</a>',
+    '<b>Springfield</b> <svg width="12" height="12"><path d="M0 0h12v12z"/></svg> <b>North</b>',
     'Springfield North<div style="display: none"><div>City</div><div>Springfield</div></div>',
     'Springfield North<div style="position: absolute; width: 1px; height: 1px; overflow: hidden"><p>Springfield</p></div>',
   ].map((longer): [string, Record<number, string>, string] => [
@@ -223,6 +228,28 @@ it.concurrent.each([
     '',
     '<div role="row" style="display: flex; gap: 20px; cursor: pointer"><span>NAME</span><span>2</span></div>',
   ],
+  ...[
+    [
+      'the first of two lines in a grid of flexible boxes',
+      '',
+      '<div style="width: 100%">NAME</div><div style="width: 100%">Second line</div>',
+    ],
+    [
+      'a name beside a picture with letters',
+      '',
+      '<div style="border-radius: 50%; background: #ccc">SP</div><a>NAME</a>',
+    ],
+    [
+      'a name beside a badge',
+      '',
+      '<a>NAME</a><span style="border-radius: 4px; border: 1px solid">New</span>',
+    ],
+    ['a name beside an icon that is made of a word', '', '<i aria-hidden="true">place</i><a>NAME</a>'],
+  ].map(([what, mark, parts]): [string, string, string] => [
+    what!,
+    mark!,
+    `<tr><td style="cursor: pointer"><div style="display: flex; flex-wrap: wrap; gap: 0 8px">${parts}</div></td></tr>`,
+  ]),
   ['a link above a second line', '', '<tr><td style="cursor: pointer"><a>NAME</a><br>Second line</td></tr>'],
   [
     'a part of a row, one deeper',
@@ -310,7 +337,10 @@ it.concurrent('opens the way that the plan names, whatever it is marked as', asy
 it.concurrent(
   'does not go through a long list for a control, and says when a record can stand further down',
   async () => {
-    const list = longList(citiesBut({ 2: 'Springfield North', 2_500: 'Springfield' }, 3_000))
+    // A button that counts the seconds is no new control each time.
+    const count = `let left = 600; setInterval(() => { refresh.textContent = 'Refresh in ' + --left + ' s' }, 1_000)`
+    const cities = citiesBut({ 2: 'Springfield North', 2_500: 'Springfield' }, 3_000)
+    const list = '<button id="refresh">Refresh</button>' + longList(cities, 0, count)
     const started = Date.now()
     expect((await search('Approve', {}, list)).questions).toHaveLength(1)
     expect(Date.now() - started).toBeLessThan(20_000)
@@ -332,6 +362,45 @@ it.concurrent(
     expect(Date.now() - started).toBeLessThan(15_000)
   },
   40_000,
+)
+
+/** Rows that all stay on the page. `more` rows come each time the end is near, until there are `most`. */
+const growingList = (rows: number, more: number, most: number) => `
+  <p id="clock">0</p><table><thead><tr><th>City</th></tr></thead></table>
+  <div id="list" role="grid" style="height: 200px; overflow-y: auto"></div><script>
+    let count = 0, steps = 0, isBusy = false
+    const add = size => {
+      for (let i = 0; i < size; i++) list.insertAdjacentHTML('beforeend', '<div role="row" style="height: 25px"><div role="gridcell" style="cursor: pointer">City ' + ++count + '</div></div>')
+      isBusy = false
+    }
+    add(${rows})
+    setInterval(() => { clock.textContent = Date.now() }, 1_000)
+    list.onscroll = () => {
+      steps++
+      if (isBusy || count >= ${most} || list.scrollTop + 300 < list.scrollHeight) return
+      isBusy = true
+      setTimeout(add, 100, ${more})
+    }</script>`
+
+it.concurrent.each([
+  ['with a clock beside it', growingList(1_000, 0, 1_000), 'Dover', 12],
+  ['that fetches more rows at its end', growingList(100, 100, 5_000), 'City 850', 20],
+])(
+  'goes through a list %s in few steps',
+  async (_, list, name, most) => {
+    const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(list)}`)
+    let isCut = false
+    const found = await app.inventoryWith('', {
+      isEnough: async items => (await app.recordsWith(items, name, true)).length > 0,
+      onCut: () => {
+        isCut = true
+      },
+    })
+    expect((await app.recordsWith(found, name, true)).length).toBe(name === 'Dover' ? 0 : 1)
+    expect(isCut).toBe(false)
+    expect(await app.page.evaluate('steps')).toBeLessThan(most)
+  },
+  60_000,
 )
 
 it.concurrent(

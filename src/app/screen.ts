@@ -286,10 +286,15 @@ export class AppScreen {
     for (;;) {
       const items = await this.inventory()
       if (await looksRight(items)) return items
-      const before = known.size
-      for (const { info } of items)
-        if (!info.isRecordData && !ROWS.has(info.kind)) known.add(`${info.id} ${info.label}`)
-      if (isEnough || known.size > before) newAt = Date.now()
+      const fresh = items.filter(({ info: { id, kind, label, section, isRecordData } }) => {
+        if (isRecordData || ROWS.has(kind)) return false
+        // One that counts the seconds, or is drawn again, is not new.
+        const names = [`${id} ${label.replace(/\d+/g, '#')}`, JSON.stringify([kind, section, label])]
+        const isKnown = names.some(name => known.has(name))
+        for (const name of names) known.add(name)
+        return !isKnown
+      })
+      if (isEnough || fresh.length > 0) newAt = Date.now()
       const hasMoved = await this.scrollLists('next')
       if (!hasMoved && isAtEnd) break
       isAtEnd = !hasMoved

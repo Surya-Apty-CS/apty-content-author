@@ -69,6 +69,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
   pointer comes, when they are pressed, or when a field is left
 - A field that does not keep the cursor, one that is drawn again after each key, also with the text cut or for the next
   record, one that lets only digits through, and one with a button inside
+- Records whose name holds another one, joined by a sign, a dash or an icon: these are asked about. Pictures with
+  letters, badges and icons beside a name do not count as a part of it
+- Long lists beside a clock, a button that counts the seconds, and lists that fetch more rows at their end
 - A sample value with a line break, a list that fits several records, a dialog while a person is at work, and a part of
   the page from a host that is not allowed
 - Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
