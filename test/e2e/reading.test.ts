@@ -99,7 +99,7 @@ it.concurrent(
   async () => {
     const bench = await openBench(apps, '/office')
     try {
-      const whole = planOf('In one go', 3)
+      const whole = planOf('In one go', 4)
       const stopper = new AbortController()
       const first = await bench.run(whole, {
         signal: stopper.signal,
@@ -108,7 +108,7 @@ it.concurrent(
         assistant: {
           plan: () => Promise.reject(new Error('not used')),
           choose: async () => ({ choice: null, reason: '' }),
-          understand: async () => ({ kind: 'remove-step', stepId: 's3' }),
+          understand: async () => ({ kind: 'remove-step', stepId: 's4' }),
         },
         onLive: (event, { say }) => {
           if (event.type === 'target' && event.stepId === 's1') void say('leave the settings out')
@@ -119,7 +119,7 @@ it.concurrent(
       expect(first.ledger.isHalfRead).toBe(false)
       const resumed = await bench.run(whole, { resume: first.ledger.runId, read: async () => whole })
       expect(resumed).toMatchObject({ status: 'finished', problem: null })
-      expect(namesIn('In one go')).toEqual(whole.steps.slice(0, 2).map(({ name }) => name))
+      expect(namesIn('In one go')).toEqual(whole.steps.slice(0, 3).map(({ name }) => name))
     } finally {
       await bench.close()
     }

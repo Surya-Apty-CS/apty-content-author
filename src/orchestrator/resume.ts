@@ -122,6 +122,8 @@ export async function catchUp(run: RunState): Promise<CaughtUp> {
       if (isChanged) unsaved.push(step.id)
       continue
     }
+    // A stop can come right after Studio saved it, before anything about it was noted.
+    record.selection ??= run.stored?.steps[run.captured.indexOf(step.id)]?.selection ?? null
     if (await doAgain(run, step, record)) {
       // A person said that it is about another control. The preview captures it once that one is there.
       if (record.checks.some(({ name, status }) => name === 'meaning' && status === 'fail'))

@@ -129,7 +129,7 @@ export async function runPlan(options: RunOptions): Promise<RunResult> {
   ledger.write({ type: 'run', event: options.resume ? 'resumed' : 'started' })
   const { reading } = options
   // Many an AI answers in one go. Then there is nothing to read again when the run is resumed.
-  if (reading) ledger.write({ type: 'reading', isOver: reading.isOver && !reading.hasMore })
+  if (reading) ledger.write({ type: 'reading', isOver: reading.isTaken })
   try {
     listener.phase('Opening Studio')
     const { studio, page, type } = await (options.connection ??

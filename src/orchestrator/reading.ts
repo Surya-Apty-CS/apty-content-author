@@ -28,6 +28,8 @@ function startAfter(known: readonly Mark[], steps: readonly Mark[]): number | nu
 export class Reading {
   private plan: Plan | null = null
   private taken = 0
+  /** Whether everything it had to say was taken, its open points as well. */
+  isTaken = false
   private ended: 'no' | 'yes' | 'failed' = 'no'
   private problem: unknown = null
   private wake: () => void = () => undefined
@@ -99,7 +101,10 @@ export class Reading {
     const { start, isOver } = this
     const open = start === null ? [...(plan.open ?? []), LOST] : (plan.open ?? [])
     // Only a reading that goes on has to know where. A given plan can bring the note of another run along.
-    if (isOver) return { ...plan, steps: fresh, open, read: undefined }
+    if (isOver) {
+      this.isTaken = true
+      return { ...plan, steps: fresh, open, read: undefined }
+    }
     const read = [...this.known, ...plan.steps.slice(start ?? 0, (start ?? 0) + this.taken)].map(markOf)
     return { ...plan, steps: fresh, open, read }
   }

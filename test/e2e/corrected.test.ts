@@ -157,6 +157,47 @@ describe('a step that a person says is about another control', () => {
     TIMEOUT,
   )
 
+  it.concurrent.each([
+    ['before', 'Saving and checking the draft'],
+    ['after', 'meaning'],
+  ])(
+    'gets the right one when the run is stopped right %s Studio has it',
+    async (when, sign) => {
+      const bench = await openBench(apps, '/office-more', () => 'leave')
+      try {
+        const stopper = new AbortController()
+        const plan = withHelp(`Guide, ${when}`)
+        let isChanging = false
+        const first = await bench.run(plan, {
+          signal: stopper.signal,
+          assistant: about('Guide'),
+          onLive: (event, { say }) => {
+            if (said(event, 'Looking for "Country code"')) void say('step 1 is wrong, take Guide')
+            if (event.type === 'plan-changed') isChanging = true
+            if (isChanging && event.type === 'check' && event.name === sign && event.status === 'pass')
+              stopper.abort()
+          },
+          onPhase: text => {
+            if (isChanging && text === sign) stopper.abort()
+          },
+        })
+        expect(first.status).toBe('stopped')
+        expect(selectorsIn(`Guide, ${when}`)[0]).toContain(when === 'before' ? 'help' : 'guide')
+        const second = await bench.run(plan, { resume: first.ledger.runId })
+        expect({ problem: second.problem, questions: bench.questions }).toEqual({
+          problem: null,
+          questions: [],
+        })
+        expect(outcomes(second.records)).toEqual(Array(5).fill('PASSED'))
+        expect(second.records[0]).toMatchObject({ target: { label: 'Guide' } })
+        expect(selectorsIn(`Guide, ${when}`)[0]).toContain('guide')
+      } finally {
+        await bench.close()
+      }
+    },
+    TIMEOUT,
+  )
+
   it.concurrent(
     'does not pass on the old one when the run is stopped at the question about the right one',
     async () => {

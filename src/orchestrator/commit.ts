@@ -277,8 +277,15 @@ export async function insertDrawn(run: RunState, stepId: string): Promise<boolea
   return true
 }
 
-/** Saves everything captured so far, then checks and repairs it until it is right or a person takes over. */
-export async function commit(run: RunState, stepIds: readonly string[]): Promise<void> {
+/**
+ * Saves everything captured so far, then checks and repairs it until it is right or a person takes over. `onSaved`
+ * hears what Studio has now, before anything about it is noted.
+ */
+export async function commit(
+  run: RunState,
+  stepIds: readonly string[],
+  onSaved?: (stored: StoredWorkflow) => void,
+): Promise<void> {
   if (stepIds.length === 0) return
   const { studio, app, listener } = run.context
   listener.phase('Saving and checking the draft')
@@ -294,6 +301,7 @@ export async function commit(run: RunState, stepIds: readonly string[]): Promise
 
   for (let round = 1; ; round++) {
     const stored = await run.save()
+    onSaved?.(stored)
     const open: Array<{ id: string; verdict: Verdict }> = []
     for (const id of stepIds) {
       const order = orderOf(id)

@@ -3,6 +3,7 @@ import { prove } from '../checker/selection.js'
 import { checkTrigger, chooseTrigger } from '../checker/trigger.js'
 import { isDrawn, type Plan, type PlanStep } from '../core/plan.js'
 import { AuthoringError } from '../core/types.js'
+import type { StoredWorkflow } from '../studio/stored.js'
 import { commit, savedCheck } from './commit.js'
 import { revise, type Effect, type Pending } from './corrections.js'
 import type { RunState } from './state.js'
@@ -127,15 +128,28 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
     events: null,
     settings,
   })
-  run.toRetarget.delete(stepId)
+  // Until Studio has it, the record says what Studio has. A run that is stopped before captures it when it goes on.
+  run.toRetarget.add(stepId)
   run.update(stepId, {
-    target: { label: info.label, kind: info.kind, section: info.section, place: app.label(target.frame) },
-    checks: [{ name: 'meaning', status: 'pass', detail: 'Found by: chosen by you.' }],
-    selection: null,
-    performed: permitted,
+    checks: [
+      { name: 'meaning', status: 'fail', detail: 'It is about another control, which was not captured yet.' },
+      ...run.record(stepId).checks.filter(({ name }) => name === 'trigger'),
+    ],
   })
-  // Nobody has pressed it yet, so what it sends is only known once the preview does.
-  run.check(stepId, [checkTrigger(settings.trigger, permitted, null)])
+  const place = app.label(target.frame)
+  const onSaved = ({ steps }: StoredWorkflow) => {
+    run.toRetarget.delete(stepId)
+    run.update(stepId, {
+      target: { label: info.label, kind: info.kind, section: info.section, place },
+      selection: steps[run.captured.indexOf(stepId)]?.selection ?? null,
+      performed: permitted,
+    })
+    run.check(stepId, [
+      { name: 'meaning', status: 'pass', detail: 'Found by: chosen by you.' },
+      // Nobody has pressed it yet, so what it sends is only known once the preview does.
+      checkTrigger(settings.trigger, permitted, null),
+    ])
+  }
   await run.attempt(stepId, `"${step.label}" could not be captured`, async () => {
     await studio.endCapture()
     const live = await app.renew(target)
@@ -146,7 +160,7 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
       () => app.aim(work.target),
       press => app.shielded(press),
     )
-    await commit(run, [stepId])
+    await commit(run, [stepId], onSaved)
   })
 }
 
