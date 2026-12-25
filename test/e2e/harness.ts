@@ -46,7 +46,7 @@ interface RunExtras {
   resume?: string
   assistant?: Assistant
   signal?: AbortSignal
-  onPhase?: (text: string) => void
+  onPhase?: (text: string, person: Person) => void
   /** Called for everything the run tells, with the means a person has to step in. */
   onLive?: (event: LiveEvent, person: Person) => void
   speed?: Speed
@@ -167,7 +167,7 @@ export async function openBench(
           step: () => undefined,
           phase: name => {
             if (process.env.SHOW) console.log(new Date().toISOString().slice(14, 23), name)
-            onPhase?.(name)
+            onPhase?.(name, person)
           },
           live: event => {
             events.push(event)

@@ -168,7 +168,7 @@ class Preview {
     // It starts from the first screen, so whatever a person did before does not matter.
     this.run.control.takeHandedOver()
     await start.reach(question => this.run.ask(question))
-    await studio.startPreview()
+    await studio.startPreview(this.run.stored?.id ?? null)
     try {
       const last = await this.playSteps()
       return {
@@ -229,7 +229,7 @@ class Preview {
       if (arrival?.kind === 'broken' && (await this.wasLate(step.id))) {
         if (at >= 0) throw new Interrupted('Studio was not ready in time for a frame.')
         // Nothing was pressed yet, so this is still a fresh start.
-        await studio.startPreview()
+        await studio.startPreview(this.run.stored?.id ?? null)
         continue
       }
       if (arrival?.kind !== 'step') return this.notArrived(index, arrival?.kind === 'broken')

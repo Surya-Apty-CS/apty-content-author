@@ -4,6 +4,7 @@ import type { Highlight } from '../core/settings.js'
 import { squash } from '../core/text.js'
 import { Drawing } from './drawing.js'
 import { BROKEN_STEP, MARKERS, PREVIEW_KEYS } from './markers.js'
+import { guardSaves } from './saves.js'
 
 export type PreviewSign =
   | { kind: 'balloon'; stepName: string; frame: Frame; hasNext: boolean; hasDone: boolean }
@@ -11,25 +12,30 @@ export type PreviewSign =
 
 /** Plays the draft on the application, and reads what the preview shows there. */
 export class Playback extends Drawing {
+  protected readonly savingOnly = guardSaves(this.popup)
+
   /** A preview left over from before would answer in place of this one. */
   private async forgetOldPreview(): Promise<void> {
     await this.popup.evaluate(keys => chrome.storage.local.remove(keys), PREVIEW_KEYS).catch(() => undefined)
   }
 
-  async startPreview(): Promise<void> {
+  /** Studio saves first what was changed in the workflow that is open. `ownId` is the ID of the draft to play. */
+  async startPreview(ownId: string | null): Promise<void> {
     await this.bringToFront(this.popup)
     await this.closeStep()
     await this.stopPreview()
     await this.forgetOldPreview()
     const draft = this.at(MARKERS.workflow.previewDraft)
-    await this.pressFleeting('the preview menu is open', async () => {
-      if (!(await draft.isVisible()))
-        await this.shown(MARKERS.workflow.preview)
-          .click({ timeout: 2_000 })
-          .catch(() => undefined)
-      return draft
+    await this.savingOnly(ownId, async () => {
+      await this.pressFleeting('the preview menu is open', async () => {
+        if (!(await draft.isVisible()))
+          await this.shown(MARKERS.workflow.preview)
+            .click({ timeout: 2_000 })
+            .catch(() => undefined)
+        return draft
+      })
+      await this.until('the preview has started', () => this.isShown(MARKERS.workflow.previewStop))
     })
-    await this.until('the preview has started', () => this.isShown(MARKERS.workflow.previewStop))
     await this.bringToFront(this.hostPage)
   }
 

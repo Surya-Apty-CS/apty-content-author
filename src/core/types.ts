@@ -217,7 +217,7 @@ export class ValueRefused extends AuthoringError {}
 
 /** Doing it again would only change more of somebody else's work, so the run ends here. */
 export class OtherWorkflow extends AuthoringError {
-  constructor() {
+  constructor(readonly workflowId: string | null) {
     super(
       'Another workflow is open in Studio than the one this run made.',
       'Nothing in it was saved. Leave it in Studio without saving, then resume the run.',

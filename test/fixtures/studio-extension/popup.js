@@ -537,8 +537,10 @@ function endPreview() {
   draw()
   setTimeout(() => preview === ending && stopPreview(), 400)
 }
-function startPreview() {
+async function startPreview() {
   menu = null
+  // Studio plays what is stored, so it saves first.
+  if (dirty) await saveFlow()
   // A preview does not ask whether the rule of an entry point holds.
   const entry = flow.steps.findLastIndex(({ enableEntryPoint }) => enableEntryPoint)
   preview = { index: Math.max(0, entry), run: Date.now() }

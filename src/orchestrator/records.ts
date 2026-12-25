@@ -13,6 +13,7 @@ import { describeSettings, type Settings } from '../core/settings.js'
 import { apart } from '../core/settle.js'
 import {
   AuthoringError,
+  OtherWorkflow,
   type CheckResult,
   type ElementInfo,
   type ElementKind,
@@ -104,6 +105,18 @@ export const freshRecord = (stepId: string): StepRecord => ({
   note: null,
 })
 
+/** Before the first save of this tool, nothing tells its draft from another one that is already on the server. */
+const SAVED_BEFORE: HumanQuestion = {
+  stepId: null,
+  title: 'Is the workflow that is open in Studio the one of this run?',
+  detail:
+    'It was saved before, and not by this tool. If somebody opened another workflow there, nothing may be saved in it.',
+  options: [
+    { id: 'own', label: 'Yes, somebody pressed Save' },
+    { id: 'stop', label: 'No, end the run' },
+  ],
+}
+
 /** What the parts of a run share: the records, the draft as last stored, and the way to ask. */
 export class RunRecords {
   /** Those of steps that were taken out stay, so that no new step gets the ID and the results of an old one. */
@@ -149,8 +162,16 @@ export class RunRecords {
   /** Saves the draft, and notes what is in it. */
   async save(): Promise<StoredWorkflow> {
     const { ledger, studio } = this.context
+    const { workflowName } = ledger.plan
     if (!this.stored) ledger.write({ type: 'saving' })
-    const stored = this.keep(await studio.save(ledger.plan.workflowName, this.stored?.id ?? null))
+    const answer = await studio
+      .save(workflowName, this.stored?.id ?? null)
+      .catch(async (error: unknown): Promise<StoredWorkflow> => {
+        if (this.stored || !(error instanceof OtherWorkflow) || !error.workflowId) throw error
+        if ((await this.ask(SAVED_BEFORE)) !== 'own') throw error
+        return studio.save(workflowName, error.workflowId)
+      })
+    const stored = this.keep(answer)
     const { id: workflowId, sourceId, steps } = stored
     ledger.write({ type: 'saved', workflowId, sourceId, steps: steps.length, order: [...this.captured] })
     return stored
