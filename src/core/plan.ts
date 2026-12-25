@@ -212,12 +212,15 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
     .filter(({ action }) => action === 'branch')
     .map(({ source }) => normalise(source))
   const optional = plan.steps.filter(step => step.optional).map(({ source }) => normalise(source))
-  for (const line of procedureLines(procedure)) {
+  const lines = procedureLines(procedure)
+  // A long line of a PDF ends in the middle of what a step quotes.
+  const broken = covered.filter(source => !lines.some(line => normalise(line).includes(source)))
+  for (const line of lines) {
     const bare = line.replace(NUMBER, '')
-    // Without its number, too: a long line of a PDF ends in the middle of what a step quotes.
-    const readings = [line, bare].map(normalise).filter(text => text.includes(' '))
+    const text = normalise(line)
+    const words = normalise(bare)
     const isIn = (sources: readonly string[]) =>
-      sources.some(source => source && readings.some(text => text.includes(source) || source.includes(text)))
+      sources.some(source => source && (text.includes(source) || source.includes(text)))
     if (BRANCH.test(bare) && !OPTIONAL_ONLY.test(line)) {
       // Whoever does not need an optional step goes on without it, which is what such a line says.
       if (!isIn(branches) && !isIn(optional))
@@ -230,7 +233,8 @@ export function reviewPlan(plan: Plan, procedure: string): PlanProblem[] {
       continue
     }
     const isNote = NOT_A_STEP.test(line) && !/^step\s*\d/i.test(line)
-    if (bare && !isNote && !isHeader(line) && !isIn(covered)) {
+    const isPart = words.includes(' ') && broken.some(source => source.includes(words))
+    if (bare && !isNote && !isHeader(line) && !isIn(covered) && !isPart) {
       add(null, `No step covers this line: "${line}"`, false, { lacks: 'step', line })
     }
   }

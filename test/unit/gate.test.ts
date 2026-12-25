@@ -107,12 +107,17 @@ describe('judge', () => {
     expect(judge({ ...base, step: planStep(), info: info({ label: 'Submit' }) }).kind).toBe('capture-only')
   })
 
-  it.each(['Authorize', 'Resubmit', 'Unpost', 'Terminate Contract', 'Cancel Order', 'Close Order'])(
-    'never presses "%s", also when the plan does not call it final',
-    label => {
-      expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('capture-only')
-    },
-  )
+  it.each([
+    'Authorize',
+    'Resubmit',
+    'Unpost',
+    'Terminate Contract',
+    'Cancel Order',
+    'Close Order',
+    'Close order Details cannot be changed any more',
+  ])('never presses "%s", also when the plan does not call it final', label => {
+    expect(judge({ ...base, step: planStep({ label }), info: info({ label }) }).kind).toBe('capture-only')
+  })
 
   it.each(['Close order details', 'Cancel order search', 'Create invoice report', 'Post codes'])(
     'presses "%s", which only opens or closes something',

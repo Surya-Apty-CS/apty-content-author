@@ -86,6 +86,14 @@ Step 5`
   expect((await reading.take()).open).toEqual(['No step was made of "Step 4: Click Approve order".'])
 })
 
+it('names a line without a step, also when another line says the same or more', async () => {
+  const text = '1. Click Save\n2. Enter the name\n3. Click Save\n4. Click Close\n5. Click Close and go on'
+  const steps = ['1. Click Save', '2. Enter the name', '5. Click Close and go on']
+  const plan = planOf(steps.map((source, at) => planStep({ id: `s${at}`, name: `Name ${at}`, source })))
+  const reading = new Reading(() => Promise.resolve(plan), text)
+  expect((await reading.take()).open).toEqual(['No step was made of "3. Click Save", "4. Click Close".'])
+})
+
 it('does not hand over messages alone at the start, because nothing can be built from them', async () => {
   const hint = planStep({ id: 'm', action: 'message', label: 'Hint', name: 'Hint', source: 'Click New' })
   const { take, write } = open()
