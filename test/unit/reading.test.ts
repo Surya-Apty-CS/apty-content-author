@@ -115,3 +115,11 @@ it('says so when the place where it stopped is not found again', async () => {
   expect(steps).toEqual([])
   expect(points).toEqual([expect.stringContaining('not found again')])
 })
+
+it('does not pass on where another run was in the text', async () => {
+  const { reading, end } = open()
+  end({ ...planOf(STEPS), read: STEPS.slice(0, 2) })
+  const { steps, read } = await reading.take()
+  expect(steps).toHaveLength(5)
+  expect(read).toBeUndefined()
+})

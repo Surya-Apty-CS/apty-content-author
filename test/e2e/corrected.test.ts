@@ -52,11 +52,11 @@ const withSave = (name: string): Plan => {
 }
 
 const benched =
-  (work: (bench: Bench) => Promise<void>, answers: Record<string, string> = {}) =>
+  (work: (bench: Bench) => Promise<void>, answers: Record<string, string> = {}, place = '/office') =>
   async (): Promise<void> => {
     const bench = await openBench(
       apps,
-      '/office',
+      place,
       ({ title }) => Object.entries(answers).find(([start]) => title.startsWith(start))?.[1] ?? 'leave',
     )
     try {
@@ -111,6 +111,78 @@ describe('a step that a person says is about another control', () => {
       expect(outcomes(second.records)).toEqual(['NEEDS YOU', 'PASSED', 'PASSED', 'PASSED'])
       expect(namesIn('Wrong control, stopped')[0]).toBe('Click Regions')
     }),
+    TIMEOUT,
+  )
+
+  const withHelp = (name: string): Plan => {
+    const { steps, ...plan } = office(name)
+    return { ...plan, steps: [step({ id: 'h', label: 'Help', name: 'Click Help' }), ...steps] }
+  }
+  const about = (description: string) =>
+    understanding({ wrong: { kind: 'other-control', stepId: 'h', description, section: null } })
+  const selectorsIn = (name: string) => draftOf(name).steps.map(({ selection }) => selection?.selector)
+
+  it.concurrent(
+    'gets the right one in the preview, also after a stop',
+    benched(
+      async bench => {
+        const stopper = new AbortController()
+        const plan = withHelp('Guide, not help')
+        const first = await bench.run(plan, {
+          signal: stopper.signal,
+          assistant: about('Guide'),
+          onLive: (event, { say, page }) => {
+            // So that it is not on the screen when the person says it.
+            if (said(event, 'Looking for "Country code"'))
+              void page()
+                .evaluate(() => document.querySelector('[name="guide"]')?.remove())
+                .then(() => say('step 1 is wrong, take Guide'))
+            if (said(event, 'Looking for "Close"')) stopper.abort()
+          },
+        })
+        expect(first.status).toBe('stopped')
+        expect(bench.told.join()).toContain('Its screen is not open now.')
+        const second = await bench.run(plan, { resume: first.ledger.runId })
+        expect({ problem: second.problem, questions: bench.questions }).toEqual({
+          problem: null,
+          questions: [],
+        })
+        expect(outcomes(second.records)).toEqual(Array(5).fill('PASSED'))
+        expect(namesIn('Guide, not help')[0]).toBe('Click Guide')
+        expect(selectorsIn('Guide, not help')[0]).toContain('guide')
+      },
+      {},
+      '/office-more',
+    ),
+    TIMEOUT,
+  )
+
+  it.concurrent(
+    'does not pass on the old one when the run is stopped at the question about the right one',
+    async () => {
+      let answer = 'stop'
+      const bench = await openBench(apps, '/office-more', ({ title }) =>
+        title.startsWith('"Apply"') ? answer : 'leave',
+      )
+      try {
+        const plan = withHelp('Apply, not help')
+        const first = await bench.run(plan, {
+          assistant: about('Apply'),
+          onLive: (event, { say }) => {
+            if (said(event, 'Looking for "Country code"')) void say('step 1 is wrong, take Apply')
+          },
+        })
+        expect(first.status).toBe('stopped')
+        answer = 'go'
+        const second = await bench.run(plan, { resume: first.ledger.runId })
+        expect(second.problem).toBeNull()
+        expect(bench.questions.filter(({ title }) => title.startsWith('"Apply"'))).toHaveLength(2)
+        expect(second.records[0]).toMatchObject({ outcome: 'PASSED', target: { label: 'Apply' } })
+        expect(selectorsIn('Apply, not help')[0]).toContain('apply')
+      } finally {
+        await bench.close()
+      }
+    },
     TIMEOUT,
   )
 })
@@ -276,6 +348,65 @@ describe('a final button that the person presses before being asked to', () => {
     TIMEOUT,
   )
 })
+
+it.concurrent(
+  'does not take a final button for pressed because it is away when the preview comes to it',
+  async () => {
+    const isAsked = ({ title }: { title: string }) => title.startsWith('Your turn')
+    const bench = await openBench(apps, '/office', question =>
+      isAsked(question) ? new Promise<string>(() => undefined) : 'leave',
+    )
+    try {
+      let turns = 0
+      let isBack = false
+      let playedOn = false
+      const result = await bench.run(withSave('Away for a moment'), {
+        onLive: (event, { page }) => {
+          const press = (after: number) =>
+            setTimeout(() => void page().click('[name="save"]', { timeout: 8_000 }), after)
+          if (event.type === 'question' && isAsked(event)) press(++turns === 1 ? 500 : 5_000)
+          if (said(event, 'Playing step 5')) playedOn = isBack
+          if (event.type !== 'check' || event.stepId !== 's4' || event.name !== 'balloon' || turns > 1) return
+          void page().evaluate(() => {
+            const save = document.querySelector('[name="save"]')!
+            const gap = document.createComment('')
+            save.replaceWith(gap)
+            setTimeout(() => gap.replaceWith(save), 3_000)
+          })
+          setTimeout(() => (isBack = true), 3_000)
+        },
+      })
+      expect(result.problem).toBeNull()
+      expect({ turns, playedOn }).toEqual({ turns: 2, playedOn: true })
+      expect(outcomes(result.records)).toEqual(Array(6).fill('PASSED'))
+    } finally {
+      await bench.close()
+    }
+  },
+  TIMEOUT,
+)
+
+it.concurrent(
+  'keeps the title of the page out of a step that it adds on the way',
+  benched(
+    async bench => {
+      const plan = { ...office('On the way'), steps: [step({ id: 's1', label: 'Notes' })] }
+      const result = await bench.run(plan, {
+        assistant: {
+          plan: () => Promise.reject(new Error('not used')),
+          choose: async () => ({ choice: null, reason: '' }),
+          wayTo: async () => ({ choice: 1, reason: 'It is in there.' }),
+        },
+      })
+      expect(result.problem).toBeNull()
+      expect(result.ledger.plan.steps).toMatchObject([{ label: 'More', section: null }, { label: 'Notes' }])
+      expect(JSON.stringify(result.ledger.plan)).not.toContain('Jane Example')
+    },
+    {},
+    '/record',
+  ),
+  TIMEOUT,
+)
 
 it.concurrent(
   'knows a control again after a stop when its label holds a sample value',

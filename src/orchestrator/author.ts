@@ -274,7 +274,7 @@ export class Author {
 
   private openFirst(step: PlanStep, { open, reason }: WayThere): void {
     this.openedInARow++
-    const { label, kind, section, menuPath } = open.info
+    const { label, kind, sectionForAi, menuPath } = open.info
     this.addBefore(
       step,
       {
@@ -284,7 +284,8 @@ export class Author {
         action: 'click',
         label,
         kind,
-        section: section || null,
+        // Goes to the AI with the step.
+        section: sectionForAi || null,
         menuPath,
         sampleData: null,
         proposedData: null,

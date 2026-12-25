@@ -93,3 +93,36 @@ it.concurrent(
   },
   TIMEOUT,
 )
+
+it.concurrent(
+  'does not bring a step back that a person took out, when the AI had answered in one go',
+  async () => {
+    const bench = await openBench(apps, '/office')
+    try {
+      const whole = planOf('In one go', 3)
+      const stopper = new AbortController()
+      const first = await bench.run(whole, {
+        signal: stopper.signal,
+        // A plan file can hold the note of another run.
+        read: async () => ({ ...whole, read: whole.steps.slice(0, 1) }),
+        assistant: {
+          plan: () => Promise.reject(new Error('not used')),
+          choose: async () => ({ choice: null, reason: '' }),
+          understand: async () => ({ kind: 'remove-step', stepId: 's3' }),
+        },
+        onLive: (event, { say }) => {
+          if (event.type === 'target' && event.stepId === 's1') void say('leave the settings out')
+          if (event.type === 'target' && event.stepId === 's2') stopper.abort()
+        },
+      })
+      expect(first).toMatchObject({ status: 'stopped' })
+      expect(first.ledger.isHalfRead).toBe(false)
+      const resumed = await bench.run(whole, { resume: first.ledger.runId, read: async () => whole })
+      expect(resumed).toMatchObject({ status: 'finished', problem: null })
+      expect(namesIn('In one go')).toEqual(whole.steps.slice(0, 2).map(({ name }) => name))
+    } finally {
+      await bench.close()
+    }
+  },
+  TIMEOUT,
+)

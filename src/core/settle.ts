@@ -20,9 +20,12 @@ function lineMeant({ source }: PlanStep, lines: readonly string[]): string | nul
   return best && best.score >= ALIKE ? best.line : null
 }
 
-/** Gives steps with the same name or ID others. The first one keeps its own, so more steps change nothing before them. */
-export function apart(steps: readonly PlanStep[]): PlanStep[] {
-  const ids = new Set<string>()
+/**
+ * Gives steps with the same name or ID others. The first one keeps its own, so more steps change nothing before
+ * them. IDs that are `taken` go to no step here.
+ */
+export function apart(steps: readonly PlanStep[], taken: Iterable<string> = []): PlanStep[] {
+  const ids = new Set(taken)
   const names = new Set<string>()
   return steps.map(step => {
     let { id, name } = step

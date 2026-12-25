@@ -123,6 +123,9 @@ export async function catchUp(run: RunState): Promise<CaughtUp> {
       continue
     }
     if (await doAgain(run, step, record)) {
+      // A person said that it is about another control. The preview captures it once that one is there.
+      if (record.checks.some(({ name, status }) => name === 'meaning' && status === 'fail'))
+        run.toRetarget.add(step.id)
       if (isChanged) unsaved.push(step.id)
     } else if (isChanged) {
       const detail = 'The run was stopped while this step was being changed. Look at it in Studio.'

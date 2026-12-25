@@ -251,7 +251,9 @@ export class RunRecords {
     if (!reading.hasMore) listener.phase('Reading the next step')
     const { steps, open = [], read } = await reading.take()
     const { plan, procedure } = ledger
-    const grown = { ...plan, steps: apart([...plan.steps, ...steps]), open, read }
+    // The results of a step that was taken out must not become those of another one.
+    const gone = [...this.records.keys()].filter(id => !plan.steps.some(step => step.id === id))
+    const grown = { ...plan, steps: apart([...plan.steps, ...steps], gone), open, read }
     assertReady(grown, procedure)
     this.changePlan(grown)
     this.isRead = reading.isOver

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Target } from '../../src/app/screen.js'
 import type { LedgerEvent } from '../../src/core/ledger.js'
+import type { Plan } from '../../src/core/plan.js'
 import { AuthoringError, StoppedError, type ElementInfo } from '../../src/core/types.js'
 import type { HumanQuestion } from '../../src/orchestrator/human.js'
 import { RunState } from '../../src/orchestrator/state.js'
@@ -90,6 +91,25 @@ describe('acting on the application', () => {
     expect(run.questions).toBe(2)
     await run.perform({ ...step, action: 'press-enter' }, target)
     expect(run.questions).toBe(3)
+  })
+
+  it('gives a step that is read later no ID and no results of one that was taken out', async () => {
+    const { run, step } = runWith({})
+    run.records.set('s2', { ...freshRecord('s2'), performed: true })
+    const save = planStep({ id: 's2', label: 'Save', name: 'Save it', source: 'Save' })
+    Object.assign(run.context, {
+      reading: { hasMore: true, isOver: true, take: async () => ({ steps: [save] }) },
+      ledger: {
+        plan: { workflowName: 'Test', steps: [step], questions: [] },
+        procedure: 'Click New\nSave',
+        changePlan: (plan: Plan) => void Object.assign(run.context.ledger, { plan }),
+        write: () => undefined,
+      },
+    })
+    Object.assign(run.context.app, { setSamples: () => undefined })
+    await run.readOn(true)
+    expect(run.context.ledger.plan.steps.map(({ id }) => id)).toEqual(['s1', 's2-2'])
+    expect(run.record('s2-2').performed).toBe(false)
   })
 
   it('does not take a control for the same one because both labels hold a sample value', () => {

@@ -117,6 +117,14 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/lightning': () => file('lightning.html'),
       '/awkward': () => file('awkward.html'),
       '/office': () => file('office.html'),
+      '/office-more': () =>
+        file('office.html').replace(
+          '<main id="main"></main>',
+          '<main id="main"></main><p><button name="apply">Apply</button><button name="help">Help</button><button name="guide">Guide</button></p>',
+        ),
+      '/record': () => `<!doctype html><title>Partner</title><section><h1>Jane Example, born 1970</h1>
+        <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true'); notes.hidden = false">More</button>
+        <div id="notes" hidden><button name="notes">Notes</button></div></section>`,
       '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>

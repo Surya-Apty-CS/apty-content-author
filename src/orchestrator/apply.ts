@@ -46,6 +46,12 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     run.move(stepId, 'configured')
     for (const name of ['preview', 'balloon', 'look'] as const) run.forget(stepId, name)
   }
+  if (effect.kind === 'other-control') {
+    // Until the right one is captured, however the run goes on or ends.
+    run.toRetarget.add(stepId)
+    const detail = 'You said that it is about another control, which was not found yet.'
+    run.check(stepId, [{ name: 'meaning', status: 'fail', detail }])
+  }
   run.changePlan(plan, { stepId, origin: 'person', text })
   if (effect.kind === 'plan-only') return unsaved
   if (effect.kind === 'delete') return remove(run, stepId, unsaved, branch)
@@ -62,9 +68,6 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
     work.step = step
     const target = await onScreen(run, step)
     if (!target) {
-      run.toRetarget.add(stepId)
-      const detail = 'You said that it is about another control, which was not found yet.'
-      run.check(stepId, [{ name: 'meaning', status: 'fail', detail }])
       human.tell('Its screen is not open now. The step is captured again when the preview gets there.')
       return unsaved
     }

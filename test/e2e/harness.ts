@@ -139,7 +139,8 @@ export async function openBench(
       const conversation = new Conversation(control, () => assistant ?? null)
       const person: Person = { control, say: said => conversation.say(said), page: () => page! }
       const earlier = resume ? Ledger.open(config.runsDir, resume) : null
-      const reading = read && new Reading(read, text, earlier?.isHalfRead ? earlier.plan.read : [])
+      const isUnread = read && (!earlier || earlier.isHalfRead)
+      const reading = isUnread && new Reading(read, text, earlier?.plan.read)
       const ledger = earlier ?? Ledger.create(config.runsDir, reading ? await reading.take() : plan, text)
       const result = await runPlan({
         config,
