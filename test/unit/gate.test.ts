@@ -125,6 +125,13 @@ describe('judge', () => {
     expect(judge({ ...base, step: harmless, info: info({ label: 'Country' }) }).kind).toBe('allow')
   })
 
+  it('asks before pressing a cell of a list that is looked for by the name of an act', () => {
+    const cell = info({ kind: 'cell', label: 'Actions', isRecordData: true, consequence: 'none' })
+    const verdict = (sampleData: string) =>
+      judge({ ...base, step: planStep({ kind: 'cell', sampleData }), info: cell }).kind
+    expect(['Post invoice', 'Delete', 'Riverton'].map(verdict)).toEqual(['ask', 'ask', 'allow'])
+  })
+
   it('asks before a switch that acts at once, and lets a box in a form be ticked', () => {
     const step = planStep({ action: 'check' })
     const box = info({ kind: 'checkbox', label: 'Publish', consequence: 'final' })

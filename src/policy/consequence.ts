@@ -1,4 +1,4 @@
-import { normalise } from '../core/text.js'
+import { legible, normalise } from '../core/text.js'
 import { MAYBE_RECORD, type Consequence, type ElementInfo } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
 
@@ -95,8 +95,11 @@ export type Pressable = Pick<
   'label' | 'labelSource' | 'kind' | 'code' | 'inNavigation' | 'expanded'
 >
 
+/** Characters that show nothing can stand inside a word or between two, so a label with some is read in both ways. */
+const readings = (label: string): string[] => [...new Set([legible(label), legible(label, ' ')])]
+
 export const isFinalWord = (label: string): boolean =>
-  FINAL.has(normalise(label)) || FINAL_WORDS_CJK.includes(label.trim())
+  readings(label).some(said => FINAL.has(normalise(said)) || FINAL_WORDS_CJK.includes(said.trim()))
 
 /** "std-file.save" also speaks for "std-file.save.all" and "std-file.save_and_close". */
 const isFinalCode = (code: string, { finalCodes }: AppProfile): boolean =>
@@ -119,7 +122,12 @@ const SEVERITY: Record<Consequence, number> = { none: 0, unclear: 1, final: 2 }
 export const isWorse = (a: Consequence, b: Consequence): boolean => SEVERITY[a] > SEVERITY[b]
 
 /** What pressing something would do, as far as its label and code tell. */
-export function consequenceOf(info: Pressable, profile: AppProfile): Consequence {
+export const consequenceOf = (info: Pressable, profile: AppProfile): Consequence =>
+  readings(info.label)
+    .map(label => consequenceOfReading({ ...info, label }, profile))
+    .reduce((one, other) => (isWorse(other, one) ? other : one))
+
+function consequenceOfReading(info: Pressable, profile: AppProfile): Consequence {
   const code = info.code?.toLowerCase() ?? ''
   if (isFinalCode(code, profile)) return 'final'
   if (FINAL_WORDS_CJK.some(word => info.label.includes(word))) return 'final'

@@ -605,3 +605,41 @@ it('takes the button below a ServiceNow form for the same as the one above it', 
     ['sysverb_insert_and_stay', 'final'],
   ])
 })
+
+it('reads a button without the characters that nobody sees', async () => {
+  const labels = {
+    '&#8203;': 'unclear',
+    '&#xe123;': 'unclear',
+    '&#xe123; Delete': 'final',
+    'De&shy;lete': 'final',
+    'Sub&zwnj;mit': 'final',
+    'Delete&#8203;Order': 'final',
+    'Can&shy;cel': 'none',
+  }
+  const page = Object.keys(labels).map(label => `<button>${label}</button>`)
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(page.join(''))}`)
+  const found = (await app.inventory()).map(({ info }) => info.consequence)
+  expect(found).toEqual(Object.values(labels))
+})
+
+it('takes a sign that can be clicked for a button without a name', async () => {
+  const page = `<label>Customer <input></label> <span style="cursor: pointer">&#xf1f8;</span>
+    <table><tr><th>City</th><th>Pick</th></tr><tr><td>Riverton</td><td style="cursor: pointer">&#xf1f8;</td></tr></table>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(page)}`)
+  const found = (await app.inventory()).filter(({ info }) => ['span', 'td'].includes(info.tag))
+  expect(found.map(({ info }) => info.consequence)).toEqual(['unclear', 'unclear'])
+})
+
+const ACT = '<td style="cursor: pointer">Submit order</td><td>1</td>'
+it.each([
+  ['a table with a title only', `<tr><th colspan="2">Order</th></tr><tr>${ACT}</tr>`, 'unclear'],
+  ['a form', `<tr><th>Next</th>${ACT}</tr>`, 'unclear'],
+  ['a list, where it is the name of a record', `<tr><th>Task</th><th>No.</th></tr><tr>${ACT}</tr>`, 'none'],
+])('judges words that can be clicked in %s', async (_, rows, consequence) => {
+  const app = await open(
+    browser,
+    `data:text/html,<!doctype html>${encodeURIComponent(`<table>${rows}</table>`)}`,
+  )
+  const found = (await app.inventory()).filter(({ info }) => info.tag === 'td')
+  expect(found.map(({ info }) => info.consequence)).toEqual([consequence])
+})

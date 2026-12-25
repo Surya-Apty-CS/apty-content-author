@@ -71,6 +71,13 @@ export function judge({
       return { kind: 'ask', reason: `"${info.label}" may commit or remove something.` }
     }
   }
+  // The words of a record are withheld, so the ones the plan looks for stand for them.
+  if (presses && info.isRecordData && step.sampleData) {
+    const words = { ...info, kind: 'link' as const, label: step.sampleData, labelSource: 'text', code: null }
+    if (consequenceOf(words, profile) !== 'none') {
+      return { kind: 'ask', reason: `Pressing "${step.sampleData}" may commit or remove something.` }
+    }
+  }
   // A switch acts at once. A box to tick only fills in a form, whatever its label says.
   if (presses && info.role === 'switch' && info.consequence !== 'none') {
     return { kind: 'ask', reason: `Switching "${info.label}" may commit or remove something.` }
