@@ -103,6 +103,35 @@ it.concurrent(
   TIMEOUT,
 )
 
+const GONE = step({ id: 's0', label: 'No such thing' })
+it.concurrent.each([
+  ['before its first save', 'Ours at once', [GONE, NEW, CLOSE]],
+  ['later', 'Ours later', [NEW, GONE, CLOSE]],
+])(
+  'never saves a workflow of somebody else that is open in Studio %s',
+  async (_, ours, steps) => {
+    const theirs = `Theirs, not ${ours}`
+    const bench = await openBench(apps, '/office', async (_, session) => {
+      const popup = session.context.pages().find(page => page.url().includes('studio-popup'))!
+      await popup.locator('[data-qa="studio-popup-tool-form-back-button"]').click()
+      if (steps[0] === GONE) await popup.getByRole('button', { name: 'Yes' }).click()
+      await popup.locator('[data-qa="studio-popup-content-list-row"]').filter({ hasText: theirs }).click()
+      return 'skip'
+    })
+    try {
+      expect((await bench.run(planOf(theirs, [NEW, CLOSE]))).problem).toBeNull()
+      const before = structuredClone(rawDraft(theirs))
+      const result = await bench.run(planOf(ours, steps))
+      expect(bench.questions).toHaveLength(1)
+      expect(result.problem).toContain('Another workflow is open in Studio')
+      expect(rawDraft(theirs)).toEqual(before)
+    } finally {
+      await bench.close()
+    }
+  },
+  TIMEOUT,
+)
+
 it.concurrent(
   'does not call a step passed that cannot be carried out in the preview',
   async () => {

@@ -1,7 +1,7 @@
-import type { Locator, Page, Request, Response } from 'playwright'
+import type { Locator, Page, Request, Response, Route } from 'playwright'
 import { ONE_PRESS, type RunControl } from '../core/control.js'
 import { squash } from '../core/text.js'
-import { AuthoringError } from '../core/types.js'
+import { AuthoringError, OtherWorkflow } from '../core/types.js'
 import { poll, sleep } from '../core/wait.js'
 import { Playback } from './playback.js'
 import {
@@ -473,8 +473,11 @@ export class StudioDriver extends Playback {
     return this.show('the workflow settings are open', MARKERS.workflow.name, MARKERS.workflow.settings)
   }
 
-  /** Saves the draft and returns what the server says it stored. */
-  async save(workflowName: string): Promise<StoredWorkflow> {
+  /**
+   * Saves the draft and returns what the server says it stored. `ownId` is the draft of this run, or null as long as
+   * it has none. A person can have opened another workflow since, which Studio would then save.
+   */
+  async save(workflowName: string, ownId: string | null): Promise<StoredWorkflow> {
     await this.bringToFront(this.popup)
     await this.closeStep()
     await this.letSaveSettle()
@@ -488,11 +491,33 @@ export class StudioDriver extends Playback {
       const reopened = await this.reopen(workflowName)
       return reopened
     }
+    const isOwn = (request: Request): boolean =>
+      ownId === null
+        ? request.method() === 'POST'
+        : request.method() === 'PUT' && new URL(request.url()).pathname.endsWith(`/${ownId}`)
+    let isOther = false
+    let refuse: (why: OtherWorkflow) => void = () => undefined
+    const refused = new Promise<never>((_, reject) => (refuse = reject))
+    const guard = (route: Route): Promise<void> => {
+      if (!isSave(route.request()) || isOwn(route.request())) return route.fallback()
+      isOther = true
+      refuse(new OtherWorkflow())
+      return route.abort('blockedbyclient')
+    }
     const answer = this.popup
       .waitForResponse(response => isSave(response.request()), { timeout: this.timing.save })
       .catch(() => null)
-    await save.click({ timeout: this.timing.action })
-    const response = await answer
+    const outcome = Promise.race([answer, refused])
+    outcome.catch(() => undefined)
+    await this.popup.route(WORKFLOW, guard)
+    let response: Response | null
+    try {
+      await save.click({ timeout: this.timing.action })
+      response = await outcome
+    } finally {
+      // Studio could try again by itself.
+      if (!isOther) await this.popup.unroute(WORKFLOW, guard)
+    }
     if (!response) {
       throw new AuthoringError(
         'Studio did not answer the save.',

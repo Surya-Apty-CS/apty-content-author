@@ -252,6 +252,10 @@ const screens = {
             'div',
             { 'data-qa': 'studio-popup-common-discard-dialog' },
             'Discard changes?',
+            button('studio-popup-common-discard-dialog-confirm-btn', 'Yes', () => {
+              menu = null
+              return openList()
+            }),
             button('studio-popup-common-discard-dialog-cancel-btn', 'No', () => show(null)),
           )
         : null,

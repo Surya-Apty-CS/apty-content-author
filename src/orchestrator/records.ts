@@ -150,7 +150,7 @@ export class RunRecords {
   async save(): Promise<StoredWorkflow> {
     const { ledger, studio } = this.context
     if (!this.stored) ledger.write({ type: 'saving' })
-    const stored = this.keep(await studio.save(ledger.plan.workflowName))
+    const stored = this.keep(await studio.save(ledger.plan.workflowName, this.stored?.id ?? null))
     const { id: workflowId, sourceId, steps } = stored
     ledger.write({ type: 'saved', workflowId, sourceId, steps: steps.length, order: [...this.captured] })
     return stored

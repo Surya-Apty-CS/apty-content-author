@@ -215,6 +215,16 @@ export class AuthoringError extends Error {
 /** The application is fine, but a field does not take the value it was given. */
 export class ValueRefused extends AuthoringError {}
 
+/** Doing it again would only change more of somebody else's work, so the run ends here. */
+export class OtherWorkflow extends AuthoringError {
+  constructor() {
+    super(
+      'Another workflow is open in Studio than the one this run made.',
+      'Nothing in it was saved. Leave it in Studio without saving, then resume the run.',
+    )
+  }
+}
+
 export class StoppedError extends Error {
   constructor() {
     super('The run was stopped.')

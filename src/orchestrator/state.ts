@@ -4,7 +4,14 @@ import type { Target } from '../app/screen.js'
 import { HandedBack } from '../core/control.js'
 import type { StepRecord } from '../core/ledger.js'
 import { isMadeUp, type PlanStep } from '../core/plan.js'
-import { AuthoringError, StoppedError, ValueRefused, type ElementInfo, type Outcome } from '../core/types.js'
+import {
+  AuthoringError,
+  OtherWorkflow,
+  StoppedError,
+  ValueRefused,
+  type ElementInfo,
+  type Outcome,
+} from '../core/types.js'
 import { poll } from '../core/wait.js'
 import { isKnownByPicture, isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
@@ -19,7 +26,7 @@ export interface AttemptOptions {
 }
 
 export const isRetriable = (error: unknown): error is Error =>
-  error instanceof AuthoringError ||
+  (error instanceof AuthoringError && !(error instanceof OtherWorkflow)) ||
   isGone(error) ||
   (error instanceof Error && ['TimeoutError', 'Error'].includes(error.name))
 
