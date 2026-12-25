@@ -130,6 +130,10 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/record': () => `<!doctype html><title>Partner</title><section><h1>Jane Example, born 1970</h1>
         <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true'); notes.hidden = false">More</button>
         <div id="notes" hidden><button name="notes">Notes</button></div></section>`,
+      // Nothing says whether the first column has records or the names of the fields.
+      '/remarks': () => `<!doctype html><title>Remarks</title><h1>Remarks</h1><table>
+        <tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input required></td></tr>
+        <tr><td>John Example</td><td><input required></td></tr></table><button name="save">Save</button>`,
       '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>

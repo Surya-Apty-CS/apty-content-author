@@ -40,9 +40,12 @@ export const place = ({ info }: Target): string =>
     .filter(Boolean)
     .join(' ')
 
-/** Whether the AI may hear of it. What a list offers or shows as chosen are values, often the names of records. */
-const mayBeTold = ({ info }: Target): boolean =>
-  !info.isRecordData && info.kind !== 'option' && !WITHHELD.has(info.labelSource) && !info.besideIsWithheld
+/** Whether its label is a name of its own. What a list offers or shows as chosen are values, often names of records. */
+export const hasOwnName = (info: ElementInfo): boolean =>
+  !info.isRecordData && info.kind !== 'option' && !WITHHELD.has(info.labelSource)
+
+/** Whether the AI may hear of it. */
+const mayBeTold = ({ info }: Target): boolean => hasOwnName(info) && !info.besideIsWithheld
 
 /** What else could carry out the action, for when the labels alone settle nothing. */
 function candidatesFor(step: PlanStep, wanted: readonly Target[], offered: readonly Target[]): Target[] {

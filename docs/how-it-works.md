@@ -66,7 +66,8 @@ will show, so it can grow on the way:
 
 - If a control isn't on the screen, the tool may open a closed menu, tab or section that the plan or the AI names. The
   gate decides whether it may, and after three in a row it asks you.
-- An empty mandatory field that no step fills in is a question to you.
+- An empty mandatory field that no step fills in is a question to you. If its name can be that of a record, the new
+  step is called "Fill in the mandatory field", because the names of the steps go to the AI and into the workflow.
 - If you asked to see the steps first, you also see the list that came out of it before the preview, and can change it.
 
 ## Your rules

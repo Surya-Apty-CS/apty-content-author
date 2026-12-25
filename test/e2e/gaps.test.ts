@@ -116,6 +116,36 @@ it.concurrent(
   TIMEOUT,
 )
 
+it.concurrent(
+  'keeps what can be the name of a record out of the plan',
+  () =>
+    withBench(
+      openBench(apps, '/remarks', ({ title }) =>
+        title === '"John Example" is mandatory and empty'
+          ? { option: 'add', text: 'Fine' }
+          : title === 'Where is "Jane"?'
+            ? 'pick:0'
+            : 'stop',
+      ),
+      async bench => {
+        const remark = step({ id: 's1', label: 'Jane', origin: 'wish', action: 'type', sampleData: 'Good' })
+        const result = await bench.run({
+          workflowName: 'Remarks',
+          basis: 'wish',
+          questions: [],
+          steps: [remark, step({ id: 's2', label: 'Save', final: true })],
+        })
+        expect(result.problem).toBeNull()
+        expect(result.records[0]!.target!.label).toBe('Jane Example')
+        const { steps } = result.ledger.plan
+        expect(steps.map(({ label }) => label)).toEqual(['Jane', 'the mandatory field', 'Save'])
+        expect(JSON.stringify(steps)).not.toContain('Example')
+        expect(result.records.map(({ performed }) => performed)).toEqual([true, true, false])
+      },
+    ),
+  TIMEOUT,
+)
+
 const throughSave = (workflowName: string): Plan => ({
   workflowName,
   questions: [],

@@ -15,7 +15,7 @@ import {
 import { applyCorrections } from './apply.js'
 import { commit, insertDrawn } from './commit.js'
 import { insertStep, renamed } from './corrections.js'
-import { find, lookAhead, place, type Found, type WayThere } from './finder.js'
+import { find, hasOwnName, lookAhead, place, type Found, type WayThere } from './finder.js'
 import type { RunState } from './state.js'
 import { CORRECTED, settingsOf, type Work } from './records.js'
 
@@ -88,8 +88,8 @@ export class Author {
   private readonly seen = new Map<string, Target>()
   /** Final controls a person does not want to press. */
   private readonly left = new Set<string>()
-  /** Mandatory fields a person does not want a step for. */
-  private readonly declined = new Set<string>()
+  /** Mandatory fields a person was asked about. */
+  private readonly asked = new Set<string>()
 
   constructor(
     private readonly run: RunState,
@@ -318,7 +318,7 @@ export class Author {
       const key = `${normalise(info.section)} ${normalise(info.label)}`
       if (!action || !info.required || info.hasValue || !info.rendered || !info.enabled || info.readOnly)
         continue
-      if (!info.label || info.isRecordData || planned.has(normalise(info.label)) || this.declined.has(key))
+      if (!info.label || info.isRecordData || planned.has(normalise(info.label)) || this.asked.has(key))
         continue
       const { option, text } = await run.askFor({
         stepId: step.id,
@@ -332,12 +332,14 @@ export class Author {
         input: { label: 'Sample value', value: '' },
       })
       if (option === 'stop') throw new StoppedError()
+      this.asked.add(key)
       const value = text.trim()
       if (option !== 'add' || !value) {
-        this.declined.add(key)
         run.note(step.id, `"${info.label}" is mandatory and has no step.`)
         continue
       }
+      // The plan goes to the AI, and its words into the workflow.
+      const label = hasOwnName(info) ? info.label : 'the mandatory field'
       this.addBefore(
         step,
         {
@@ -345,15 +347,15 @@ export class Author {
           origin: 'screen',
           reason: 'It is mandatory on this screen.',
           action,
-          label: info.label,
+          label,
           kind: info.kind,
           // Goes to the AI with the step.
           section: info.sectionForAi || null,
           menuPath: [],
           sampleData: value,
           proposedData: null,
-          name: clip(`Fill in ${info.label}`, MAX_STEP_NAME),
-          text: `Fill in ${clip(info.label, 200)}.`,
+          name: clip(`Fill in ${label}`, MAX_STEP_NAME),
+          text: `Fill in ${clip(label, 200)}.`,
           optional: false,
           final: false,
         },
@@ -368,6 +370,8 @@ export class Author {
   private withRealName(step: PlanStep, info: ElementInfo): PlanStep {
     const { ledger } = this.run.context
     if (step.origin !== 'wish' || info.isRecordData || !info.label || info.label === step.label) return step
+    // One that can be the name of a record stays out of the plan, unless the wish says it already.
+    if (!hasOwnName(info) && normalise(info.label) !== normalise(step.label)) return step
     const next: PlanStep = { ...step, ...renamed(step, info.label), label: info.label }
     const isTaken = ledger.plan.steps.some(
       ({ id, name }) => id !== step.id && normalise(name) === normalise(next.name),
