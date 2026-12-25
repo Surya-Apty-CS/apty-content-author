@@ -30,6 +30,8 @@ interface Shared {
   labels: Map<Element, HTMLLabelElement[]>
   hasHeader: Map<Element, boolean>
   hasColumns: Map<Element, boolean>
+  words: Map<Element, Map<string, number>>
+  said: Map<Element, string>
   columns: Map<Element, Element[]>
   names: Map<Element, SectionName>
   fields: Map<Element, number>
@@ -54,6 +56,8 @@ export const inOneGo =
       labels,
       hasHeader: new Map(),
       hasColumns: new Map(),
+      words: new Map(),
+      said: new Map(),
       columns: new Map(),
       names: new Map(),
       fields: new Map(),
@@ -236,15 +240,68 @@ function mayBeInRecord(element: Element): boolean {
   return false
 }
 
-/** Whether the name of a control in a list repeats what another cell of its row says, as "Edit Jane Example" does. */
-function saysRecord(element: Element, label: string): boolean {
-  const row = closest(element, ROW)
-  const table = row && closest(row, TABLE)
-  if (!row || !table || !hasColumns(table) || isHeadingRow(row)) return false
-  return [...row.children].some(cell => {
-    const said = contains(cell, element) ? '' : normalise(visibleText(cell, { limit: 80 }))
-    return said.length > 1 && ` ${normalise(label)} `.includes(` ${said} `)
+/** Whether a row surely is one of a list. Its headings can stand in another table of the same grid. */
+function isListRow(row: Element, profile: AppProfile): boolean {
+  if (!isDoubtfulRow(row, profile)) return true
+  const grid = closest(row, GRID)
+  const cell = closest(row, CELL)
+  return grid !== null && hasColumns(grid) && !(cell && contains(grid, cell))
+}
+
+const FOREIGN = /[^\u0000-\u024f]/
+
+type Counts = Map<string, number>
+const countWords = (texts: string[]): Counts => {
+  const counts: Counts = new Map()
+  for (const word of texts.flatMap(text => normalise(text).split(' ')))
+    if (word.length > 1) counts.set(word, (counts.get(word) ?? 0) + 1)
+  return counts
+}
+
+/** The words of a row, also those in its fields. A list in a table for the layout has records of its own. */
+const wordsOfRow = (row: Element, isList: boolean): Counts =>
+  remembered(shared?.words, row, () => {
+    const isOther = (part: Element): boolean => !isList && part.matches(TABLE) && hasColumns(part)
+    const fields = safeQuery(row, 'input, textarea, select').filter(field => {
+      const table = closest(field, TABLE)
+      return !table || !isOther(table)
+    })
+    return countWords([visibleText(row, { limit: 20_000, skip: isOther }), ...fields.map(shownIn)])
   })
+
+const saysJust = (cell: Element, name: string): boolean =>
+  remembered(shared?.said, cell, () => normalise(visibleText(cell, { limit: 200 }))) === name
+
+/**
+ * Whether the name of a control in a list shares a word with its record, as "Edit Jane Example" does. Where the table
+ * can as well be a form, a name that says just what stands beside the control is its own.
+ */
+function saysRecord(element: Element, label: string, profile: AppProfile): boolean {
+  const outer = [...ancestors(element, true)]
+  if (!rowOf(element, profile) && !outer.some(table => table.matches(TABLE) && hasHeader(table))) return false
+  const name = normalise(label)
+  const own = countWords([visibleText(element), shownIn(element)])
+  const isShared = (words: Counts): boolean => {
+    const isElsewhere = (word: string): boolean => (words.get(word) ?? 0) > (own.get(word) ?? 0)
+    // Some languages write without spaces between words.
+    return (
+      name.split(' ').some(isElsewhere) ||
+      (FOREIGN.test(name) &&
+        [...words.keys()].some(word => name.includes(word) && FOREIGN.test(word) && isElsewhere(word)))
+    )
+  }
+  let isItsOwn = false
+  let isInList = false
+  for (const row of outer) {
+    if (!row.matches([ROW, ...profile.recordRows].join()) || isHeadingRow(row)) continue
+    const isList = isListRow(row, profile)
+    // Around a list, only the record that it belongs to counts, and not the layout.
+    if (isInList && !isList) continue
+    isInList = isList
+    isItsOwn ||= !isList && [...row.children].some(cell => saysJust(cell, name))
+    if ((isList || !isItsOwn) && isShared(wordsOfRow(row, isList))) return true
+  }
+  return false
 }
 
 /** The list row an element sits in, when that row is a record rather than a heading. */
@@ -455,7 +512,7 @@ function besideOf(
     return isMeant && name.source !== CHOSEN_VALUE
       ? {
           beside: name.label,
-          besideIsWithheld: name.source === MAYBE_RECORD || saysRecord(field, name.label),
+          besideIsWithheld: name.source === MAYBE_RECORD || saysRecord(field, name.label, profile),
         }
       : none
   }
@@ -683,9 +740,15 @@ function textsOf(row: Element): string {
   return texts.join('\n')
 }
 
-function textOf(node: Node): string {
-  if (node instanceof Text) return node.data.trim()
-  if (node instanceof HTMLInputElement) return ['checkbox', 'radio'].includes(node.type) ? '' : node.value
+const shownIn = (field: Element): string =>
+  field instanceof HTMLSelectElement ? (field.selectedOptions[0]?.label ?? '') : valueOf(field)
+
+const textOf = (node: Node): string => (node instanceof Text ? node.data.trim() : valueOf(node))
+
+/** What stands in a field, for comparing it in the page. A password is never read. */
+export function valueOf(node: Node): string {
+  if (node instanceof HTMLInputElement)
+    return ['checkbox', 'radio', 'password'].includes(node.type) ? '' : node.value
   return node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement ? node.value : ''
 }
 
@@ -776,7 +839,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     !isRecordData &&
     !BORROWED.has(found.source) &&
     !WITHHELD.has(found.source) &&
-    (wouldHoldRecord ? mayBeInRecord(element) : saysRecord(element, found.label))
+    (wouldHoldRecord ? mayBeInRecord(element) : saysRecord(element, found.label, profile))
   const column = isRecordData ? columnOf(element) : ''
   const label = isRecordData ? (element === row ? 'a row of the list' : column) : found.label
   const sections = sectionsOf(element)

@@ -135,6 +135,7 @@ it('asks when a record and a list inside another one say the same', async () => 
 })
 
 const JANE = '<a href="#">Jane Example</a>'
+const EDIT = '<button title="Edit Jane Example"><i class="icon-edit"></i></button>'
 const CUSTOMERS = (name: string) =>
   `<table><tr><th>Customer</th><th>State</th></tr><tr><td>${name}</td><td>Open</td></tr></table>`
 const ORDERS =
@@ -176,6 +177,41 @@ it.each([
         <button title="Edit Jane Example"><i class="icon-edit"></i></button>`,
     ),
   ],
+  ['a button in the cell of the name', CUSTOMERS(`Jane Example ${EDIT}`)],
+  ['a button that says a part of the name', CUSTOMERS(`Example (Jane), Riverton</td><td>${EDIT}`)],
+  ['a button beside a name in a field', CUSTOMERS(`<input value="Jane Example"></td><td>${EDIT}`)],
+  [
+    'a button beside a name in a dropdown',
+    CUSTOMERS(`<select><option value="1">Jane Example</select></td><td>${EDIT}`),
+  ],
+  ['a button in a table inside a record', CUSTOMERS(`Jane Example<table><tr><td>${EDIT}</td></tr></table>`)],
+  [
+    'a button in a list with a title only',
+    `<table>${TITLE}<tr><td>Jane Example</td><td>${EDIT}</td></tr></table>`,
+  ],
+  ['a button in a list without columns', `<table><tr><th>Jane Example</th><td>${EDIT}</td></tr></table>`],
+  [
+    'a tick box in a grid with its headings in a table of their own',
+    `<div role="grid"><table><thead><tr><th role="columnheader">Customer</th></tr></thead></table><table><tr role="row">
+      <td role="gridcell">Jane Example</td><td role="gridcell"><input type="checkbox" title="Select Jane Example"></td>
+      </tr></table></div>`,
+  ],
+  [
+    'a field in such a grid, with the name in a box of its own',
+    `<div role="grid"><table><thead><tr><th role="columnheader">Customer</th></tr></thead></table><table><tr role="row">
+      <td><table><tr><td>Jane Example</td></tr></table></td><td><a href="#">1</a><input title="Orders of Jane Example"></td>
+      </tr></table></div>`,
+  ],
+  [
+    'a button in a box of its own, in a list with a title only',
+    `<table>${TITLE}<tr><td><table><tr><td>${EDIT}</td></tr></table></td><td>${JANE}</td></tr></table>`,
+  ],
+  [
+    'a button in a list inside the record',
+    CUSTOMERS(
+      `Jane Example<table><tr><th>Order</th><th>Act</th></tr><tr><td>1</td><td>${EDIT}</td></tr></table>`,
+    ),
+  ],
 ])('keeps the names in %s from the AI', async (_, body) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
   const infos = (await app.inventory()).map(({ info }) => info)
@@ -186,6 +222,48 @@ it.each([
       .map(({ label }) => label)
       .join(),
   ).not.toContain('Example')
+})
+
+const NAMED = '<label for="city">City</label></td><td><input id="city">'
+it.each([
+  [
+    'a field beside its name in a form',
+    '<table><tr><th>City</th><td><input title="City"></td></tr></table>',
+    'City',
+  ],
+  [
+    'a field with a label in a table with a title',
+    `<table>${TITLE}<tr><td>${NAMED}</td></tr></table>`,
+    'City',
+  ],
+  [
+    'a button in a list',
+    CUSTOMERS('Jane Example <button title="Edit"><i class="icon-edit"></i></button>'),
+    'Edit',
+  ],
+  [
+    'a button above a list that has the same word in it',
+    `<table><tr><td><button title="New customer"><i class="icon-new"></i></button></td></tr>
+      <tr><td>${CUSTOMERS('Customer 1')}</td></tr></table>`,
+    'New customer',
+  ],
+])('tells the AI the name of %s', async (_, body, name) => {
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  const infos = (await app.inventory()).map(({ info }) => info)
+  expect(infos.filter(hasOwnName).map(({ label }) => label)).toContain(name)
+})
+
+it('never compares a password', async () => {
+  const list = (type: string) =>
+    `<table>${CITIES}<tr onclick="1"><td>1</td><td><input type="${type}" value="Riverton"></td></tr></table>`
+  for (const [type, found] of [
+    ['text', 1],
+    ['password', 0],
+  ] as const) {
+    const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(list(type))}`)
+    const rows = (await app.inventory()).filter(({ info }) => info.tag === 'tr')
+    expect(await app.recordsWith(rows, 'Riverton')).toHaveLength(found)
+  }
 })
 
 it.each([

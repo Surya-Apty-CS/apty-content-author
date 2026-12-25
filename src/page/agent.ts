@@ -25,6 +25,7 @@ import {
   rowOf,
   inOneGo,
   ROW,
+  valueOf,
 } from './describe.js'
 import { createGuard, pressedInstead, type Judged, type PressResult } from './guard.js'
 import { allDrawn, standsAlone, wordsNear, wordsOf } from './layout.js'
@@ -504,7 +505,7 @@ function createAgent(): PageAgent {
       const found: Array<{ element: Element; id: number; whole: boolean }> = []
       const outside: typeof found = []
       const says = (part: Element) =>
-        normalise(isField(part) ? (part as HTMLInputElement).value : visibleText(part, { limit: 4_000 }))
+        normalise(isField(part) ? valueOf(part) : visibleText(part, { limit: 4_000 }))
       /** Whether an element says it outside the records that are inside it, and outside what is left out. */
       const saysItself = (element: Element, without = ':not(*)'): boolean => {
         const row = rowOf(element, current)
