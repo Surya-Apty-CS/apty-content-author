@@ -43,10 +43,10 @@ changed in the meantime is thrown away.
 
 ## Reading while clicking
 
-The AI writes the steps one after the other, and each one is used as soon as it is complete (`reading.ts`). Studio opens in
-the meantime, so the first click does not wait for the end of a long document. Only Anthropic sends its answer bit by bit. The
-other providers answer in one go, so for a long document `ai.timeoutSeconds` may have to be raised. Code settles what a plan leaves open
-(`settle.ts`), and writes down each decision for the panel and the report:
+The AI writes the steps one after the other, and each one is used as soon as it is complete (`reading.ts`). Studio opens
+in the meantime, so the first click does not wait for the end of a long document. Only Anthropic sends its answer bit by
+bit. The other providers answer in one go, so for a long document `ai.timeoutSeconds` may have to be raised. Code
+settles what a plan leaves open (`settle.ts`), and writes down each decision for the panel and the report:
 
 | What is open                                          | What happens                                         |
 | ----------------------------------------------------- | ---------------------------------------------------- |
@@ -73,12 +73,15 @@ will show, so it can grow on the way:
 
 ## Your rules
 
-A rule is read by the AI once, when its words are new, and becomes a setting with the steps it is for: the kind of control, the
-action, one label, or the first or last step. Rules about wording go along when a plan is made. Every line is answered for: used, or not used and why, also when there are more than 60 or one is longer than 400 characters. A line that asks for something forbidden is refused before the AI sees it.
+A rule is read by the AI once, when its words are new, and becomes a setting with the steps it is for: the kind of
+control, the action, one label, or the first or last step. Rules about wording go along when a plan is made. Every line
+is answered for: used, or not used and why, also when there are more than 60 or one is longer than 400 characters. A
+line that asks for something forbidden is refused before the AI sees it.
 
 A setting is worked out in this order, and the later one wins: what Studio does by itself, `steps` in the settings, the
-rules for all steps, the rules for some steps, what was said about this very step. Until a control has been seen, its kind is a guess, so the
-rules are applied again when it has been found. The rules are part of the plan, so a run that is resumed keeps them.
+rules for all steps, the rules for some steps, what was said about this very step. Until a control has been seen, its
+kind is a guess, so the rules are applied again when it has been found. The rules are part of the plan, so a run that is
+resumed keeps them.
 
 ## You and the tool share the application
 
@@ -91,15 +94,17 @@ rules are applied again when it has been found. The rules are part of the plan, 
   the final buttons after it once more.
 - While Studio waits for a pick, the page holds back a press that Studio does not take. If your click ends the picking,
   the tool's own click can't reach the application instead.
-- What you type is turned into one of a few kinds of change: wording, sample value, another control, a
-  setting, a new step, a branch, a step less. Rules and content must be named in your own words. There is no kind for publishing, for switching off a check or for pressing a final button.
+- What you type is turned into one of a few kinds of change: wording, sample value, another control, a setting, a new
+  step, a branch, a step less. Rules and content must be named in your own words. There is no kind for publishing, for
+  switching off a check or for pressing a final button.
 
 ## Finding a control
 
-Labels decide first. One control with exactly the asked label, in the asked place, is used. A lookup button is known by the
-label of the field it stands beside, because its own name is missing or the same everywhere. Two equal ones are a question
-for you. When no label fits, the AI picks from the list of controls on the screen, and its pick is used without asking only
-if the labels support it too. What the application shows is passed to the AI as data, without the contents of fields or records.
+Labels decide first. One control with exactly the asked label, in the asked place, is used. A lookup button is known by
+the label of the field it stands beside, because its own name is missing or the same everywhere. Two equal ones are a
+question for you. When no label fits, the AI picks from the list of controls on the screen, and its pick is used without
+asking only if the labels support it too. What the application shows is passed to the AI as data, without the contents
+of fields or records.
 
 In a table, the words before a field can be the record of its row. A click on such a name means the record, unless the
 plan names the kind of control, such as a tick box or a lookup button. When the row can as well be one of a form, or a bar of
@@ -174,7 +179,8 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 - Where a label leaves it open, you are asked: buttons without a name, doubtful menu entries, buttons that only say OK, Yes,
   Apply or the like, and switches and lists whose new value names a final action.
 - The page itself judges each press inside the event, before the application hears of it. If the control changed or
-  something else is in its place, the press is held back. A frame created in that very instant can still take it, which is reported.
+  something else is in its place, the press is held back. A frame created in that very instant can still take it, which
+  is reported.
 - One exception, off by default: with `allowSave: "once"`, you can allow one press of a plain Save. The permission is for
   that button at that moment, is used up before the press, and stays used up when the run is resumed.
 - If steps come after a final button, the person is asked to press it. The tool watches the button, but `leaveToPerson` has
@@ -184,44 +190,49 @@ asked for it. It asks for that in its own browser while the editor is open, and 
   each step must be asked for by the text, final buttons are left to the person, doubtful ones are asked about, and
   nothing is done outside of the allowed addresses.
 - Requests that would publish are blocked in the browser, on top of never pressing Publish.
-- A workflow that this run did not make is never changed. Each save is looked at on its way to the server: if somebody has
-  opened another workflow in Studio in the meantime, it is held back, and the run ends there. Steps that somebody added to its draft in the meantime are only
-  taken out after you say so.
-- The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is done
-  in a frame of a host that nobody allowed. A person is asked about each new host of the application, once. A frame without an address
-  counts to the page around it only if the browser lets that page reach into it.
+- A workflow that this run did not make is never changed. Each save that a press of this tool brings about is looked at
+  on its way to the server, also the one with which Studio begins a preview. If somebody has opened another workflow in
+  the meantime, it is held back, and the run ends there. If somebody pressed Save in Studio before the tool did for the
+  first time, you are asked whether the workflow is the one of this run. Steps that somebody added to its draft in the
+  meantime are only taken out after you say so.
+- The run stays on the allowed hosts and on systems marked as test systems. That goes for each frame, too: nothing is
+  done in a frame of a host that nobody allowed. A person is asked about each new host of the application, once. A frame
+  without an address counts to the page around it only if the browser lets that page reach into it.
 - What a file marks as hidden is not read: words, rows, sheets, slides and text boxes, and copies that it keeps for older
   programs. Letters that are only hard to see are read, such as white or tiny ones, those of a layer that a PDF does not
   show, and parts of a web page that a style sheet hides. On the
   first page of the panel you see the text before it goes to the AI. A document named on the command line goes there at once.
-- The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets no field values,
-  no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
+- The AI gets the document or wish, your rules, what you type, and the labels, kinds and sections of controls. It gets
+  no field values, no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes
+  from the browser to the panel on your computer and is not saved.
 - What stands before a field in a table can be its name or the record of its row. If the table can be a list, those words
   are used on your computer only. A table without any headings looks like a form, and there they count as the name.
-- The words of a control that can belong to a record stay on your computer, too: a name in a list that shares a word with its row, for example "Edit Jane Example" (not with another row, such as one that
-  names a group), a tooltip that repeats what stands in its field, and the title of a group
-  inside a row. There are two limits. A link or button outside every list is a control like any other, and the AI gets its
-  words, even when they are the name of a record. And a table without headings above its columns can as well be a form.
-  There, a name that stands beside a control or in its label counts as the name of the control.
+- The words of a control that can belong to a record stay on your computer, too: a name in a list that shares a word
+  with its row, for example "Edit Jane Example" (not with another row, such as one that names a group), a tooltip that
+  repeats what stands in its field, and the title of a group inside a row. There are two limits. A link or button
+  outside every list is a control like any other, and the AI gets its words, even when they are the name of a record.
+  And a table without headings above its columns can as well be a form. There, a name that stands beside a control or in
+  its label counts as the name of the control.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.
 - The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. Values of one or
-  two characters stay, because hiding every "1" would make the report unreadable. `procedure.txt`
+  two characters stay, because hiding every "1" would make the report unreadable. So do those in the lines of your text that
+  the report quotes, such as one that no step was made of. `procedure.txt`
   and `plan.json` hold your text as you wrote it.
 
 ## Large pages and long workflows
 
-- A frame is read again only when something in it has changed, or after a second. Within one reading, everything is worked out once and
-  shared, so the time grows with the size of the page and not with its square.
+- A frame is read again only when something in it has changed, or after a second. Within one reading, everything is
+  worked out once and shared, so the time grows with the size of the page and not with its square.
 - The panel is told only what has changed, and a panel that has stopped reading is not sent more.
 - The browser's cache is off while the tool runs, because every request passes the check that blocks publishing.
 
 ## One run, one person, one computer
 
 Each run has its own browser window, Studio and panel, and a person signs in by hand. Runs are folders on that computer.
-Several runs side by side each need their own `browser.profileDir`, and the same run must not be resumed twice at once. To offer it
-to a team from a server, these parts are missing: accounts, a queue, one isolated browser for each run, a way to sign in to
-it from afar, and a shared store for runs and keys.
+Several runs side by side each need their own `browser.profileDir`, and the same run must not be resumed twice at once.
+To offer it to a team from a server, these parts are missing: accounts, a queue, one isolated browser for each run, a
+way to sign in to it from afar, and a shared store for runs and keys.
 
 ## Left out on purpose
 
@@ -230,18 +241,20 @@ it from afar, and a shared store for runs and keys.
 
 ## Changing the code
 
-- `npm run check` looks at types and style and runs all tests. GitHub does the same for each change, with the oldest and the
-  newest Node, and looks for known problems in the packages. The tests need Chromium, but no key
+- `npm run check` looks at types and style and runs all tests. GitHub does the same for each change, runs the unit tests
+  on the oldest and the newest Node, and looks for known problems in the packages. The tests need Chromium, but no key
   and no Studio.
 - `npm run build` has to come before the tests in `test/browser` and `test/e2e`, because they use what was built.
 - The panel's colours, sizes and fonts are variables in `src/panel/web/styles/tokens.css`, each with its light and its dark
   value. The report uses the same file. The fonts, Inter and DM Sans, come with the tool, so the panel loads nothing from the
   internet.
-- `ledger.jsonl` in the folder of a run says what happened, line by line, and why something was tried again (`"type":"retry"`).
+- `ledger.jsonl` in the folder of a run says what happened, line by line, and why something was tried again
+  (`"type":"retry"`).
 
 ## Adding or correcting an application
 
 Profiles are data. Change one without touching code under `profiles` in the settings, by its name: `infor-ln`,
 `infor-m3`, `infor-csi`, `infor-onramp`, `infor-fsm`, `infor-hrt`, `infor-csd`, `infor-portal`, `athena`, `salesforce`,
-`workday`, `dynamics-365`, `servicenow`, `oracle-fusion`, or `generic`. Settings can add to `finalCodes` and
-`codes`, which say what is never pressed, but can't take anything away from them. See `src/profiles/types.ts` for what each entry means.
+`workday`, `dynamics-365`, `servicenow`, `oracle-fusion`, or `generic`. Settings can add to `finalCodes` and `codes`,
+which say what is never pressed, but can't take anything away from them. See `src/profiles/types.ts` for what each entry
+means.

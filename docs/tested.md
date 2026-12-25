@@ -36,12 +36,14 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - Made-up values, also one that the application refuses; lookup buttons known only by the field beside them; a record in a
   list, named with and without saying that it is one, below a record with a longer name, and in a list that draws or fetches
   its rows only while it is scrolled, draws them in blocks, or uses the same ones again
-- A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview if asked to
+- A wish: opening what is in the way, asking for a mandatory field nobody mentioned, showing the list before the preview
+  if asked to
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
-- Stopping in the middle of a correction: it is carried out when the run is resumed, and what was seen before it no longer counts
+- Stopping in the middle of a correction: it is carried out when the run is resumed, and what was seen before it no
+  longer counts
 - Going on after a stop on a page that has the same field in two sections: a person is asked, and the wrong one is left alone
 - A step that is said to be about another control: it does not pass on the old one, also when the run is stopped at the
   question about the right one, and the preview captures the right one once it is there
@@ -52,14 +54,16 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - A step that cannot be carried out in the preview, which must not count as passed
 - A preview that is played again after a repair, only as far as it has to be
 - A selector that only fails in the preview, one that also fits the screen before, and a server that stores something else
-- A page that is too busy to answer for a moment, and every menu of Studio, and the button of a rule, gone right before the press
+- A page that is too busy to answer for a moment, and every menu of Studio, and the button of a rule, gone right before
+  the press
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
   too late for Studio; a preview that Studio ends itself in the moment the tool wants to end it
 - Studio in a wide and in a narrow window
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
-- Messages and branches: put in at their places, played with the rule holding and not holding, and into another workflow;
-  entry points put in after the preview, also when a run is resumed; a stop between a message and a branch; rules and content that are not in Studio, or shown in grey
+- Messages and branches: put in at their places, played with the rule holding and not holding, and into another
+  workflow; entry points put in after the preview, also when a run is resumed; a stop between a message and a branch;
+  rules and content that are not in Studio, or shown in grey
 - One allowed press of Save: asked for, pressed once, not offered again after resuming, and not offered at all by default
 - `doctor --live`: finds everything in the stand-in, names what is missing in a changed one, and leaves nothing behind
 - Ctrl+C and closing the terminal window in the middle of a run, in a real terminal: through npm with bash, which passes
@@ -84,21 +88,24 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - Buttons that are there only while the pointer is on their row, and a pointer that keeps still while a person is at work
 - A sample value with a line break, a list that fits several records, a dialog while a person is at work, and a part of
   the page from a host that is not allowed
-- Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and after saving; typing "skip" to a question;
-  and requests to publish or to switch off a safety rule, which are refused
+- Typed corrections of the wording, a sample value, the control and settings, and a branch added on the way, before and
+  after saving; typing "skip" to a question; and requests to publish or to switch off a safety rule, which are refused
 - The panel with the keyboard alone, on a small window, and from one open point of a long plan to the next
 - Something typed when the run has just ended: it is answered, not dropped
 
 **The AI providers**
 
 - All five, against a local server that answers in their form
-- An answer that takes too long, one that breaks off in the middle, an answer that does not fit, an answer from something else, a redirect, a server that is down, and stopping while waiting
+- An answer that takes too long, one that breaks off in the middle, an answer that does not fit, an answer from
+  something else, a redirect, a server that is down, and stopping while waiting
 
 **Documents, rules and the setup**
 
-- Word with numbered lists and tables, a PDF that a browser printed, Excel with dates, formulas and joined cells, PowerPoint, OpenDocument, rich text, CSV and
-  web pages; 13 files made by LibreOffice and three other programs were read by hand as well, but none from Microsoft Office itself
-- Hidden words, rows, sheets, slides and text boxes, text that a file holds twice in different words, emojis, files that unpack to far more than they seem, and files with the wrong ending
+- Word with numbered lists and tables, a PDF that a browser printed, Excel with dates, formulas and joined cells,
+  PowerPoint, OpenDocument, rich text, CSV and web pages; 13 files made by LibreOffice and three other programs were
+  read by hand as well, but none from Microsoft Office itself
+- Hidden words, rows, sheets, slides and text boxes, text that a file holds twice in different words, emojis, files that
+  unpack to far more than they seem, and files with the wrong ending
 - Rules for all steps, for a kind of control, for one label and for the last step, in a run from start to end; rules that
   cannot be carried out, and rules that ask for something forbidden
 - The guided setup with wrong answers and a pasted key; choosing the application from Studio's list; allowing a second address
@@ -113,8 +120,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
 
 ## Tried on a build of the real Studio
 
-By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real Chromium, with a made-up server and the copies of
-the applications. Each run went from an empty Studio to the end of the preview, without a question unless the table says so, and nothing was published.
+By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real Chromium, with a made-up server and the
+copies of the applications. Each run went from an empty Studio to the end of the preview, without a question unless the
+table says so, and nothing was published.
 
 | What                                                                                                                                                                                                | Result                                                                                                                                                                                                                                                                             |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -158,9 +166,10 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 
 ## Not tested
 
-- **A whole run with the real server and a real LN**, from the document to the end of the preview. Start here, with a short procedure that has no Save.
-- A real AI provider: how good its plans, choices and readings of rules and corrections are, and how long they take. The tests use
-  answers written for them.
+- **A whole run with the real server and a real LN**, from the document to the end of the preview. Start here, with a
+  short procedure that has no Save.
+- A real AI provider: how good its plans, choices and readings of rules and corrections are, and how long they take. The
+  tests use answers written for them.
 - The question about the application's own preset for balloons
 - **Settings, messages and branches with the real server.** `doctor --live` opens each of these forms, so run it before
   anything else.
@@ -170,9 +179,9 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 
 ## Seen on the real system
 
-With Studio 5.2.6 on a Mac and a real Infor LN, `doctor --live` recognised the application and its type and found **99 of 99**
-things, with every form opened and nothing saved. Studio opens in the tool's browser, the tool notices that the person has signed in, and it
-reads the list of applications.
+With Studio 5.2.6 on a Mac and a real Infor LN, `doctor --live` recognised the application and its type and found **99
+of 99** things, with every form opened and nothing saved. Studio opens in the tool's browser, the tool notices that the
+person has signed in, and it reads the list of applications.
 
 A first whole run ended before its first click, because LN shows its screens from a second address that the settings did not
 name. Since then the tool asks about such an address. That has not been run there again yet.
@@ -181,8 +190,8 @@ name. Since then the tool asks about such an address. That has not been run ther
 
 Go on only when a point is fine.
 
-1. `doctor --live` names the right type for the application, such as `INFOR_LN`, and finds everything. If it names something, that version of Studio differs. Its names are in
-   `src/studio/markers.ts`.
+1. `doctor --live` names the right type for the application, such as `INFOR_LN`, and finds everything. If it names
+   something, that version of Studio differs. Its names are in `src/studio/markers.ts`.
 2. `inspect` lists the LN menu and form with `ok`.
 3. Run a short procedure without Save, with `--speed watch`. Studio attaches to the application tab, and captured steps
    appear in its list.

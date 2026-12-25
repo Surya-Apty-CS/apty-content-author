@@ -35,8 +35,8 @@ The rest is asked when it is needed, and remembered:
   are asked once whether it belongs to the test system. Nothing is done on an address you did not allow.
 
 All Infor applications are reached through one portal and share its address. The tool goes by the application's type in
-Apty (Infor LN, Infor M3 and so on) and by what is on the screen, and asks you to open the application if it is not there yet. So
-set the type in Apty Admin.
+Apty (Infor LN, Infor M3 and so on) and by what is on the screen, and asks you to open the application if it is not
+there yet. So set the type in Apty Admin.
 
 You can change `author.config.json` by hand, too. These may be left out:
 
@@ -82,11 +82,13 @@ A panel opens in your browser. Drop a document in it, or type what the workflow 
 5. It asks when it cannot be certain. Controls that look the same are framed and numbered on the page.
 6. It previews the draft from a fresh start and writes a report. You review the draft in Studio and publish it.
 
-What the text leaves open does not hold the work up. Missing sample values are made up, a line such as "If there are more
-contacts" is passed over, and so is a line that no step was made of. The report lists each of these under **What the text left open**.
+What the text leaves open does not hold the work up. Missing sample values are made up, a line such as "If there are
+more contacts" is passed over, and so is a line that no step was made of. Notes, headings and single words aside, the
+report lists each of these under **What the text left open**.
 
-To look through the steps before anything is clicked, switch on **Show me the steps before the work begins**, or start with
-`--check`. The steps are then drawn as Studio draws a workflow, and you can change them, add a message or a branch, and approve.
+To look through the steps before anything is clicked, switch on **Show me the steps before the work begins**, or start
+with `--check`. The steps are then drawn as Studio draws a workflow, and you can change them, add a message or a branch,
+and approve.
 
 Without the panel's first page, it is `npm run author -- run document.docx` or
 `npm run author -- run --wish "Show how to create a business partner in LN"`.
@@ -103,9 +105,10 @@ The last step blinks
 Write short sentences and say "please"
 ```
 
-The AI reads each rule once, and the panel shows what was understood and what cannot be a rule. After that, code applies them, so
-every step gets them, also those that are added on the way. They are kept for all later runs. What the document or you say
-about one step wins over them. Rules can't publish, press final buttons, switch off a check, or add and leave out steps.
+The AI reads each rule once, and the panel shows what was understood and what cannot be a rule. After that, code applies
+them, so every step gets them, also those that are added on the way. They are kept for all later runs. What the document
+or you say about one step wins over them. Rules can't publish, press final buttons, switch off a check, or add and leave
+out steps.
 
 ### While it works
 
@@ -119,7 +122,9 @@ about one step wins over them. Rules can't publish, press final buttons, switch 
 
 Corrections are written as you would say them: _use "Partner name" as the wording, not "Name"_, _the value should be
 Example Bikes_, _that is the wrong Settings, take the one in the menu_, _add a step that opens Addresses_, _leave this
-out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the workflow if the rule "User is new" holds_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to that is no.
+out_, _make step 2 blink_, _wait 20 seconds for step 4_, _after step 3, end the workflow if the rule "User is new"
+holds_. A correction can't publish, switch off a check, press a final button, or lead to another address. The answer to
+that is no.
 
 ### The document
 
@@ -187,8 +192,9 @@ These stay with you, in Studio:
 | **Repaired**  | The same, after the tool replaced something, such as a poor selector                         |
 | **Needs you** | Something is wrong or could not be proven. The report says what                              |
 
-`report.html` and `report.json` hold no sample values, apart from those of one or two characters. In the same folder, `procedure.txt` and `plan.json` hold what you
-gave as you wrote it, so leave those two out when you pass a run on.
+`report.html` and `report.json` hold no sample values, apart from those of one or two characters and those in lines they
+quote under **What the text left open**. Look there before you pass a run on. In the same folder, `procedure.txt` and
+`plan.json` hold what you gave as you wrote it, so leave those two out when you pass a run on.
 
 Final buttons (Save, Submit, Delete, Approve and the like) are captured but **not pressed** by the tool. If steps come after
 one, you are asked to press it, once while the steps are made and once more for the preview. The second press makes a second
