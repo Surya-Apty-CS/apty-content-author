@@ -134,6 +134,10 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/remarks': () => `<!doctype html><title>Remarks</title><h1>Remarks</h1><table>
         <tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input required></td></tr>
         <tr><td>John Example</td><td><input required></td></tr></table><button name="save">Save</button>`,
+      // The names of the fields share a word with the record.
+      '/order-lines': () => `<!doctype html><title>Lines</title><h1>Lines</h1><table>
+        <tr><th>Order</th><th>Date</th><th>Type</th></tr><tr><td>Order 1</td><td><input title="Order date" required></td>
+        <td><input title="Order type" required></td></tr></table><button name="save">Save</button>`,
       // Two steps of a wizard that share one field, as some frameworks draw them.
       '/wizard': () => `<!doctype html><title>Partner</title><h1>Partner</h1>
         <label id="label" for="box">Name</label> <input id="box" required>

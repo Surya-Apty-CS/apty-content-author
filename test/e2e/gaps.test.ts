@@ -163,6 +163,23 @@ it.concurrent(
 )
 
 it.concurrent(
+  'asks about each mandatory field of a record that has a name of its own',
+  () =>
+    withBench(
+      openBench(apps, '/order-lines', () => 'leave'),
+      async bench => {
+        const steps = [step({ id: 's1', label: 'Save', final: true })]
+        await bench.run({ workflowName: 'Lines', questions: [], steps })
+        expect(bench.questions.map(({ title }) => title).slice(0, 2)).toEqual([
+          '"Order date" is mandatory and empty',
+          '"Order type" is mandatory and empty',
+        ])
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
   'asks about a mandatory field that was another one before',
   () =>
     withBench(

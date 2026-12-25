@@ -7,6 +7,7 @@ import { STUDIO_DEFAULTS } from '../core/settings.js'
 import { clip, normalise } from '../core/text.js'
 import {
   AuthoringError,
+  IN_A_RECORD,
   MAYBE_RECORD,
   StoppedError,
   type ActionKind,
@@ -318,9 +319,10 @@ export class Author {
     for (const target of await app.inventory()) {
       const { info } = target
       const action = FIELD_ACTION[info.kind]
-      // What can be the name of a record can stand in a list, with a field like it in every row.
       const isNamed = hasOwnName(info)
-      const key = `${normalise(info.section)} ${isNamed ? normalise(info.label) : ''}`
+      // What can be the name of a record can stand in a list, with a field like it in every row.
+      const isOneOfMany = !isNamed && info.labelSource !== IN_A_RECORD
+      const key = `${normalise(info.section)} ${isOneOfMany ? '' : normalise(info.label)}`
       if (!action || !info.required || info.hasValue || !info.rendered || !info.enabled || info.readOnly)
         continue
       // Some pages use one element for several fields, one after the other.
@@ -337,7 +339,7 @@ export class Author {
         detail: 'Nothing in the plan fills it in, so a user would get stuck here.',
         options: [
           { id: 'add', label: 'Add a step for it, with this value' },
-          { id: 'leave', label: isNamed ? 'It needs no step' : 'It and the fields like it need no step' },
+          { id: 'leave', label: isOneOfMany ? 'It and the fields like it need no step' : 'It needs no step' },
           { id: 'stop', label: 'Stop the run' },
         ],
         input: { label: 'Sample value', value: '' },
