@@ -122,6 +122,11 @@ export async function startFixtureApps(): Promise<FixtureApps> {
           '<main id="main"></main>',
           '<main id="main"></main><p><button name="apply">Apply</button><button name="help">Help</button><button name="guide">Guide</button></p>',
         ),
+      '/two-cities': () => `<!doctype html><title>Partner</title><h1>Partner</h1>
+        <button name="help">Help</button><button name="guide">Guide</button>
+        <section aria-label="Billing address"><h2>Billing address</h2><label>City <input id="city"></label></section>
+        <section aria-label="Shipping address"><h2>Shipping address</h2><label>City <input></label>
+          <label>Country <input name="country"></label></section><button name="close">Close</button>`,
       '/record': () => `<!doctype html><title>Partner</title><section><h1>Jane Example, born 1970</h1>
         <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true'); notes.hidden = false">More</button>
         <div id="notes" hidden><button name="notes">Notes</button></div></section>`,

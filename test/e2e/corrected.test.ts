@@ -199,6 +199,83 @@ describe('a step that a person says is about another control', () => {
   )
 
   it.concurrent(
+    'gets the right one after a stop, also when the old one has left the screen',
+    benched(
+      async bench => {
+        const stopper = new AbortController()
+        const plan = withHelp('Settings, not new')
+        let isChanging = false
+        const first = await bench.run(plan, {
+          signal: stopper.signal,
+          assistant: understanding({
+            wrong: { kind: 'other-control', stepId: 's1', description: 'Settings', section: null },
+          }),
+          onLive: (event, { say }) => {
+            if (said(event, 'Looking for "Country code"')) void say('step 2 is wrong, take Settings')
+            if (event.type === 'plan-changed') isChanging = true
+          },
+          onPhase: text => {
+            if (isChanging && text === 'Saving and checking the draft') stopper.abort()
+          },
+        })
+        expect(first.status).toBe('stopped')
+        expect(selectorsIn('Settings, not new')[1]).not.toContain('settings')
+        const second = await bench.run(plan, { resume: first.ledger.runId })
+        expect(second.problem).toBeNull()
+        expect(bench.questions.map(({ title }) => title)).not.toContain('Some steps could not be put right')
+        expect(second.records[1]).toMatchObject({ outcome: 'PASSED', target: { label: 'Settings' } })
+        expect(selectorsIn('Settings, not new')[1]).toContain('settings')
+      },
+      {},
+      '/office-more',
+    ),
+    TIMEOUT,
+  )
+
+  it.concurrent(
+    'does not lead a resumed run to a field of the same name in another section',
+    benched(
+      async bench => {
+        const stopper = new AbortController()
+        const plan: Plan = {
+          workflowName: 'Two cities',
+          questions: [],
+          steps: [
+            step({ id: 'h', label: 'Help' }),
+            step({
+              id: 's1',
+              label: 'City',
+              section: 'Shipping address',
+              action: 'type',
+              sampleData: 'Dover',
+            }),
+            step({ id: 's2', label: 'Country', action: 'type', sampleData: 'XX' }),
+            step({ id: 's3', label: 'Close' }),
+          ],
+        }
+        const first = await bench.run(plan, {
+          signal: stopper.signal,
+          assistant: about('Guide'),
+          onLive: (event, { say }) => {
+            // Saves the open steps, too, with the selector that Studio made and nobody checked yet.
+            if (said(event, 'Looking for "Country"')) void say('step 1 is wrong, take Guide')
+            if (said(event, 'Looking for "Close"')) stopper.abort()
+          },
+        })
+        expect(first.status).toBe('stopped')
+        const second = await bench.run(plan, { resume: first.ledger.runId })
+        expect(second.problem).toBeNull()
+        expect(bench.questions.map(({ title }) => title)).toContain('"City" is not on the screen')
+        expect(second.records[1]!.outcome).toBe('NEEDS YOU')
+        expect(selectorsIn('Two cities')[1]).not.toContain('#city')
+      },
+      {},
+      '/two-cities',
+    ),
+    TIMEOUT,
+  )
+
+  it.concurrent(
     'does not pass on the old one when the run is stopped at the question about the right one',
     async () => {
       let answer = 'stop'

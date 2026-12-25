@@ -147,7 +147,11 @@ async function doAgain(run: RunState, step: PlanStep, record: StepRecord): Promi
   const { hits } = record.selection ? await app.lookUp(record.selection) : { hits: [] }
   const hit = hits.find(({ result }) => result.chosenRendered && result.chosenId !== null)
   const info = hit && (await app.frames.call(hit.frame, 'describe', hit.result.chosenId!))
-  if (!hit || !info || !run.isTargetOf(step.id, info)) {
+  // A selector that nobody checked yet can lead to another control of the same name.
+  const isProven = record.checks.some(({ name, status }) => name === 'identity' && status === 'pass')
+  const isOnlyOne = hits.reduce((sum, { result }) => sum + result.rendered, 0) === 1
+  const isSure = isProven || (isOnlyOne && info?.section === record.target?.section)
+  if (!hit || !info || !isSure || !run.isTargetOf(step.id, info)) {
     await bringBack(run, step, {
       title: `"${step.label}" is not on the screen`,
       detail: 'Bring the application to where this step ends, then go on.',

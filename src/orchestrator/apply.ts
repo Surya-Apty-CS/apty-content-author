@@ -130,15 +130,12 @@ export async function retarget(run: RunState, stepId: string, target: Target): P
   })
   // Until Studio has it, the record says what Studio has. A run that is stopped before captures it when it goes on.
   run.toRetarget.add(stepId)
-  run.update(stepId, {
-    checks: [
-      { name: 'meaning', status: 'fail', detail: 'It is about another control, which was not captured yet.' },
-      ...run.record(stepId).checks.filter(({ name }) => name === 'trigger'),
-    ],
-  })
+  const detail = 'It is about another control, which was not captured yet.'
+  run.check(stepId, [{ name: 'meaning', status: 'fail', detail }])
   const place = app.label(target.frame)
   const onSaved = ({ steps }: StoredWorkflow) => {
-    run.toRetarget.delete(stepId)
+    // What was seen of the old control says nothing about this one.
+    if (run.toRetarget.delete(stepId)) run.update(stepId, { checks: [] })
     run.update(stepId, {
       target: { label: info.label, kind: info.kind, section: info.section, place },
       selection: steps[run.captured.indexOf(stepId)]?.selection ?? null,
