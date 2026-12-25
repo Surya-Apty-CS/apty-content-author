@@ -99,9 +99,10 @@ rules are applied again when it has been found. The rules are part of the plan, 
 Labels decide first. One control with exactly the asked label, in the asked place, is used. A lookup button is known by the
 label of the field it stands beside, because its own name is missing or the same everywhere. Two equal ones are a question
 for you. When no label fits, the AI picks from the list of controls on the screen, and its pick is used without asking only
-if the labels support it too. What the application shows is passed to the AI as data, without the contents of fields or records. In a table, the words before a
-field can be the record of its row. A click on such a name means the record, unless the plan names the kind of control,
-such as a tick box or a lookup button.
+if the labels support it too. What the application shows is passed to the AI as data, without the contents of fields or records.
+
+In a table, the words before a field can be the record of its row. A click on such a name means the record, unless the
+plan names the kind of control, such as a tick box or a lookup button.
 
 ## The checks
 
