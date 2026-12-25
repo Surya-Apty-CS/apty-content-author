@@ -102,7 +102,8 @@ for you. When no label fits, the AI picks from the list of controls on the scree
 if the labels support it too. What the application shows is passed to the AI as data, without the contents of fields or records.
 
 In a table, the words before a field can be the record of its row. A click on such a name means the record, unless the
-plan names the kind of control, such as a tick box or a lookup button.
+plan names the kind of control, such as a tick box or a lookup button. When the row can as well be one of a form, or a bar of
+buttons in a table that is there for the layout, you are asked.
 
 ## The checks
 
@@ -194,6 +195,9 @@ asked for it. It asks for that in its own browser while the editor is open, and 
   no records, no choices of a list, no title of a page and no pictures. The panel's live picture goes from the browser to the panel on your computer and is not saved.
 - What stands before a field in a table can be its name or the record of its row. If the table can be a list, those words
   are used on your computer only. A table without any headings looks like a form, and there they count as the name.
+- The words of a control that can belong to a record stay on your computer, too, for example "Edit Jane Example" in a list.
+  A link or button outside every list is a control like any other, and the AI gets its words, even when they are the name of
+  a record.
 - The key and the procedure go only to the provider's own address or the one in `ai.baseUrl`, only encrypted, and never along
   to another one.
 - The report, the run record and the log of what the AI was asked hide sample values, passwords and tokens. `procedure.txt`

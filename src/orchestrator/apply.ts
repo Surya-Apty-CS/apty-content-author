@@ -8,7 +8,7 @@ import { commit, savedCheck } from './commit.js'
 import { revise, type Effect, type Pending } from './corrections.js'
 import type { RunState } from './state.js'
 import { settingsOf, type Work } from './records.js'
-import { decide, rank } from './target.js'
+import { findCorrected } from './finder.js'
 
 /**
  * Carries out what a person typed since the last safe point: first in the plan, then in Studio. `open` are
@@ -67,7 +67,7 @@ async function applyOne(run: RunState, pending: Pending, unsaved: string[]): Pro
   const work = run.work.get(stepId)!
   if (effect.kind === 'other-control') {
     work.step = step
-    const target = await onScreen(run, step)
+    const target = await findCorrected(step, run.context.app)
     if (!target) {
       human.tell('Its screen is not open now. The step is captured again when the preview gets there.')
       return unsaved
@@ -104,12 +104,6 @@ function refusalOf(run: RunState, pending: Pending, { steps }: Plan, effect: Eff
     steps.find(({ id }) => id === effect.stepId)!,
   )
   return check.status === 'fail' ? check.detail : null
-}
-
-/** The control on the screen as it is now, if its label alone settles it. */
-async function onScreen(run: RunState, step: PlanStep): Promise<Target | null> {
-  const decision = decide(rank(step, await run.context.app.inventory(), ({ info }) => info))
-  return decision.kind === 'certain' ? decision.item : null
 }
 
 /** Ties a captured step to another control, and checks it like a new one. */

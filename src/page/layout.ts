@@ -130,8 +130,10 @@ export function wordsNear(scrollers: readonly Element[]): Map<Element, boolean> 
   )
   walk(document, element => {
     const text = [...element.childNodes].find(node => node instanceof Text && node.data.trim())
+    if (!text) return
     // The pointer stays where it is, and many rows show more words under it.
-    if (!text || closest(element, 'tr, li, [role="row"]')?.matches(':hover')) return
+    const row = closest(element, 'tr, li, [role="row"]')
+    if (row?.matches(':hover') && !scrollers.some(scroller => contains(row, scroller))) return
     const { top, bottom } = rangeOf(text as Text).getBoundingClientRect()
     if (bottom <= top) return
     const around = [...ancestors(element, true)].flatMap(outer => views.get(outer) ?? [])

@@ -4,7 +4,7 @@ import type { Assistant } from '../../src/ai/assistant.js'
 import type { PlanStep } from '../../src/core/plan.js'
 import type { ElementInfo } from '../../src/core/types.js'
 import type { HumanQuestion } from '../../src/orchestrator/human.js'
-import { find } from '../../src/orchestrator/finder.js'
+import { find, findCorrected, hasOwnName } from '../../src/orchestrator/finder.js'
 import { planStep } from '../unit/make.js'
 import { launch, open } from './open.js'
 
@@ -69,6 +69,154 @@ it.each([
   const { text, questions } = await search('Riverton', {}, list)
   expect(questions).toEqual([])
   expect(text).toMatch(/^Riverton/)
+})
+
+const FORM = `<tr><th>Order</th><td>100001</td></tr><tr><th>Active</th><td>${TICK}</td></tr>`
+const TITLE = '<tr><th colspan="2">Address</th></tr>'
+it.each([
+  ['', `<table>${FORM}</table>`],
+  [' with a title', `<table>${TITLE}${FORM}</table>`],
+  [' with a title above it', `<table><thead>${TITLE}</thead><tbody>${FORM}</tbody></table>`],
+])('offers the tick box of a form%s, and does not take its row for a record', async (_, form) => {
+  const { text, questions } = await search('Active', {}, form)
+  expect(text).toBeNull()
+  expect(questions[0]!.options[0]!.label).toContain('checkbox "Active"')
+})
+
+/** As older applications are built: one table for the whole page, with a list in one of its cells. */
+const layoutTable = (title: string) => `<table>${title}
+  <tr><td colspan="2"><button>New</button> <button>Refresh</button></td></tr>
+  <tr><td>Name:</td><td><input></td></tr>
+  <tr><td colspan="2"><table><thead><tr><th>City</th><th>State</th></tr></thead>
+    ${rowsWith('Open')}</table></td></tr></table>`
+it.each([
+  ['', layoutTable('')],
+  [' with a title', layoutTable(TITLE)],
+])('finds a record in a table for the layout%s, and offers a button in it', async (_, page) => {
+  const record = { text: 'RivertonOpen', questions: [] }
+  expect(await search('Riverton', {}, page)).toMatchObject(record)
+  expect(await search('Cities', { kind: 'cell', sampleData: 'Riverton' }, page)).toMatchObject(record)
+  const { text, questions } = await search('New', {}, page)
+  expect(text).toBeNull()
+  expect(questions[0]!.options[0]!.label).toContain('button "New"')
+})
+
+const POINTER = 'style="cursor: pointer"'
+const CITIES = '<tr><th>City</th><th>Orders</th></tr>'
+it.each([
+  [
+    'its name over all columns',
+    `<table>${CITIES}<tr ${POINTER}><td colspan="2">Riverton</td></tr><tr><td>Hillview</td><td>1</td></tr></table>`,
+    'Riverton',
+  ],
+  [
+    'a list in one of its cells',
+    `<table>${CITIES}<tr ${POINTER}><td>Riverton</td><td><table><tr><th>No.</th><th>State</th></tr>
+      <tr><td>200</td><td>Open</td></tr></table></td></tr></table>`,
+    'RivertonNo.State200Open',
+  ],
+  [
+    'a field, and headings that are plain cells',
+    `<table><thead><tr><td>City</td><td>Pick</td></tr></thead>
+      <tr><th scope="row">Riverton</th><td>${TICK}</td></tr></table>`,
+    'Riverton',
+  ],
+])('still takes a record with %s', async (_, page, text) => {
+  expect(await search('Riverton', {}, page)).toMatchObject({ questions: [] })
+  expect((await search('Riverton', {}, page)).text?.replace(/\s+/g, '')).toBe(text)
+})
+
+it('asks when a record and a list inside another one say the same', async () => {
+  const orders = (to: string) =>
+    `<table><tr><th>No.</th><th>Ship to</th></tr><tr><td>100</td><td>${to}</td></tr></table>`
+  const page = `<table>${CITIES}<tr><td>Springfield</td><td>${orders('Riverton')}</td></tr>
+    <tr><td>Riverton</td><td>${orders('Hillview')}</td></tr></table>`
+  expect(await search('Riverton', {}, page)).toMatchObject({ text: null, questions: [{}] })
+})
+
+const JANE = '<a href="#">Jane Example</a>'
+const CUSTOMERS = (name: string) =>
+  `<table><tr><th>Customer</th><th>State</th></tr><tr><td>${name}</td><td>Open</td></tr></table>`
+const ORDERS =
+  '<table><thead><tr><th>Order</th><th>State</th></tr></thead><tr><td>1</td><td>Open</td></tr></table>'
+it.each([
+  ['a list with a title only', `<table>${TITLE}<tr><td>${JANE}</td><td>1</td></tr></table>`],
+  [
+    'a list with a title and a list in each row',
+    `<table>${TITLE}<tr><td>${JANE}</td><td>${ORDERS}</td></tr></table>`,
+  ],
+  [
+    'rows that each have a list of their own',
+    `<table>${`<tr><td>${JANE}</td><td>${ORDERS}</td></tr>`.repeat(2)}</table>`,
+  ],
+  [
+    'a list with names in heading cells',
+    `<table><tr><th>${JANE}</th><td><input></td><td><button>Jane Example</button></td></tr></table>`,
+  ],
+  [
+    'a grid with its headings in a table of their own',
+    `<div role="grid"><table><thead><tr><th role="columnheader">Customer</th></tr></thead></table>
+      <table><tr role="row"><td role="gridcell">${JANE}</td></tr></table></div>`,
+  ],
+  ['a list in a box that is there for the look', `<div role="presentation">${CUSTOMERS(JANE)}</div>`],
+  [
+    'a list in a layout table that says so',
+    `<table role="presentation"><tr><td>${CUSTOMERS(JANE)}</td></tr></table>`,
+  ],
+  [
+    'a grid with a box around its rows',
+    `<div role="grid"><div role="row"><div role="columnheader">Customer</div></div>
+      <div role="presentation"><div role="row"><div role="gridcell">${JANE}</div></div></div></div>`,
+  ],
+  ['a table inside a record', CUSTOMERS(`<table><tr><td>${JANE}</td></tr></table>`)],
+  [
+    'controls that repeat the record',
+    CUSTOMERS(
+      `Jane Example</td><td><input type="checkbox" aria-label="Select Jane Example">
+        <button title="Edit Jane Example"><i class="icon-edit"></i></button>`,
+    ),
+  ],
+])('keeps the names in %s from the AI', async (_, body) => {
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  const infos = (await app.inventory()).map(({ info }) => info)
+  expect(infos.some(info => !hasOwnName(info))).toBe(true)
+  expect(
+    infos
+      .filter(hasOwnName)
+      .map(({ label }) => label)
+      .join(),
+  ).not.toContain('Example')
+})
+
+it.each([
+  ['a tick box in a form', `<table>${FORM}</table>`, 'Active', 'checkbox'],
+  [
+    'no tick box in a list',
+    `<table><tr><th>City</th><th>Active</th></tr>${rowsWith(TICK)}</table>`,
+    'Riverton',
+    null,
+  ],
+  [
+    'no tick box in a list with rows that act themselves',
+    `<table><tr><th>City</th><th>Active</th></tr><tr onclick="1"><td>Riverton</td><td>${TICK}</td></tr></table>`,
+    'Riverton',
+    null,
+  ],
+  [
+    'no tick box in a list with plain cells for headings',
+    `<table><tr><td>City</td><td>Pick</td></tr><tr><td>Riverton</td><td>${TICK}</td></tr></table>`,
+    'Riverton',
+    null,
+  ],
+  [
+    'the link and not the tick box beside it',
+    `<table><tr><td>City</td><td>Pick</td></tr><tr><td><a href="#">Riverton</a></td><td>${TICK}</td></tr></table>`,
+    'Riverton',
+    'link',
+  ],
+])('finds %s when a person says that a step is about it', async (_, body, label, kind) => {
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  expect((await findCorrected(planStep({ label }), app))?.info.kind ?? null).toBe(kind)
 })
 
 it('takes the tick box or lookup button beside a name when the plan says so', async () => {
@@ -235,6 +383,11 @@ const lateList = (count: number) => `
 
 it.concurrent.each([
   ['get their words when they come into view', lateList(200), 'City 120'],
+  [
+    'do so in a table that is there for the layout only',
+    `<table style="width: 100%"><tr><td>${lateList(200).replace('<script>', '</td></tr></table><script>')}`,
+    'City 120',
+  ],
   ['are drawn a moment after it was scrolled', longList(citiesBut({}), 300), 'City 60'],
   ['are many', longList(citiesBut({}, 300)), 'City 250'],
   ['are the same ones with other words in them', reusingList(300), 'City 60'],

@@ -13,6 +13,11 @@ export interface Target {
   info: ElementInfo
 }
 
+/** A record that says something, or what may as well be the row of a form or a part of the layout. */
+export interface FoundRecord extends Target {
+  isDoubtful: boolean
+}
+
 export interface Screen {
   frames: Array<{ frame: Frame; summary: FrameSummary }>
   /** The deepest shown frame with the most on it: where the application's own content is. */
@@ -336,14 +341,17 @@ export class AppScreen {
   }
 
   /** The rows or cells that say this. Those that say nothing else come alone, if there are any or `exactly` is set. */
-  async recordsWith(targets: readonly Target[], expected: string, exactly = false): Promise<Target[]> {
+  async recordsWith(targets: readonly Target[], expected: string, exactly = false): Promise<FoundRecord[]> {
     const frames = [...new Set(targets.map(({ frame }) => frame))]
     const found = await Promise.all(
       frames.map(async frame => {
         const ids = targets.filter(target => target.frame === frame).map(({ info }) => info.id)
         const records = await this.frames.call(frame, 'recordsWith', ids, expected)
-        return records.map(({ id, whole }) => ({
-          target: targets.find(target => target.frame === frame && target.info.id === id)!,
+        return records.map(({ id, whole, isDoubtful }) => ({
+          target: {
+            ...targets.find(target => target.frame === frame && target.info.id === id)!,
+            isDoubtful,
+          },
           whole,
         }))
       }),

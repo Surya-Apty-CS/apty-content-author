@@ -134,6 +134,30 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/remarks': () => `<!doctype html><title>Remarks</title><h1>Remarks</h1><table>
         <tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input required></td></tr>
         <tr><td>John Example</td><td><input required></td></tr></table><button name="save">Save</button>`,
+      // Two steps of a wizard that share one field, as some frameworks draw them.
+      '/wizard': () => `<!doctype html><title>Partner</title><h1>Partner</h1>
+        <label id="label" for="box">Name</label> <input id="box" required>
+        <button id="go" name="next">Next</button><button id="end" name="save" hidden>Save</button><script>
+          go.onclick = () => { label.textContent = 'City'; box.value = ''; go.hidden = true; end.hidden = false }
+        </script>`,
+      // A form with its labels in heading cells.
+      '/lookups': () => {
+        const row = (name: string) =>
+          `<tr><th>${name}</th><td><input><button id="${name}-zoom" class="icon-lookup">&#8203;</button></td></tr>`
+        return `<!doctype html><title>Items</title><h1>Items</h1><table>${row('Item')}${row('Site')}</table>
+          <button name="next">Next page</button><button name="close">Close</button>`
+      },
+      // A mandatory dropdown that is drawn by hand, in a table that does not say what its first column is.
+      '/priority':
+        () => `<!doctype html><title>Order</title><h1>Order</h1><table><tr><td>Order</td><td>100001</td></tr>
+        <tr><td>Priority</td><td><div id="box" role="combobox" tabindex="0" aria-required="true" aria-expanded="false"
+          aria-controls="choices" style="width: 140px; height: 20px; border: 1px solid"></div></td></tr></table>
+        <div id="choices" role="listbox" hidden><div role="option">High</div><div role="option">Low</div></div>
+        <button name="save">Save</button><script>
+          const show = isOpen => { choices.hidden = !isOpen; box.setAttribute('aria-expanded', isOpen) }
+          box.onclick = () => show(choices.hidden)
+          for (const choice of choices.children) choice.onclick = () => { box.textContent = choice.textContent; show(false) }
+        </script>`,
       // Magnifying glasses that get another class under the pointer.
       '/glasses': () => {
         const field = (name: string) => `<div id="${name}-field"><label>${name} <input></label><a class="zoom"

@@ -51,14 +51,21 @@ const matchBeside = ({ action, label }: PlanStep, { beside }: ElementInfo): numb
 /** A control that carries the name itself comes before a button beside a field of that name. */
 const BESIDE = 0.95
 
-/** Orders what is on the screen by how well it fits a step. Uses no AI. */
-export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) => ElementInfo): Ranked<T>[] {
+/**
+ * Orders what is on the screen by how well it fits a step. Uses no AI. What stands before a field can be the record of
+ * its row, and a click on that name means the record. Only a plan that names the kind of control means the field, or
+ * the button beside it, or a person who says that it `isControl`.
+ */
+export function rank<T>(
+  step: PlanStep,
+  items: readonly T[],
+  infoOf: (item: T) => ElementInfo,
+  isControl = false,
+): Ranked<T>[] {
   const wantsFilter = isFilter(step)
   const wantsRecord = step.kind === 'row' || step.kind === 'cell'
   const label = wantsFilter ? step.label.replace(/\bfilter\b/i, '') : step.label
-  // What stands before a field can be the record of its row, and a click on that name means the record. Only a plan
-  // that names the kind of control means the field, or the button beside it.
-  const meansOnly = (kind: ElementKind): boolean => step.action !== 'click' || step.kind === kind
+  const meansOnly = (kind: ElementKind): boolean => isControl || step.action !== 'click' || step.kind === kind
   const ranked: Ranked<T>[] = []
   for (const item of items) {
     const info = infoOf(item)

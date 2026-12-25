@@ -233,6 +233,33 @@ describe('a step that a person says is about another control', () => {
   )
 
   it.concurrent(
+    'gets the lookup button of another field at once',
+    benched(
+      async bench => {
+        const steps = [
+          step({ id: 'h', label: 'Item', kind: 'button', name: 'Look up the item' }),
+          step({ id: 's1', label: 'Next page' }),
+          step({ id: 's2', label: 'Close' }),
+        ]
+        const plan: Plan = { workflowName: 'Site, not item', questions: [], steps }
+        const result = await bench.run(plan, {
+          assistant: about('Site'),
+          onLive: (event, { say }) => {
+            if (said(event, 'Looking for "Next page"')) void say('step 1 is wrong, take the one beside Site')
+          },
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.told.join()).not.toContain('Its screen is not open now.')
+        expect(result.records[0]!.outcome).toBe('PASSED')
+        expect(selectorsIn('Site, not item')[0]).toContain('Site')
+      },
+      {},
+      '/lookups',
+    ),
+    TIMEOUT,
+  )
+
+  it.concurrent(
     'does not lead a resumed run to a field of the same name in another section',
     benched(
       async bench => {

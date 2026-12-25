@@ -163,6 +163,47 @@ it.concurrent(
 )
 
 it.concurrent(
+  'asks about a mandatory field that was another one before',
+  () =>
+    withBench(
+      openBench(apps, '/wizard', () => ({ option: 'add', text: 'Riverton' })),
+      async bench => {
+        const result = await bench.run({
+          workflowName: 'Partner',
+          questions: [],
+          steps: [
+            step({ id: 's1', label: 'Name', action: 'type', sampleData: 'Example Bikes' }),
+            step({ id: 's2', label: 'Next' }),
+            step({ id: 's3', label: 'Save', final: true }),
+          ],
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.questions.map(({ title }) => title)).toEqual(['"City" is mandatory and empty'])
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not ask again about a mandatory dropdown that got its step',
+  () =>
+    withBench(
+      openBench(apps, '/priority', () => ({ option: 'add', text: 'High' })),
+      async bench => {
+        const result = await bench.run({
+          workflowName: 'Priority',
+          questions: [],
+          steps: [step({ id: 's1', label: 'Save', final: true })],
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.questions.map(({ title }) => title)).toEqual(['"Priority" is mandatory and empty'])
+        expect(result.records.map(({ performed }) => performed)).toEqual([true, false])
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
   'makes a selector from a button as it is without the pointer on it',
   () =>
     withBench(

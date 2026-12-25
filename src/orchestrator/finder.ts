@@ -1,6 +1,6 @@
 import type { Assistant, Choice } from '../ai/assistant.js'
 import type { AppDriver, Marked } from '../app/driver.js'
-import type { Target } from '../app/screen.js'
+import type { FoundRecord, Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
 import { similarity } from '../core/text.js'
 import { AuthoringError, StoppedError, WITHHELD, type ElementInfo } from '../core/types.js'
@@ -180,8 +180,16 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
     if (decision.kind === 'certain' && isPart) decision = { kind: 'unsure', items: [decision.item] }
     if (decision.kind === 'certain') return { target: decision.item, how: 'exact label' }
     if (decision.kind !== 'twins') {
-      const records = await recordsNamed(step, items, app)
-      if (records.length === 1) return { target: records[0]!, how: 'the record that says this' }
+      const found = await recordsNamed(step, items, app)
+      const records = found.map(target => asNamed(step, target))
+      const [record] = records
+      if (record && records.length === 1) {
+        if (!found[0]!.isDoubtful) return { target: record, how: 'the record that says this' }
+        const buttons = items.filter(({ info }) => info.isRecordData && info.kind === 'button')
+        const named = (await app.recordsWith(buttons, step.label, true)).map(target => asNamed(step, target))
+        const others = 'items' in decision ? decision.items : []
+        decision = { kind: 'unsure', items: [...others, ...named, record] }
+      }
       if (records.length > 1) decision = { kind: 'twins', items: records }
     }
 
@@ -313,10 +321,23 @@ const asNamed = (step: PlanStep, { frame, info }: Target): Target => ({
  * "Select Springfield" can mean a record in a list, although the plan takes it for a control of that name. It has to
  * say exactly that: a missing button "New" is not the record "New York".
  */
-async function recordsNamed(step: PlanStep, items: Target[], app: AppDriver): Promise<Target[]> {
+async function recordsNamed(step: PlanStep, items: Target[], app: AppDriver): Promise<FoundRecord[]> {
   if (step.kind !== null || step.action !== 'click') return []
   const records = items.filter(({ info }) => info.isRecordData && info.kind !== 'button')
   const cells = records.filter(({ info }) => info.kind !== 'row')
-  const found = await app.recordsWith(cells.length > 0 ? cells : records, step.sampleData ?? step.label, true)
-  return found.map(target => asNamed(step, target))
+  return app.recordsWith(cells.length > 0 ? cells : records, step.sampleData ?? step.label, true)
+}
+
+/** What a step is about since a person corrected it, if the label settles it. That can be a control in a form, too. */
+export async function findCorrected(step: PlanStep, app: AppDriver): Promise<Target | null> {
+  const items = await app.inventory()
+  const decisionWhen = (isControl: boolean) => decide(rank(step, items, ({ info }) => info, isControl))
+  const asPlanned = decisionWhen(false)
+  if (asPlanned.kind === 'certain') return asPlanned.item
+  const control = decisionWhen(true)
+  if (control.kind !== 'certain') return null
+  // The box beside a record is not what the name of the record means. In a form, the row is known to be one.
+  const rows = items.filter(({ info }) => info.isRecordData)
+  const records = await app.recordsWith(rows, step.label, true)
+  return records.length > 0 && records.every(({ isDoubtful }) => isDoubtful) ? control.item : null
 }

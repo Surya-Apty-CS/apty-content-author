@@ -18,6 +18,7 @@ import { insertStep, renamed } from './corrections.js'
 import { find, hasOwnName, lookAhead, place, type Found, type WayThere } from './finder.js'
 import type { RunState } from './state.js'
 import { CORRECTED, settingsOf, type Work } from './records.js'
+import { sameControl } from './target.js'
 
 /** Menus and tabs opened in a row without getting on with the plan. After that, a person has to say. */
 const MAX_OPENED = 3
@@ -312,6 +313,8 @@ export class Author {
     const { run } = this
     const { app, ledger } = run.context
     const planned = new Set(ledger.plan.steps.map(({ label }) => normalise(label)))
+    // The step of a field can have another name, and a dropdown that is no field of the browser never says it has a value.
+    const known = [...[...run.work.values()].map(({ target }) => target), ...this.seen.values()]
     for (const target of await app.inventory()) {
       const { info } = target
       const action = FIELD_ACTION[info.kind]
@@ -320,6 +323,12 @@ export class Author {
       const key = `${normalise(info.section)} ${isNamed ? normalise(info.label) : ''}`
       if (!action || !info.required || info.hasValue || !info.rendered || !info.enabled || info.readOnly)
         continue
+      // Some pages use one element for several fields, one after the other.
+      const isKnown = known.some(
+        ({ frame, info: before }) =>
+          frame === target.frame && before.id === info.id && sameControl(info, before),
+      )
+      if (isKnown) continue
       if (!info.label || info.isRecordData || planned.has(normalise(info.label)) || this.declined.has(key))
         continue
       const { option, text } = await run.askFor({

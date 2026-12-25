@@ -18,10 +18,13 @@ import {
   expandedState,
   hasValue,
   isCandidate,
+  isDoubtfulRow,
   isField,
+  isFormRow,
   kindOf,
   rowOf,
   inOneGo,
+  ROW,
 } from './describe.js'
 import { createGuard, pressedInstead, type Judged, type PressResult } from './guard.js'
 import { allDrawn, standsAlone, wordsNear, wordsOf } from './layout.js'
@@ -103,7 +106,10 @@ export interface PageAgent {
   /** Whether a field holds exactly this. */
   holds(id: number, text: string): boolean
   /** Which of these say this: all of it, or among other words. One inside another counts once. */
-  recordsWith(ids: readonly number[], expected: string): Array<{ id: number; whole: boolean }>
+  recordsWith(
+    ids: readonly number[],
+    expected: string,
+  ): Array<{ id: number; whole: boolean; isDoubtful: boolean }>
   quietFor(): number
   pulse(): Pulse
   pointer(place: PointerPlace | null): boolean
@@ -496,11 +502,27 @@ function createAgent(): PageAgent {
       const wanted = normalise(expected)
       const current = profile()
       const found: Array<{ element: Element; id: number; whole: boolean }> = []
+      const outside: typeof found = []
+      const says = (part: Element) =>
+        normalise(isField(part) ? (part as HTMLInputElement).value : visibleText(part, { limit: 4_000 }))
+      /** Whether an element says it outside the records that are inside it, and outside what is left out. */
+      const saysItself = (element: Element, without = ':not(*)'): boolean => {
+        const row = rowOf(element, current)
+        const isInner = (part: Element): boolean => part.matches(ROW) && rowOf(part, current) !== row
+        const own = visibleText(element, {
+          limit: 4_000,
+          skip: part => part.matches(without) || isInner(part),
+        })
+        return (
+          ` ${normalise(own)} `.includes(` ${wanted} `) ||
+          [...element.querySelectorAll('input')].some(
+            field => says(field) === wanted && rowOf(field, current) === row,
+          )
+        )
+      }
       for (const id of wanted ? ids : []) {
         const element = elementOf(id)
         if (!element || found.some(outer => contains(outer.element, element))) continue
-        const says = (part: Element) =>
-          normalise(isField(part) ? (part as HTMLInputElement).value : visibleText(part, { limit: 4_000 }))
         const text = says(element)
         // In whole words, because "BP10" is not "BP100".
         const isPart = ` ${text} `.includes(` ${wanted} `)
@@ -515,9 +537,21 @@ function createAgent(): PageAgent {
               part =>
                 says(part) === wanted && isRendered(part) && (isColumn(part) || standsAlone(part, element)),
             ))
-        if (whole || isPart) found.push({ element, id, whole })
+        if (!whole && !isPart) continue
+        // The words can be those of a record in a list inside this one.
+        ;(isField(element) || saysItself(element) ? found : outside).push({ element, id, whole })
       }
-      return found.map(({ id, whole }) => ({ id, whole }))
+      for (const outer of outside.reverse())
+        if (!found.some(({ element }) => contains(outer.element, element))) found.push(outer)
+      // The name of a field in a form, or of a button in a table for the layout, is not that of a record.
+      const isDoubtful = (element: Element): boolean => {
+        const row = rowOf(element, current)
+        if (!row || !isDoubtfulRow(row, current)) return false
+        return isFormRow(row) || !saysItself(row, 'button, [role="button"]')
+      }
+      return found
+        .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
+        .map(({ element, id, whole }) => ({ id, whole, isDoubtful: isDoubtful(element) }))
     },
 
     quietFor: () => performance.now() - lastChange,

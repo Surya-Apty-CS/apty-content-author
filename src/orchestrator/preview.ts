@@ -13,7 +13,7 @@ import { commit, keepEntryRules } from './commit.js'
 import type { HumanQuestion } from './human.js'
 import { firstLine, isRetriable, type RunState } from './state.js'
 import { CORRECTED } from './records.js'
-import { decide, rank } from './target.js'
+import { findCorrected } from './finder.js'
 import { waysAfter, waysIn, type Way } from './ways.js'
 
 const NEXT: ReadonlySet<string> = new Set(['CLICK_NEXT'])
@@ -370,10 +370,11 @@ class Preview {
   private async isOnScreen(stepId: string): Promise<boolean> {
     const { app, config, signal } = this.run.context
     const step = this.run.planned(stepId)
-    const found = await poll(
-      async () => decide(rank(step, await app.inventory(), ({ info }) => info)).kind === 'certain',
-      { timeout: config.timing.findSeconds * 1000, interval: 250, signal },
-    )
+    const found = await poll(async () => (await findCorrected(step, app)) !== null, {
+      timeout: config.timing.findSeconds * 1000,
+      interval: 250,
+      signal,
+    })
     return found === true
   }
 
@@ -552,9 +553,9 @@ class Repairs {
     const { studio, ledger, app } = run.context
     if (trouble.kind === 'other-control') {
       const step = ledger.plan.steps.find(({ id }) => id === stepId)!
-      const decision = decide(rank(step, await app.inventory(), ({ info }) => info))
-      if (decision.kind !== 'certain') return false
-      await retarget(run, stepId, decision.item)
+      const target = await findCorrected(step, app)
+      if (!target) return false
+      await retarget(run, stepId, target)
       return true
     }
     if (trouble.kind === 'hidden-balloon') return this.show(stepId)
