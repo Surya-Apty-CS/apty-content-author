@@ -46,6 +46,41 @@ it('takes the record of that name when no control has it', async () => {
   expect(await search('Riverton')).toEqual({ text: 'RivertonOld', kind: 'row', questions: [] })
 })
 
+const rowsWith = (field: string) =>
+  ['Riverton', 'Lakeside']
+    .map(name => `<tr style="cursor: pointer"><td>${name}</td><td>${field}</td></tr>`)
+    .join('')
+const TICK = '<input type="checkbox">'
+it.each([
+  ['a tick box', `<table><tr><th>City</th><th>Active</th></tr>${rowsWith(TICK)}</table>`],
+  [
+    'a tick box in a column without a name',
+    `<table><thead><tr><th>City</th><th></th></tr></thead>${rowsWith(TICK)}</table>`,
+  ],
+  [
+    'a list',
+    `<table><tr><th>City</th><th>State</th></tr>${rowsWith('<select><option>Open</select>')}</table>`,
+  ],
+  [
+    'a lookup button',
+    `<table><tr><th>City</th><th>Site</th></tr>${rowsWith('<input><button class="icon-lookup"></button>')}</table>`,
+  ],
+])('takes the record, and not %s beside its name', async (_, list) => {
+  const { text, questions } = await search('Riverton', {}, list)
+  expect(questions).toEqual([])
+  expect(text).toMatch(/^Riverton/)
+})
+
+it('takes the tick box or lookup button beside a name when the plan says so', async () => {
+  const form = `<table><tr><th>Active</th><td>${TICK}</td></tr>
+    <tr><th>Site</th><td><input><button class="icon-lookup"></button></td></tr></table>`
+  expect(await search('Active', { kind: 'checkbox' }, form)).toMatchObject({
+    kind: 'checkbox',
+    questions: [],
+  })
+  expect(await search('Site', { kind: 'button' }, form)).toMatchObject({ kind: 'button', questions: [] })
+})
+
 it('prefers a control, and asks when several records say the same', async () => {
   expect(await search('New')).toMatchObject({ text: 'New', kind: 'button' })
   const { text, questions } = await search('Old')
@@ -268,6 +303,11 @@ it.concurrent.each([
       '',
       '<a>NAME</a><span style="border-radius: 4px; border: 1px solid">New</span>',
     ],
+    [
+      'a name beside a button whose border nobody sees',
+      '',
+      `<a>NAME</a><button style="${BUTTON}; background: none">Edit</button>`,
+    ],
     ['a name beside an icon that is made of a word', '', '<i aria-hidden="true">place</i><a>NAME</a>'],
   ].map(([what, mark, parts]): [string, string, string] => [
     what!,
@@ -413,7 +453,15 @@ const runningList = `
     list.onscroll = () => { steps++ }
     setInterval(() => { left--; document.querySelectorAll('.left').forEach(cell => { cell.firstChild.data = left + ' s' }) }, 300)</script>`
 
+/** Rows that show one more word while the pointer is on them. */
+const pointedList = `
+  <style>.act { display: none } [role="row"]:hover .act { display: inline }</style>
+  <div id="list" role="grid" style="height: 200px; overflow-y: auto">${'<div role="row" style="height: 25px"><span role="gridcell">City</span> <a class="act" href="#">Edit</a></div>'.repeat(1_000)}</div><script>
+    let steps = 0
+    list.onscroll = () => { steps++ }</script>`
+
 it.concurrent.each([
+  ['with a word more under the pointer', pointedList, 'Dover', 12],
   ['with a time in each row', runningList, 'Dover', 12],
   ['with a clock beside it', growingList(1_000, 0, 1_000), 'Dover', 12],
   ['that fetches more rows at its end', growingList(100, 100, 5_000), 'City 850', 20],
@@ -421,6 +469,7 @@ it.concurrent.each([
   'goes through a list %s in few steps',
   async (_, list, name, most) => {
     const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(list)}`)
+    await app.page.mouse.move(60, 100)
     let isCut = false
     const found = await app.inventoryWith('', {
       isEnough: async items => (await app.recordsWith(items, name, true)).length > 0,

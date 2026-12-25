@@ -26,6 +26,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - Clicking the first steps while the rest of the text is still being read; a reading that breaks off, and the rest of it
   when the run is resumed
 - A person pressing Save in the middle, in the first pass and in the preview; a person who does not want to press it
+- Taking a record in a list, and not the tick box, dropdown or lookup button beside its name
 - Made-up values, also one that the application refuses; lookup buttons known only by the field beside them; a record in a
   list, named with and without saying that it is one, below a record with a longer name, and in a list that draws or fetches
   its rows only while it is scrolled, draws them in blocks, or uses the same ones again

@@ -134,6 +134,13 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       '/remarks': () => `<!doctype html><title>Remarks</title><h1>Remarks</h1><table>
         <tr><td>Customer</td><td>Remark</td></tr><tr><td>Jane Example</td><td><input required></td></tr>
         <tr><td>John Example</td><td><input required></td></tr></table><button name="save">Save</button>`,
+      // Magnifying glasses that get another class under the pointer.
+      '/glasses': () => {
+        const field = (name: string) => `<div id="${name}-field"><label>${name} <input></label><a class="zoom"
+          onmouseover="this.className = 'zoomOver'" onmouseout="this.className = 'zoom'" onclick="1"
+          style="display: inline-block; width: 20px; height: 20px; cursor: pointer; background: silver"></a></div>`
+        return `<!doctype html><title>Items</title><h1>Items</h1>${field('Item')}${field('Site')}<button name="close">Close</button>`
+      },
       '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>

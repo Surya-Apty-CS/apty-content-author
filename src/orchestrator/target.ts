@@ -1,6 +1,6 @@
 import type { PlanStep } from '../core/plan.js'
 import { normalise, similarity } from '../core/text.js'
-import type { ActionKind, ElementInfo, ElementKind } from '../core/types.js'
+import { MAYBE_RECORD, type ActionKind, type ElementInfo, type ElementKind } from '../core/types.js'
 
 const FIELDS: ElementKind[] = ['text', 'lookup', 'date', 'combobox', 'filter']
 
@@ -56,6 +56,9 @@ export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) =
   const wantsFilter = isFilter(step)
   const wantsRecord = step.kind === 'row' || step.kind === 'cell'
   const label = wantsFilter ? step.label.replace(/\bfilter\b/i, '') : step.label
+  // What stands before a field can be the record of its row, and a click on that name means the record. Only a plan
+  // that names the kind of control means the field, or the button beside it.
+  const meansOnly = (kind: ElementKind): boolean => step.action !== 'click' || step.kind === kind
   const ranked: Ranked<T>[] = []
   for (const item of items) {
     const info = infoOf(item)
@@ -68,7 +71,9 @@ export function rank<T>(step: PlanStep, items: readonly T[], infoOf: (item: T) =
     const beside = matchBeside(step, info)
     let score = Math.max(own, beside * BESIDE)
     if (score === 0) continue
-    let exact = own === 1 || beside === 1
+    let exact =
+      (own === 1 && (info.labelSource !== MAYBE_RECORD || meansOnly(info.kind))) ||
+      (beside === 1 && (!info.besideIsWithheld || meansOnly('button')))
     if (step.menuPath.length > 0) {
       if (info.menuPath.length > 0 && !samePath(step.menuPath, info.menuPath)) continue
       if (info.kind !== 'menu-item') score -= 0.15

@@ -146,6 +146,44 @@ it.concurrent(
   TIMEOUT,
 )
 
+it.concurrent(
+  'asks once about a list with a mandatory field in every row',
+  () =>
+    withBench(
+      openBench(apps, '/remarks', () => 'leave'),
+      async bench => {
+        const steps = [step({ id: 's1', label: 'Save', final: true })]
+        await bench.run({ workflowName: 'Remarks left', questions: [], steps })
+        expect(bench.questions.filter(({ title }) => title.endsWith('is mandatory and empty'))).toHaveLength(
+          1,
+        )
+      },
+    ),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'makes a selector from a button as it is without the pointer on it',
+  () =>
+    withBench(
+      openBench(apps, '/glasses', () => 'go'),
+      async bench => {
+        const result = await bench.run({
+          workflowName: 'Glasses',
+          questions: [],
+          steps: [step({ id: 's1', label: 'Site', kind: 'button' }), step({ id: 's2', label: 'Close' })],
+        })
+        expect(result.problem).toBeNull()
+        expect(bench.questions).toHaveLength(1)
+        expect(outcomes(result.records)).not.toContain('NEEDS YOU')
+        const { selector } = draftOf('Glasses').steps[0]!.selection!
+        expect(selector).toContain('Site-field')
+        expect(selector).not.toContain('zoomOver')
+      },
+    ),
+  TIMEOUT,
+)
+
 const throughSave = (workflowName: string): Plan => ({
   workflowName,
   questions: [],
