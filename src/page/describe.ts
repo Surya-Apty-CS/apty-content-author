@@ -10,76 +10,21 @@ import {
   type ElementKind,
 } from '../core/types.js'
 import type { AppProfile } from '../profiles/types.js'
+import { BUTTON_INPUTS, isField, labelsOf, showsValue, shownIn, valueOf, VALUES } from './fields.js'
+import { remembering } from './memo.js'
+import { isDoubtfulRow, isInList, isRowLike, mayBeInRecord, rowOf, saysRecord } from './records.js'
 import { isPassingClass } from './selectors.js'
 import {
   shadowOf,
   ancestors,
   closest,
-  contains,
   isClosedHost,
   isRendered,
   parentOf,
-  rootsOf,
   safeQuery,
   visibleText,
   type Root,
 } from './tree.js'
-
-/** What several controls of one page have in common. Finding it again for each of them would take a large page seconds. */
-interface Shared {
-  labels: Map<Element, HTMLLabelElement[]>
-  hasHeader: Map<Element, boolean>
-  hasColumns: Map<Element, boolean>
-  words: Map<Element, Map<string, number>>
-  said: Map<Element, string>
-  columns: Map<Element, Element[]>
-  names: Map<Element, SectionName>
-  fields: Map<Element, number>
-  lookups: Map<Element, boolean>
-}
-
-let shared: Shared | null = null
-
-/** Reads the page in one go, without a pause in which it could change. */
-export const inOneGo =
-  <T>(read: () => T) =>
-  (): T => {
-    const labels: Shared['labels'] = new Map()
-    // The browser searches the whole page each time it is asked for the labels of a field.
-    for (const root of rootsOf(document)) {
-      for (const label of root.querySelectorAll('label')) {
-        const field = label.control
-        if (field) labels.set(field, [...(labels.get(field) ?? []), label])
-      }
-    }
-    shared = {
-      labels,
-      hasHeader: new Map(),
-      hasColumns: new Map(),
-      words: new Map(),
-      said: new Map(),
-      columns: new Map(),
-      names: new Map(),
-      fields: new Map(),
-      lookups: new Map(),
-    }
-    try {
-      return read()
-    } finally {
-      shared = null
-    }
-  }
-
-const labelsOf = (element: Element): HTMLLabelElement[] =>
-  shared ? (shared.labels.get(element) ?? []) : [...((element as HTMLInputElement).labels ?? [])]
-
-function remembered<T>(known: Map<Element, T> | undefined, element: Element, find: () => T): T {
-  const before = known?.get(element)
-  if (before !== undefined) return before
-  const found = find()
-  known?.set(element, found)
-  return found
-}
 
 const ROLE_KINDS: Record<string, ElementKind> = {
   button: 'button',
@@ -102,13 +47,11 @@ const ROLE_KINDS: Record<string, ElementKind> = {
   gridcell: 'cell',
 }
 
-const BUTTON_INPUTS = new Set(['button', 'submit', 'reset', 'image'])
 const DATE_INPUTS = new Set(['date', 'datetime-local', 'month', 'time', 'week'])
 const DATE_HINT =
   '.datepicker, .hasDatepicker, ids-date-picker, [aria-haspopup="dialog"][data-date], .date-picker'
 const LOOKUP_HINT =
   '.lookup, .lookup-wrapper, ids-lookup, [aria-haspopup="grid"], lightning-lookup, .LookupField'
-export const ROW = '[role="row"], tr'
 
 const INTERACTIVE =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [contenteditable=""], [contenteditable="true"], ' +
@@ -117,17 +60,6 @@ const INTERACTIVE =
     .map(role => `[role="${role}"]`)
     .join(', ') +
   ', [onclick], [tabindex="0"][aria-label], label[for] > img'
-
-const FIELDS = 'input, select, textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]'
-export const isField = (element: Element): boolean => element.matches(FIELDS)
-
-const NOT_TYPED_IN = new Set([...BUTTON_INPUTS, 'checkbox', 'radio', 'file', 'color', 'range'])
-/** Whether a key writes a letter into it. The space key presses other inputs. */
-export const takesText = (element: Element): boolean =>
-  element instanceof HTMLInputElement
-    ? !NOT_TYPED_IN.has(element.type)
-    : element.matches('textarea, [role="textbox"]') ||
-      (element instanceof HTMLElement && element.isContentEditable)
 
 export function kindOf(element: Element, profile: AppProfile): ElementKind {
   for (const rule of profile.kindRules) if (element.matches(rule.match)) return rule.kind
@@ -172,151 +104,7 @@ export function isCandidate(element: Element, profile: AppProfile): boolean {
   return !parent || getComputedStyle(parent).cursor !== 'pointer' || rowOf(element, profile) !== null
 }
 
-const isRowLike = (element: Element, profile: AppProfile): boolean =>
-  element.matches(ROW) || profile.recordRows.some(selector => element.matches(selector))
-
-const hasHeader = (table: Element): boolean =>
-  remembered(
-    shared?.hasHeader,
-    table,
-    () => table.querySelector('thead th, tr > th, [role="columnheader"]') !== null,
-  )
-
-const PRESENTATION = '[role="presentation"], [role="none"]'
-const GRID = '[role="grid"], [role="treegrid"], [role="table"]'
-const TABLE = `table, ${GRID}`
-const CELL = 'td, [role="gridcell"], [role="cell"]'
-
-/** Whether a table surely is a list: it has headings of its own above its columns, and not just a title or a list in it. */
-const hasColumns = (table: Element): boolean =>
-  remembered(shared?.hasColumns, table, () =>
-    safeQuery(table, 'thead tr > *, tr > th, [role="columnheader"]').some(heading => {
-      const row = heading.parentElement!
-      const cell = closest(row, CELL)
-      if (cell && contains(table, cell)) return false
-      const isBar = row.childElementCount === 1 && (heading as HTMLTableCellElement).colSpan > 1
-      return !isBar && (closest(row, 'thead') !== null || !row.querySelector(':scope > th ~ td'))
-    }),
-  )
-
-/**
- * Whether a row belongs to a form, where its heading names the field after it. A row that can be clicked as a whole is
- * a record.
- */
-export function isFormRow(row: Element): boolean {
-  const table = closest(row, 'table')
-  return (
-    row.matches('tr:not([role], [onclick], [tabindex])') &&
-    safeQuery(row, ':scope > th + td').some(cell => safeQuery(cell, VALUES).some(isRendered)) &&
-    getComputedStyle(row).cursor !== 'pointer' &&
-    table !== null &&
-    !hasColumns(table)
-  )
-}
-
-/** Whether a row stands in a table that can as well be there for the layout, or be a form. */
-export const isDoubtfulRow = (row: Element, profile: AppProfile): boolean => {
-  const table = closest(row, TABLE)
-  return !profile.recordRows.some(selector => row.matches(selector)) && table !== null && !hasColumns(table)
-}
-
-const isHeadingRow = (row: Element): boolean =>
-  row.querySelector(':scope > th[scope="col"], :scope > [role="columnheader"]') !== null ||
-  closest(row, 'thead') !== null
-
-/**
- * Whether an element can belong to a record that `rowOf` does not see: in a box that is there for the look, in a table
- * inside a record, or in a grid with its headings in a table of their own.
- */
-function mayBeInRecord(element: Element): boolean {
-  let isInRow = false
-  let isOwn = true
-  for (const outer of ancestors(element, true)) {
-    if (outer.matches(ROW)) isInRow = !isHeadingRow(outer)
-    if (!outer.matches(TABLE) || outer.matches(PRESENTATION)) continue
-    if (isInRow && (hasColumns(outer) || ((isOwn || outer.matches(GRID)) && hasHeader(outer)))) return true
-    isOwn = false
-  }
-  return false
-}
-
-/** Whether a row surely is one of a list. Its headings can stand in another table of the same grid. */
-function isListRow(row: Element, profile: AppProfile): boolean {
-  if (!isDoubtfulRow(row, profile)) return true
-  const grid = closest(row, GRID)
-  const cell = closest(row, CELL)
-  return grid !== null && hasColumns(grid) && !(cell && contains(grid, cell))
-}
-
-const FOREIGN = /[^\u0000-\u024f]/
-
-type Counts = Map<string, number>
-const countWords = (texts: string[]): Counts => {
-  const counts: Counts = new Map()
-  for (const word of texts.flatMap(text => normalise(text).split(' ')))
-    if (word.length > 1) counts.set(word, (counts.get(word) ?? 0) + 1)
-  return counts
-}
-
-/** The words of a row, also those in its fields. A list in a table for the layout has records of its own. */
-const wordsOfRow = (row: Element, isList: boolean): Counts =>
-  remembered(shared?.words, row, () => {
-    const isOther = (part: Element): boolean => !isList && part.matches(TABLE) && hasColumns(part)
-    const fields = safeQuery(row, 'input, textarea, select').filter(field => {
-      const table = closest(field, TABLE)
-      return !table || !isOther(table)
-    })
-    return countWords([visibleText(row, { limit: 20_000, skip: isOther }), ...fields.map(shownIn)])
-  })
-
-const saysJust = (cell: Element, name: string): boolean =>
-  remembered(shared?.said, cell, () => normalise(visibleText(cell, { limit: 200 }))) === name
-
-/**
- * Whether the name of a control in a list shares a word with its record, as "Edit Jane Example" does. Where the table
- * can as well be a form, a name that says just what stands beside the control is its own.
- */
-function saysRecord(element: Element, label: string, profile: AppProfile): boolean {
-  const outer = [...ancestors(element, true)]
-  if (!rowOf(element, profile) && !outer.some(table => table.matches(TABLE) && hasHeader(table))) return false
-  const name = normalise(label)
-  const own = countWords([visibleText(element), shownIn(element)])
-  const isShared = (words: Counts): boolean => {
-    const isElsewhere = (word: string): boolean => (words.get(word) ?? 0) > (own.get(word) ?? 0)
-    // Some languages write without spaces between words.
-    return (
-      name.split(' ').some(isElsewhere) ||
-      (FOREIGN.test(name) &&
-        [...words.keys()].some(word => name.includes(word) && FOREIGN.test(word) && isElsewhere(word)))
-    )
-  }
-  let isItsOwn = false
-  let isInList = false
-  for (const row of outer) {
-    if (!row.matches([ROW, ...profile.recordRows].join()) || isHeadingRow(row)) continue
-    const isList = isListRow(row, profile)
-    // Around a list, only the record that it belongs to counts, and not the layout.
-    if (isInList && !isList) continue
-    isInList = isList
-    isItsOwn ||= !isList && [...row.children].some(cell => saysJust(cell, name))
-    if ((isList || !isItsOwn) && isShared(wordsOfRow(row, isList))) return true
-  }
-  return false
-}
-
-/** The list row an element sits in, when that row is a record rather than a heading. */
-export function rowOf(element: Element, profile: AppProfile): Element | null {
-  for (const selector of profile.recordRows) {
-    const row = closest(element, selector)
-    if (row) return row
-  }
-  const row = closest(element, ROW)
-  if (!row || row.querySelector(':scope > th[scope="col"], :scope > [role="columnheader"]')) return null
-  if (closest(row, 'thead')) return null
-  const table = closest(row, 'table, [role="grid"], [role="treegrid"], [role="table"]')
-  if (!table) return null
-  return hasHeader(table) && !closest(row, '[role="presentation"]') ? row : null
-}
+const headingsOf = remembering(table => safeQuery(table, 'thead tr:last-child > *, [role="columnheader"]'))
 
 /** The heading above a cell. `withValues` reads the button of a filter in it, too, which can show what was chosen. */
 function columnOf(element: Element, withValues = false): string {
@@ -327,17 +115,11 @@ function columnOf(element: Element, withValues = false): string {
   if (label) return squash(label)
   const index =
     Number(cell.getAttribute('aria-colindex')) || [...(cell.parentElement?.children ?? [])].indexOf(cell) + 1
-  const headers = remembered(shared?.columns, table, () =>
-    safeQuery(table, 'thead tr:last-child > *, [role="columnheader"]'),
-  )
+  const headers = headingsOf(table)
   const header =
     headers.find(item => Number(item.getAttribute('aria-colindex')) === index) ?? headers[index - 1]
   return header ? (withValues ? visibleText(header, { limit: 80 }) : nameIn(header, 80)) : ''
 }
-
-const VALUES = `${FIELDS}, [role="combobox"], [role="listbox"], [role="spinbutton"], [role="searchbox"]`
-/** Shows what was chosen or typed as its own text. That is a value, and never a name. */
-const showsValue = (element: Element): boolean => element.matches(VALUES)
 
 const LIST_OPENER = '[aria-haspopup="listbox"]'
 /** A button that opens a list shows a value or says what it is for. Nothing else is named by it, to be safe. */
@@ -404,9 +186,16 @@ function canBeInList(field: Element): boolean {
   })
 }
 
+interface Named {
+  label: string
+  source: string
+  /** Whether a better source holds only characters that nobody sees. */
+  isAfterHidden: boolean
+}
+
 const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title', 'alt']
 
-export function labelOf(element: Element, profile: AppProfile): { label: string; source: string } {
+export function labelOf(element: Element, profile: AppProfile): Named {
   let holdsValue = element.matches(LIST_OPENER)
   const answers: Array<[string, () => string]> = [
     ['aria-labelledby', () => byIds(element, 'aria-labelledby')],
@@ -469,13 +258,26 @@ export function labelOf(element: Element, profile: AppProfile): { label: string;
     ],
     [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element) : '')],
   ]
+  let isAfterHidden = false
   for (const [source, read] of answers) {
     const label = squash(read()).replace(/[\s*:]+$/, '')
     if (legible(label).trim())
-      return { label, source: source === 'text' && holdsValue ? CHOSEN_VALUE : source }
+      return { label, source: source === 'text' && holdsValue ? CHOSEN_VALUE : source, isAfterHidden }
+    isAfterHidden ||= label !== ''
   }
-  return { label: '', source: 'none' }
+  return { label: '', source: 'none', isAfterHidden }
 }
+
+/** Whether a name repeats what stands in the control, as the tooltip of many dropdowns does. */
+const saysOwnValue = (element: Element, label: string): boolean =>
+  element.matches(MAYBE_VALUES) &&
+  [element, ...element.querySelectorAll('input')]
+    .map(field => normalise(shownIn(field)))
+    .some(value => value.length > 1 && ` ${normalise(label)} `.includes(` ${value} `))
+
+/** Whether the name of a field, or of a button of its own, can give away what stands in it or in its record. */
+const givesAway = (element: Element, { label, isAfterHidden }: Named, profile: AppProfile): boolean =>
+  isAfterHidden || saysOwnValue(element, label) || saysRecord(element, label, profile)
 
 const LOOKUP = /zoom|look-?up|search|browse|find|magnif/i
 const NAMES = ['id', 'class', 'title', 'aria-label', 'name', 'src', 'href', 'data-icon']
@@ -483,8 +285,7 @@ const NAMES = ['id', 'class', 'title', 'aria-label', 'name', 'src', 'href', 'dat
 const saysLookup = (part: Element): boolean =>
   !isField(part) && NAMES.some(name => LOOKUP.test(part.getAttribute(name) ?? ''))
 
-const holdsLookup = (holder: Element): boolean =>
-  remembered(shared?.lookups, holder, () => [...holder.querySelectorAll('*')].some(saysLookup))
+const holdsLookup = remembering(holder => [...holder.querySelectorAll('*')].some(saysLookup))
 const hasLookup = (element: Element): boolean => saysLookup(element) || holdsLookup(element)
 
 /**
@@ -512,7 +313,7 @@ function besideOf(
     return isMeant && name.source !== CHOSEN_VALUE
       ? {
           beside: name.label,
-          besideIsWithheld: name.source === MAYBE_RECORD || saysRecord(field, name.label, profile),
+          besideIsWithheld: name.source === MAYBE_RECORD || givesAway(field, name, profile),
         }
       : none
   }
@@ -523,6 +324,7 @@ const SECTION =
   'fieldset, [role="group"], [role="region"], [role="dialog"], [role="alertdialog"], [role="tabpanel"], [role="toolbar"], [role="navigation"], nav, section, form, article, aside, dialog, table, [role="grid"], .panel, .card, .group-box, .GroupBox, .WindowBase'
 
 interface SectionName {
+  outer: Element
   text: string
   /** Whether it is the title of the page. */
   isTitle: boolean
@@ -533,7 +335,7 @@ function sectionsOf(element: Element): SectionName[] {
   const names: SectionName[] = []
   for (const outer of ancestors(element)) {
     if (!outer.matches(SECTION)) continue
-    const name = remembered(shared?.names, outer, () => nameOfSection(outer))
+    const name = nameOfSection(outer)
     if (name.text && !names.some(({ text }) => text === name.text)) names.push(name)
     if (names.length === 2) break
   }
@@ -542,22 +344,26 @@ function sectionsOf(element: Element): SectionName[] {
 
 const inWords = (names: readonly SectionName[]): string => names.map(({ text }) => text).join(' in ')
 
+/** A record can be the title of a page, and name the group of buttons in its row. */
+const mayBeTold = ({ outer, text, isTitle }: SectionName, profile: AppProfile): boolean =>
+  !isTitle && !isInList(outer, profile) && !saysRecord(outer, text, profile)
+
 const TITLE = 'h1, [role="heading"][aria-level="1"]'
 
-function nameOfSection(outer: Element): SectionName {
+const nameOfSection = remembering((outer): SectionName => {
   const legend = outer.querySelector(':scope > legend, :scope > caption')
   const heading =
     outer.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > header') ??
     outer.querySelector(':scope > * > h1, :scope > * > h2, :scope > * > h3, :scope > * > h4, :scope > .title')
   const isTitle = (named: Element) => named.matches(TITLE) || named.querySelector(TITLE) !== null
   const byOthers = squash(byIds(outer, 'aria-labelledby'))
-  if (byOthers) return { text: byOthers, isTitle: namedBy(outer, 'aria-labelledby').some(isTitle) }
+  if (byOthers) return { outer, text: byOthers, isTitle: namedBy(outer, 'aria-labelledby').some(isTitle) }
   const own = outer.getAttribute('aria-label') || (legend ? nameIn(legend, 80) : '')
-  if (squash(own)) return { text: squash(own), isTitle: false }
+  if (squash(own)) return { outer, text: squash(own), isTitle: false }
   return heading
-    ? { text: squash(nameIn(heading, 80)), isTitle: isTitle(heading) }
-    : { text: '', isTitle: false }
-}
+    ? { outer, text: squash(nameIn(heading, 80)), isTitle: isTitle(heading) }
+    : { outer, text: '', isTitle: false }
+})
 
 /** Labels of the folders above a menu item, outermost first. */
 export function menuPathOf(element: Element, profile: AppProfile): string[] {
@@ -646,14 +452,13 @@ const isEnabled = (element: Element): boolean =>
   closest(element, '[aria-disabled="true"], [inert], fieldset:disabled') === null
 
 /** Stops at the second one: a large form is asked this for each of its fields, and a long table for each of its buttons. */
-const fieldsIn = (holder: Element): number =>
-  remembered(shared?.fields, holder, () => {
-    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_ELEMENT)
-    let fields = 0
-    for (let node = walker.nextNode(); node && fields < 2; node = walker.nextNode())
-      if ((node as Element).matches('input, select, textarea')) fields++
-    return fields
-  })
+const fieldsIn = remembering(holder => {
+  const walker = document.createTreeWalker(holder, NodeFilter.SHOW_ELEMENT)
+  let fields = 0
+  for (let node = walker.nextNode(); node && fields < 2; node = walker.nextNode())
+    if ((node as Element).matches('input, select, textarea')) fields++
+  return fields
+})
 const holdsSeveralFields = (holder: Element): boolean => fieldsIn(holder) > 1
 
 function isRequired(element: Element, profile: AppProfile): boolean {
@@ -682,30 +487,27 @@ const ICON = 'img, svg, i, [class*="icon" i]'
 export function consequence(element: Element, profile: AppProfile): Consequence {
   let kind = kindOf(element, profile)
   const code = codeOf(element, profile)
-  const { label, source } = labelOf(element, profile)
+  const { label, source, isAfterHidden } = labelOf(element, profile)
   const row = rowOf(element, profile)
+  const isCell = row !== null && (kind === 'cell' || (kind === 'other' && element.localName === 'td'))
+  // A cell that shows an icon can be the button that deletes its record.
+  const text = isCell ? (element.textContent ?? '') : ''
+  const isIcon =
+    isCell && !normalise(text) && (/[^\s\p{P}]/u.test(text) || element.querySelector(ICON) !== null)
   if (row) {
-    const isCell = kind === 'cell' || (kind === 'other' && element.localName === 'td')
     if ((element === row || isCell) && !isDoubtfulRow(row, profile)) {
-      // Record text such as "Pay Systems Ltd" is not an act. A cell that says only "Delete", or shows an icon, may be.
-      if (
-        consequenceOf(
-          { kind, label: '', labelSource: '', code, inNavigation: false, expanded: null },
-          profile,
-        ) === 'final'
-      )
-        return 'final'
+      // Record text such as "Pay Systems Ltd" is not an act. A cell that says only "Delete" may be.
+      const byCode = { kind, label: '', labelSource: '', code, inNavigation: false, expanded: null }
+      if (consequenceOf(byCode, profile) === 'final') return 'final'
       if (element === row) return 'none'
-      const text = element.textContent ?? ''
-      const onlyIcon = !normalise(text) && (/[^\s\p{P}]/u.test(text) || element.querySelector(ICON) !== null)
-      return (source !== 'column' && isFinalWord(label)) || onlyIcon ? 'unclear' : 'none'
+      return (source !== 'column' && isFinalWord(label)) || isIcon ? 'unclear' : 'none'
     }
     // Clickable text or an icon in a record: judged like a link, whose words can also be a name.
     if (kind === 'other' || element === row || isCell) kind = 'link'
   }
   // A bare picture or sign is no less a button without a name. Only one that says that it looks something up is harmless.
   if (kind === 'other' && !normalise(label) && !hasLookup(element)) return 'unclear'
-  return consequenceOf(
+  const found = consequenceOf(
     {
       kind,
       label,
@@ -716,6 +518,7 @@ export function consequence(element: Element, profile: AppProfile): Consequence 
     },
     profile,
   )
+  return found === 'none' && (isIcon || isAfterHidden) ? 'unclear' : found
 }
 
 const ROW_KEYS = ['data-id', 'data-key', 'data-row-key', 'data-row-id', 'data-recordid']
@@ -740,17 +543,7 @@ function textsOf(row: Element): string {
   return texts.join('\n')
 }
 
-const shownIn = (field: Element): string =>
-  field instanceof HTMLSelectElement ? (field.selectedOptions[0]?.label ?? '') : valueOf(field)
-
 const textOf = (node: Node): string => (node instanceof Text ? node.data.trim() : valueOf(node))
-
-/** What stands in a field, for comparing it in the page. A password is never read. */
-export function valueOf(node: Node): string {
-  if (node instanceof HTMLInputElement)
-    return ['checkbox', 'radio', 'password'].includes(node.type) ? '' : node.value
-  return node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement ? node.value : ''
-}
 
 /** What tells one record from another. `ofRecord` leaves out its controls, which every record has. */
 function contentOf(row: Element, element: Element, profile: AppProfile): { all: string; ofRecord: string } {
@@ -835,11 +628,14 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     !['text', CHOSEN_VALUE].includes(found.source)
   const wouldHoldRecord = !isField(element) && !['checkbox', 'radio'].includes(kind) && !isOwnControl
   const isRecordData = row !== null && wouldHoldRecord
+  const isBeside = found.source === 'nearby text'
   const isWithheld =
     !isRecordData &&
-    !BORROWED.has(found.source) &&
+    (isBeside || !BORROWED.has(found.source)) &&
     !WITHHELD.has(found.source) &&
-    (wouldHoldRecord ? mayBeInRecord(element) : saysRecord(element, found.label, profile))
+    ((wouldHoldRecord && !isBeside && mayBeInRecord(element)) || givesAway(element, found, profile))
+  // Words from beside a control stay just that: they never say what it does.
+  const withheldAs = isBeside ? MAYBE_RECORD : IN_A_RECORD
   const column = isRecordData ? columnOf(element) : ''
   const label = isRecordData ? (element === row ? 'a row of the list' : column) : found.label
   const sections = sectionsOf(element)
@@ -856,10 +652,10 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     role: element.getAttribute('role') ?? '',
     kind,
     label,
-    labelSource: isRecordData ? 'list column (contents withheld)' : isWithheld ? IN_A_RECORD : found.source,
+    labelSource: isRecordData ? 'list column (contents withheld)' : isWithheld ? withheldAs : found.source,
     ...(isRecordData ? { beside: '', besideIsWithheld: false } : besideOf(element, { kind, label }, profile)),
     section: inWords(sections),
-    sectionForAi: inWords(sections.filter(({ isTitle }) => !isTitle)),
+    sectionForAi: inWords(sections.filter(name => mayBeTold(name, profile))),
     menuPath: menuPathOf(element, profile),
     code: codeOf(element, profile),
     rendered: isRendered(element),

@@ -178,13 +178,17 @@ function isSqueezed(element: Element): boolean {
   return (width <= 1 || height <= 1) && getComputedStyle(element).overflow !== 'visible'
 }
 
+/** What is drawn in an element: in its shadow root, or put into it as a slot. */
+export function drawnIn(element: Element): Node[] {
+  const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : []
+  return assigned.length > 0 ? assigned : [...(shadowOf(element) ?? element).childNodes]
+}
+
 /** The pieces of text that are seen in an element, from first to last. */
 export function* textsIn(element: Element): Generator<Text> {
   if (NOT_CONTENT.has(element.tagName) || element.matches(FIELD)) return
   if (element.localName !== 'slot' && (!isRendered(element) || isSqueezed(element))) return
-  const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : []
-  const nodes = assigned.length > 0 ? assigned : (shadowOf(element) ?? element).childNodes
-  for (const node of nodes) {
+  for (const node of drawnIn(element)) {
     if (node instanceof Text) yield node
     else if (node instanceof Element) yield* textsIn(node)
   }

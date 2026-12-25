@@ -337,7 +337,13 @@ export async function findCorrected(step: PlanStep, app: AppDriver): Promise<Tar
   const control = decisionWhen(true)
   if (control.kind !== 'certain') return null
   // The box beside a record is not what the name of the record means. In a form, the row is known to be one.
-  const rows = items.filter(({ info }) => info.isRecordData)
-  const records = await app.recordsWith(rows, step.label, true)
-  return records.length > 0 && records.every(({ isDoubtful }) => isDoubtful) ? control.item : null
+  const inRecords = items.filter(({ info }) => info.isRecordData)
+  const records = await app.recordsWith(inRecords, step.label, true)
+  if (records.length === 0 || records.some(({ isDoubtful }) => !isDoubtful)) return null
+  // Words that can be pressed themselves are no heading of a field.
+  const pressable = inRecords.filter(
+    ({ info }) => info.tag !== 'tr' && ['link', 'button', 'other'].includes(info.kind),
+  )
+  const named = await app.recordsWith(pressable, step.label, true)
+  return named.length === 0 ? control.item : null
 }

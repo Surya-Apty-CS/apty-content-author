@@ -9,6 +9,7 @@ import { frameUrl } from '../../src/app/frames.js'
 import { hostOf } from '../../src/policy/gate.js'
 import type { RunContext } from '../../src/orchestrator/records.js'
 import { RunState } from '../../src/orchestrator/state.js'
+import { hasOwnName } from '../../src/orchestrator/finder.js'
 import { planStep } from '../unit/make.js'
 import { launch, named, open } from './open.js'
 
@@ -616,6 +617,8 @@ it('reads a button without the characters that nobody sees', async () => {
     'Delete&#8203;Order': 'final',
     'De&shy;lete&#8203;Order': 'final',
     'De&#8203;lete&#8203;Order': 'unclear',
+    'Customer order De&#8203;lete&#8203;Now': 'unclear',
+    'Che&#8203;ck&#8203;in': 'unclear',
     'Kun&shy;den&shy;ver&shy;wal&shy;tung': 'none',
     'Can&shy;cel': 'none',
   }
@@ -638,6 +641,11 @@ it.each([
   ['a table with a title only', `<tr><th colspan="2">Order</th></tr><tr>${ACT}</tr>`, 'unclear'],
   ['a form', `<tr><th>Next</th>${ACT}</tr>`, 'unclear'],
   ['a list, where it is the name of a record', `<tr><th>Task</th><th>No.</th></tr><tr>${ACT}</tr>`, 'none'],
+  [
+    'a list with a column without a name',
+    `<tr><th>Task</th><th>No.</th><td></td></tr><tr>${ACT}<td></td></tr>`,
+    'none',
+  ],
 ])('judges words that can be clicked in %s', async (_, rows, consequence) => {
   const app = await open(
     browser,
@@ -645,4 +653,28 @@ it.each([
   )
   const found = (await app.inventory()).filter(({ info }) => info.tag === 'td')
   expect(found.map(({ info }) => info.consequence)).toEqual([consequence])
+})
+
+it('presses a record beside the picture that deletes it, also in a table with a title only', async () => {
+  for (const picture of ['<svg width="16" height="16"></svg>', '<img alt="Trash" width="16" height="16">']) {
+    const page = `<style>table { width: 600px; table-layout: fixed } td { text-align: center }</style>
+      <table><tr><th colspan="3">Attachments</th></tr>
+        <tr><td>contract.pdf</td><td title="Trash">${picture}</td><td>2 KB</td></tr></table>
+      <script>
+        document.querySelector('[title]').addEventListener('click', () => (document.title = 'deleted'))
+        document.querySelector('tr + tr').addEventListener('click', () => (document.title ||= 'opened'))
+      </script>`
+    const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(page)}`)
+    const rows = (await app.inventory()).filter(({ info }) => info.tag === 'tr')
+    await app.perform(rows.at(-1)!, 'click', null)
+    expect(await app.page.title()).toBe('opened')
+  }
+})
+
+it('asks about a button with a tooltip and a sign that nobody sees', async () => {
+  const page = '<button title="Trash">&#8203;<i class="icon-trash"></i></button>'
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(page)}`)
+  const [button] = await app.inventory()
+  expect(button!.info).toMatchObject({ label: 'Trash', consequence: 'unclear' })
+  expect(hasOwnName(button!.info)).toBe(false)
 })

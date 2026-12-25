@@ -1,5 +1,5 @@
 /** Where things stand on the screen: what is seen as one name, and whether a list has all of its rows. */
-import { isField } from './describe.js'
+import { isField } from './fields.js'
 import { ancestors, closest, contains, holderOf, isRendered, parentOf, textsIn, walk } from './tree.js'
 
 /** Words of one name stand closer together than this, and columns do not. */

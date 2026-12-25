@@ -207,21 +207,123 @@ it.each([
     `<table>${TITLE}<tr><td><table><tr><td>${EDIT}</td></tr></table></td><td>${JANE}</td></tr></table>`,
   ],
   [
+    'a button that shows the name and says more',
+    CUSTOMERS('<button aria-label="Open Jane Example">Jane Example</button>'),
+  ],
+  [
+    'a button in a list with plain cells for headings',
+    `<table><thead><tr><td>Customer</td><td>Act</td></tr></thead><tr><td>Jane Example</td><td>${EDIT}</td></tr></table>`,
+  ],
+  [
+    'a button beside a name in a field of a component',
+    CUSTOMERS(
+      `<div><template shadowrootmode="open"><input value="Jane Example"></template></div></td><td>${EDIT}`,
+    ),
+  ],
+  [
+    'a button beside a name that can be changed',
+    CUSTOMERS(`<div contenteditable="true">Jane Example</div></td><td>${EDIT}`),
+  ],
+  [
+    'several fields in one cell',
+    CUSTOMERS(
+      'Jane Example</td><td><input title="Orders of Jane Example"><input title="Limit of Jane Example">',
+    ),
+  ],
+  [
+    'a tick box that repeats the name of a field in its cell',
+    CUSTOMERS('<input value="Jane Example"><input type="checkbox" title="Jane Example">'),
+  ],
+  [
+    'a tick box with a label, in a list with a title only',
+    `<table>${TITLE}<tr><td><label><input type="checkbox"> Select Jane Example</label></td><td>Jane Example</td></tr></table>`,
+  ],
+  [
+    'a tick box with a label, in the cell of the name',
+    `<table>${TITLE}<tr><td><b>Jane Example</b> <label><input type="checkbox"> Select Jane Example</label></td><td>1</td></tr></table>`,
+  ],
+  [
+    'words before a field in a table inside a record',
+    CUSTOMERS('<table><tr><td>Jane Example</td><td><input></td></tr></table>'),
+  ],
+  [
     'a button in a list inside the record',
     CUSTOMERS(
       `Jane Example<table><tr><th>Order</th><th>Act</th></tr><tr><td>1</td><td>${EDIT}</td></tr></table>`,
     ),
   ],
+  [
+    'a button in a list with fields inside the record',
+    CUSTOMERS(
+      `Jane Example<table><tr><th>No.</th><th>Date</th><th></th></tr><tr><td><input></td><td><input></td>
+        <td><button title="Copy for Jane"></button></td></tr></table>`,
+    ),
+  ],
+  ['a field with its value in the tooltip', '<input value="Jane Example" title="Jane Example">'],
+  [
+    'a dropdown that says its value',
+    '<span role="combobox" title="Customer: Jane Example">Jane Example</span><button>New</button>',
+  ],
+  [
+    'a list with its headings in a table above it',
+    `<div><table><tr><th>Customer</th><th>Act</th></tr></table></div>
+      <div><table><tr><td>Jane Example</td><td>${EDIT}</td></tr></table></div>`,
+  ],
+  [
+    'a grid with its headings in another grid',
+    `<table role="grid"><tr><th>Customer</th><th>Act</th></tr></table><p>1 line</p>
+      <table role="grid"><tr><td>Jane Example</td><td>${EDIT}</td></tr></table>`,
+  ],
+  [
+    'a list with its first column in a table beside it',
+    `<div><table><tr><th>Customer</th></tr><tr><td>Jane Example</td></tr></table></div>
+      <div><table><tr><th>State</th><th>Act</th></tr><tr><td>Open</td><td>${EDIT}</td></tr></table></div>`,
+  ],
+  [
+    'a grid with its first column in a box beside it',
+    `<div role="treegrid"><div role="row"><div role="columnheader">Customer</div><div role="columnheader">Act</div></div>
+      <div><div role="row" row-index="0"><div role="gridcell">Jane Example</div></div></div>
+      <div><div role="row" row-index="0"><div role="gridcell">${EDIT}</div></div></div></div>`,
+  ],
+  ['a picture', CUSTOMERS(`<img alt="Jane Example"></td><td>${EDIT}`)],
+  ['a column that is hidden', CUSTOMERS(`1</td><td style="display: none">Jane Example</td><td>${EDIT}`)],
+  [
+    'a cell over several rows',
+    `<table><tr><th>Customer</th><th>Act</th></tr><tr><td rowspan="2">Jane Example</td><td>1</td></tr>
+      <tr><td>${EDIT}</td></tr></table>`,
+  ],
+  [
+    'a tooltip behind a character that nobody sees',
+    '<button title="Edit Jane Example">&#8203;<i class="icon-edit"></i></button>',
+  ],
+  [
+    'a group of buttons in a row',
+    CUSTOMERS(
+      'Jane Example</td><td><div role="group" aria-label="Actions for Jane Example"><button title="Edit"></button></div>',
+    ),
+  ],
+  [
+    'a title in a row',
+    CUSTOMERS('<section><h3>Jane Example</h3><button title="Edit"></button> <a href="#">1</a></section>'),
+  ],
 ])('keeps the names in %s from the AI', async (_, body) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
   const infos = (await app.inventory()).map(({ info }) => info)
-  expect(infos.some(info => !hasOwnName(info))).toBe(true)
+  expect(infos.some(info => !hasOwnName(info) || info.section.includes('Example'))).toBe(true)
   expect(
     infos
       .filter(hasOwnName)
-      .map(({ label }) => label)
+      .flatMap(({ label, sectionForAi }) => [label, sectionForAi])
       .join(),
-  ).not.toContain('Example')
+  ).not.toMatch(/Jane|Example/)
+})
+
+it('keeps a family name from the AI in a language without spaces', async () => {
+  const body = `<table><tr><th>顧客</th><th></th></tr>
+    <tr><td>見本花子</td><td><button title="見本さんを編集"></button><button title="編集"></button></td></tr></table>`
+  const app = await open(browser, `data:text/html;charset=utf-8,<!doctype html>${encodeURIComponent(body)}`)
+  const infos = (await app.inventory()).map(({ info }) => info)
+  expect(infos.filter(hasOwnName).map(({ label }) => label)).toEqual(['編集'])
 })
 
 const NAMED = '<label for="city">City</label></td><td><input id="city">'
@@ -242,10 +344,53 @@ it.each([
     'Edit',
   ],
   [
+    'a field beside others in one cell of a table with a title',
+    `<table>${TITLE}<tr><td><label>City name <input></label> <label>City code <input></label></td><td>City hall</td></tr></table>`,
+    'City name',
+  ],
+  [
+    'a field in a row with a field of a similar name',
+    `<table>${TITLE}<tr><td>Order</td><td><input title="Order"></td><td>Order type</td><td><input title="Order type"></td></tr></table>`,
+    'Order type',
+  ],
+  [
+    'a field in a form inside a record',
+    CUSTOMERS('1</td><td><label>City name <input></label> <label>City code <input></label>'),
+    'City name',
+  ],
+  [
     'a button above a list that has the same word in it',
     `<table><tr><td><button title="New customer"><i class="icon-new"></i></button></td></tr>
       <tr><td>${CUSTOMERS('Customer 1')}</td></tr></table>`,
     'New customer',
+  ],
+  [
+    'a field in the second of two blocks side by side',
+    `<table><tr><th colspan="2">Bill to</th><th colspan="2">Ship to</th></tr><tr><td><label for="a">Street</label></td>
+      <td><input id="a"></td><td><label for="b">Delivery street</label></td><td><input id="b"></td></tr></table>`,
+    'Delivery street',
+  ],
+  [
+    'a choice beside another one',
+    `<table><tr><th>Status</th><td><label><input type="radio" name="s"> Active</label>
+      <label><input type="radio" name="s"> Blocked</label></td></tr></table>`,
+    'Blocked',
+  ],
+  [
+    'a field with a hint below its name',
+    `<table><tr><th><label for="a">Order date</label><br><small>dd/mm/yyyy</small></th><td><input id="a"></td></tr></table>`,
+    'Order date',
+  ],
+  [
+    'a field beside another one in a form',
+    `<table><tr><th>Name</th><td><label for="a">First name</label><input id="a"> <label for="b">Last name</label>
+      <input id="b"></td></tr></table>`,
+    'Last name',
+  ],
+  [
+    'a dropdown that shows its own name as long as nothing is chosen',
+    '<select title="Country"><option value="">Country</option></select>',
+    'Country',
   ],
 ])('tells the AI the name of %s', async (_, body, name) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
@@ -291,6 +436,18 @@ it.each([
     `<table><tr><td>City</td><td>Pick</td></tr><tr><td><a href="#">Riverton</a></td><td>${TICK}</td></tr></table>`,
     'Riverton',
     'link',
+  ],
+  [
+    'no tick box beside a link in a heading cell',
+    `<table>${['Riverton', 'Hillview'].map(city => `<tr><th><a href="#">${city}</a></th><td>${TICK}</td></tr>`).join('')}</table>`,
+    'Riverton',
+    null,
+  ],
+  [
+    'no tick box beside a heading cell that can be clicked',
+    `<table>${['Riverton', 'Hillview'].map(city => `<tr><th ${POINTER}>${city}</th><td>${TICK}</td></tr>`).join('')}</table>`,
+    'Riverton',
+    null,
   ],
 ])('finds %s when a person says that a step is about it', async (_, body, label, kind) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)

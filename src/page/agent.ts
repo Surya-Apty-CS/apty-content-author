@@ -12,25 +12,14 @@ import type {
 import { getProfile, PROFILES, type ProfileOverrides } from '../profiles/index.js'
 import type { PersonInput } from '../core/control.js'
 import type { AppProfile } from '../profiles/types.js'
-import {
-  describe,
-  describeExactly,
-  expandedState,
-  hasValue,
-  isCandidate,
-  isDoubtfulRow,
-  isField,
-  isFormRow,
-  kindOf,
-  rowOf,
-  inOneGo,
-  ROW,
-  valueOf,
-} from './describe.js'
+import { describe, describeExactly, expandedState, hasValue, isCandidate, kindOf } from './describe.js'
+import { isField, valueOf } from './fields.js'
 import { createGuard, pressedInstead, type Judged, type PressResult } from './guard.js'
 import { allDrawn, standsAlone, wordsNear, wordsOf } from './layout.js'
 import { lookUp, screenTokenOf } from './lookup.js'
+import { inOneGo } from './memo.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
+import { isDoubtfulRow, isFormRow, isInnerRow, rowOf } from './records.js'
 import { isPassingFrame, propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -499,7 +488,7 @@ function createAgent(): PageAgent {
       return element !== null && ((element as HTMLInputElement).value ?? element.textContent) === text
     },
 
-    recordsWith(ids, expected) {
+    recordsWith: inOneGo((ids, expected) => {
       const wanted = normalise(expected)
       const current = profile()
       const found: Array<{ element: Element; id: number; whole: boolean }> = []
@@ -509,10 +498,9 @@ function createAgent(): PageAgent {
       /** Whether an element says it outside the records that are inside it, and outside what is left out. */
       const saysItself = (element: Element, without = ':not(*)'): boolean => {
         const row = rowOf(element, current)
-        const isInner = (part: Element): boolean => part.matches(ROW) && rowOf(part, current) !== row
         const own = visibleText(element, {
           limit: 4_000,
-          skip: part => part.matches(without) || isInner(part),
+          skip: part => part.matches(without) || isInnerRow(part, row, current),
         })
         return (
           ` ${normalise(own)} `.includes(` ${wanted} `) ||
@@ -553,7 +541,7 @@ function createAgent(): PageAgent {
       return found
         .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))
         .map(({ element, id, whole }) => ({ id, whole, isDoubtful: isDoubtful(element) }))
-    },
+    }),
 
     quietFor: () => performance.now() - lastChange,
 

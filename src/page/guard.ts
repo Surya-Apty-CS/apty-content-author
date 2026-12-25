@@ -6,7 +6,8 @@ import { normalise } from '../core/text.js'
 import { TYPING, type ElementInfo } from '../core/types.js'
 import { BORROWED, isWorse } from '../policy/consequence.js'
 import type { AppProfile } from '../profiles/types.js'
-import { codeOf, consequence, describeExactly, isCandidate, kindOf, labelOf, takesText } from './describe.js'
+import { codeOf, consequence, describeExactly, isCandidate, kindOf, labelOf } from './describe.js'
+import { takesText } from './fields.js'
 import { ancestors, contains, deepestAt, isClosedHost, shadowOf } from './tree.js'
 
 /** What the gate judged. The control must still be exactly that when it is pressed. */
