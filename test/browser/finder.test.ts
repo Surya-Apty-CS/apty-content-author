@@ -507,13 +507,18 @@ it.each([
   ['infor-m3', '<div id="panel-header">Jane Example</div><div><input></div>'],
   ['infor-ln', '<div class="WindowTitle">Jane Example</div><div><input></div>'],
   ['infor-ln', '<table><tr><td><h1>Jane Example</h1></td><td><input></td></tr></table>'],
+  ['infor-ln', '<table><tr><td class="WindowTitle">Jane Example</td><td><input></td></tr></table>'],
 ])('knows the titles of "%s" and takes none for the name of a field', async (id, body) => {
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], id)
   expect((await app.inventory()).map(({ info }) => info.label)).toEqual([''])
 })
 
-it('does not look for the heading of a filter outside of an empty list', async () => {
-  const body = `<div class="WindowBase"></div><div>City <input></div><div>Jane Example</div><div><div><input id="a-filter-value"></div></div>`
+it.each([
+  ['a form', 'City <input>'],
+  ['a tick box', '<input type="checkbox"> Active'],
+  ['words only', 'Open'],
+])('does not tell the AI what stands above the filter of an empty list, below %s', async (_, form) => {
+  const body = `<div class="WindowBase"></div><div>${form}</div><div>Jane Example</div><div><div><input id="a-filter-value"></div></div>`
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], 'infor-ln')
   const [filter] = (await app.inventory()).filter(({ info }) => info.kind === 'filter')
   expect(hasOwnName(filter!.info)).toBe(false)

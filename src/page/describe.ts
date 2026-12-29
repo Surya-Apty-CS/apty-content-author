@@ -115,9 +115,11 @@ const PART_TITLES = 'h1, h2, h3, h4, h5, h6, [role="heading"], header, caption, 
 
 /**
  * The heading of a list's filter where the list is built of plain boxes: the words nearest above it, in the same
- * column. Records stand below a filter, and never count, nor does what stands around the list.
+ * column. Records stand below a filter, and never count, nor does what stands around the list. It `isCertain` where a
+ * row or another filter shows that this is the list. Anything else could be a record above an empty one.
  */
-function headingAbove(filter: Element, profile: AppProfile): string {
+function headingAbove(filter: Element, profile: AppProfile): { text: string; isCertain: boolean } {
+  const none = { text: '', isCertain: false }
   const box = filter.getBoundingClientRect()
   const middle = box.x + box.width / 2
   const leftOut = [MAYBE_VALUES, PART_TITLES, ...profile.headings].join(', ')
@@ -131,7 +133,9 @@ function headingAbove(filter: Element, profile: AppProfile): string {
     outer && level < 8;
     outer = outer.parentElement, level++
   ) {
-    if (safeQuery(outer, TO_FILL_IN).some(isOfForm)) return ''
+    const fields = safeQuery(outer, TO_FILL_IN)
+    if (fields.some(isOfForm)) return none
+    const hasRows = safeQuery(outer, profile.recordRows.join(', ')).length > 0
     const words = document.createTreeWalker(outer, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
       isLeftOut(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     )
@@ -144,10 +148,11 @@ function headingAbove(filter: Element, profile: AppProfile): string {
       if (height > 0 && left <= middle && right >= middle && gap >= -2 && gap < nearest.gap)
         nearest = { gap, text: visibleText(holder, { limit: 80 }) }
     }
-    if (nearest.text) return nearest.text
-    if (safeQuery(outer, profile.recordRows.join(', ')).length > 0) return ''
+    const hasFilters = fields.some(field => field !== filter && kindOf(field, profile) === 'filter')
+    if (nearest.text) return { text: nearest.text, isCertain: hasRows || hasFilters }
+    if (hasRows) return none
   }
-  return ''
+  return none
 }
 
 /** The heading above a cell. `withValues` reads the button of a filter in it, too, which can show what was chosen. */
@@ -215,10 +220,11 @@ function textAfter(element: Element): string {
 
 /** The cell with words before the one a field is alone in, through the tables that are there for the layout. */
 function cellBefore(element: Element, profile: AppProfile): Element | null {
+  const excluded = noLabel(profile)
   let cell = closest(element, 'td')
   for (let level = 0; cell && level < 4 && fieldsIn(cell) < 2; level++) {
     const before = cell.previousElementSibling
-    if (before?.querySelector(noLabel(profile))) return null
+    if (before?.matches(excluded) || before?.querySelector(excluded)) return null
     if (before && visibleText(before, { limit: 80 })) return before
     const outer = parentOf(cell)
     cell = outer && closest(outer, 'td')
@@ -281,6 +287,8 @@ const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title'
 
 export function labelOf(element: Element, profile: AppProfile): Named {
   let holdsValue = element.matches(LIST_OPENER)
+  const isFilter = kindOf(element, profile) === 'filter'
+  const above = () => headingAbove(element, profile)
   const answers: Array<[string, () => string]> = [
     ['aria-labelledby', () => byIds(element, 'aria-labelledby')],
     ['aria-label', () => element.getAttribute('aria-label') ?? ''],
@@ -331,11 +339,7 @@ export function labelOf(element: Element, profile: AppProfile): Named {
       () => element.getAttribute('alt') ?? element.querySelector('img[alt]')?.getAttribute('alt') ?? '',
     ],
     ['placeholder', () => element.getAttribute('placeholder') ?? ''],
-    [
-      'column',
-      () =>
-        columnOf(element) || (kindOf(element, profile) === 'filter' ? headingAbove(element, profile) : ''),
-    ],
+    ['column', () => columnOf(element) || (isFilter && above().isCertain ? above().text : '')],
     [CHOSEN_VALUE, () => (showsValue(element) ? columnOf(element, true) : '')],
     [
       'nearby text',
@@ -345,14 +349,17 @@ export function labelOf(element: Element, profile: AppProfile): Named {
         // A list of names to tick looks just like a form of options.
         if (element.matches(TICKS) && textAfter(element)) return ''
         // Whatever stands around a list without headings says nothing certain about its filter.
-        if (kindOf(element, profile) === 'filter') return ''
+        if (isFilter) return ''
         // Words from around the table a field stands in can be a record with a small form of its own.
         const cell = cellBefore(element, profile)
         const isAround = cell !== null && cell.nextElementSibling !== closest(element, 'td')
         return isAround || canBeInList(element) ? '' : text
       },
     ],
-    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element, profile) : '')],
+    [
+      MAYBE_RECORD,
+      () => (isFilter && above().text) || (showsValue(element) ? nearbyText(element, profile) : ''),
+    ],
   ]
   let isAfterHidden = false
   for (const [source, read] of answers) {
