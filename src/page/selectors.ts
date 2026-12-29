@@ -28,8 +28,11 @@ const STATE_ATTRIBUTE =
 
 const patterns = (list: string[]): RegExp[] => list.map(source => new RegExp(source, 'i'))
 
+const isSteadyValue = (value: string, profile: AppProfile): boolean =>
+  patterns(profile.steadyValues).some(pattern => pattern.test(value))
+
 export const isVolatileValue = (value: string, profile: AppProfile): boolean =>
-  !patterns(profile.steadyValues).some(pattern => pattern.test(value)) &&
+  !isSteadyValue(value, profile) &&
   [...VOLATILE, ...patterns(profile.volatileValues)].some(pattern => pattern.test(value))
 
 /** Portals number their frames, often in letters and digits. A code like tccom100 has its digits at the end. */
@@ -96,9 +99,15 @@ function classSelector(element: Element, profile: AppProfile): string | null {
   return names.length > 0 ? names.map(name => `.${CSS.escape(name)}`).join('') : null
 }
 
-function fromRules(element: Element, kind: ElementKind, profile: AppProfile): SelectorProposal[] {
+function fromRules(
+  element: Element,
+  kind: ElementKind,
+  profile: AppProfile,
+  isPlace = false,
+): SelectorProposal[] {
   const found: SelectorProposal[] = []
   for (const rule of profile.selectorRules) {
+    if ((rule.isPlace ?? false) !== isPlace) continue
     if (rule.kinds && !rule.kinds.includes(kind)) continue
     if (!element.matches(rule.match)) continue
     const match = new RegExp(rule.pattern, 'i').exec(element.getAttribute(rule.attribute) ?? '')
@@ -129,7 +138,10 @@ function positionalPath(element: Element, context: Context): string {
     const anchor =
       current === element
         ? undefined
-        : attributeSelectors(current, context).find(s => fit(current!, s) === 'only')
+        : [
+            ...attributeSelectors(current, context),
+            ...fromRules(current, 'row', context.profile, true).map(({ selector }) => selector),
+          ].find(s => fit(current!, s) === 'only')
     if (anchor) return `${anchor} > ${parts.join(' > ')}`
     const parent: Element | null = current.parentElement
     const twins = parent ? [...parent.children].filter(child => child.localName === current!.localName) : []
@@ -205,6 +217,7 @@ export function propose(
 
   const proposals = [...ruled, ...only, ...onlyVisible]
   if (proposals.length === 0) {
+    fromRules(element, kind, profile, true).forEach(rule => offer({ ...rule, positional: true }))
     offer({
       selector: positionalPath(element, context),
       reason: 'its position in the layout',
@@ -229,9 +242,14 @@ export function selectorProblems(
     const [part, name = ''] = match
     const value = (match[2] ?? match[3] ?? match[4] ?? '').replace(/\\(.)/g, '$1')
     if (STATE_ATTRIBUTE.test(name)) problems.push({ part, problem: 'describes a passing state' })
+    else if (patterns(profile.placeValues).some(pattern => pattern.test(value)))
+      problems.push({ part, problem: 'depends on the position in the list' })
+    // The code of a field can hold a common word that was typed somewhere, too.
+    else if (isSteadyValue(value, profile)) continue
     else if (holdsSampleData(value, samples)) problems.push({ part, problem: 'contains the sample data' })
     else if (isVolatileValue(value, profile)) problems.push({ part, problem: 'changes between visits' })
   }
+  const isStateMeant = patterns(profile.statesMeant).some(pattern => pattern.test(selector))
   const withoutAttributes = bare.replace(/\[[^\]]*\]/g, '')
   for (const [part, id = ''] of withoutAttributes.matchAll(/#((?:[\w-]|\\.|[^\x00-\x7F])+)/g)) {
     const value = id.replace(/\\(.)/g, '$1')
@@ -240,8 +258,9 @@ export function selectorProblems(
   }
   for (const [part, name = ''] of withoutAttributes.matchAll(/\.((?:[\w-]|\\.|[^\x00-\x7F])+)/g)) {
     const value = name.replace(/\\(.)/g, '$1')
-    if (isPassingClass(value, profile)) problems.push({ part, problem: 'describes a passing state' })
-    else if (GENERATED_CLASS.some(pattern => pattern.test(value))) {
+    if (isPassingClass(value, profile)) {
+      if (!isStateMeant) problems.push({ part, problem: 'describes a passing state' })
+    } else if (GENERATED_CLASS.some(pattern => pattern.test(value))) {
       problems.push({ part, problem: 'is generated and changes with each release' })
     }
   }

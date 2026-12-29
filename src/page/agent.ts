@@ -19,7 +19,7 @@ import { allDrawn, standsAlone, wordsNear, wordsOf } from './layout.js'
 import { lookUp, screenTokenOf } from './lookup.js'
 import { inOneGo } from './memo.js'
 import { hidePointer, showFrames, showPointer, type PointerPlace } from './pointer.js'
-import { isDoubtfulRow, isFormRow, isInnerRow, isOpenedForm, rowOf } from './records.js'
+import { isDoubtfulRow, isFormRow, isInnerRow, isOpenedForm, isRowLike, rowOf } from './records.js'
 import { isPassingFrame, propose, selectorProblems } from './selectors.js'
 import {
   ancestors,
@@ -87,6 +87,12 @@ export interface PageAgent {
   idOf(element: Element): number
   state(id: number): ElementState
   hit(id: number): HitTest
+  /** Whether a window of the application lies in front of it, so that nobody can use it now. */
+  isBehindWindow(id: number): boolean
+  /** What gives the chosen record of the window in front back to the form behind it. */
+  returnArrow(): number | null
+  /** What the window in front says, if it holds nothing but words and buttons. For the person only. */
+  message(): string
   propose(id: number): SelectorProposal[]
   problems(selector: string): SelectorProblem[]
   hostPath(id: number): string[]
@@ -135,6 +141,8 @@ type Host = typeof globalThis & { [KEY]?: PageAgent }
 
 /** Often drawn as a box in a box, where both carry the name and take the press. */
 const PRESSED_AS_ONE: ReadonlySet<string> = new Set(['button', 'link', 'menu-item', 'tab'])
+/** The title of a window, and the code of its session. */
+const NOT_SAID = '.WindowTitle, [id*="-status-td-"]'
 const NATIVE: ReadonlySet<string> = new Set(['a', 'button', 'input', 'summary'])
 
 function createAgent(): PageAgent {
@@ -275,6 +283,22 @@ function createAgent(): PageAgent {
   /** Of the two, the one that is known by a code or is a control by nature is the better one to name. */
   const weightOf = ({ code, tag }: ElementInfo): number => (code ? 2 : 0) + (NATIVE.has(tag) ? 1 : 0)
 
+  /** The window in front of the others, if there are several. LN keeps every session in a window of its own. */
+  const windowInFront = (): Element | null => {
+    const { overlays } = profile()
+    const depthOf = (found: Element): number => Number.parseInt(getComputedStyle(found).zIndex, 10) || 0
+    const windows = [...rootsOf(document)]
+      .flatMap(root => safeQuery(root, [...overlays, '.WindowBase'].join(', ')))
+      .filter(found => !isOurs(found) && isRendered(found) && found.getClientRects().length > 0)
+    if (windows.length < 2 && !windows.some(found => overlays.some(overlay => found.matches(overlay))))
+      return null
+    // Of two that are equally high, the one opened last stands last in the page.
+    return windows.reduce<Element | null>(
+      (front, next) => (front && depthOf(front) > depthOf(next) ? front : next),
+      null,
+    )
+  }
+
   return {
     arm(id, expected) {
       listen()
@@ -408,6 +432,39 @@ function createAgent(): PageAgent {
       }
       result.point ??= onOther
       return result
+    },
+
+    isBehindWindow(id) {
+      const element = elementOf(id)
+      const inFront = element && windowInFront()
+      if (!inFront || contains(inFront, element)) return false
+      const { x, y, width, height } = element.getBoundingClientRect()
+      // Some windows cover only a part of the page and lay a pane of glass over the rest.
+      return [0.15, 0.5, 0.85].every(share => {
+        const found = deepestAt(x + width * share, y + height / 2)
+        return found !== null && !contains(element, found) && !contains(found, element)
+      })
+    },
+
+    returnArrow() {
+      const { returnsChoice } = profile()
+      const inFront = returnsChoice && windowInFront()
+      const [arrow] = inFront ? safeQuery(inFront, returnsChoice).filter(isRendered) : []
+      return arrow ? idOf(arrow) : null
+    },
+
+    message() {
+      const current = profile()
+      const inFront = windowInFront()
+      if (
+        !inFront ||
+        [...inFront.querySelectorAll('*')].some(part => isField(part) || isRowLike(part, current))
+      )
+        return ''
+      return visibleText(inFront, {
+        limit: 300,
+        skip: part => part.matches(NOT_SAID) || kindOf(part, current) === 'button',
+      })
     },
 
     propose(id) {

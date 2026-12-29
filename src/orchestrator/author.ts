@@ -280,9 +280,9 @@ export class Author {
     })
   }
 
-  private openFirst(step: PlanStep, { open, reason }: WayThere): void {
+  private openFirst(step: PlanStep, { open, reason, words }: WayThere): void {
     this.openedInARow++
-    const { label, kind, sectionForAi, menuPath } = open.info
+    const { kind, label, sectionForAi, menuPath } = open.info
     this.addBefore(
       step,
       {
@@ -299,6 +299,7 @@ export class Author {
         proposedData: null,
         name: clip(`Open ${label}`, MAX_STEP_NAME),
         text: `Open ${clip(label, 200)}.`,
+        ...words,
         optional: false,
         final: false,
       },

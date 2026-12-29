@@ -168,6 +168,7 @@ export class AppDriver extends AppScreen {
     await inAll(each => (each === frame ? Promise.resolve() : this.frames.call(each, 'arm', null, null)))
     await this.frames.call(frame, 'arm', info.id, expected)
     const results = new Map<Frame, PressResult>()
+    this.actedAt = Date.now()
     try {
       await this.live.control.acting(action, sends)
     } finally {
@@ -304,6 +305,7 @@ export class AppDriver extends AppScreen {
     }
     const handle = (await this.frames.handle(frame, info.id))!
     let field = target
+    const { dataEntry, filtersOnEnter } = await this.profileOf(frame)
     const native = info.type === 'date' || info.type === 'time' || info.type === 'month'
     if (native) {
       await this.live.control.acting(() => handle.fill(value, { timeout: this.timing.action }))
@@ -333,11 +335,10 @@ export class AppDriver extends AppScreen {
         await this.page.keyboard.press('ControlOrMeta+A')
         await this.page.keyboard.press('Delete')
       }, KEYS)
-      const { dataEntry } = await this.profileOf(frame)
       // Typed key by key, a line break is the Enter key, which submits some forms.
       const isOneLine = !/[\r\n]/.test(value)
+      const { keyboard } = this.page
       await control.acting(async () => {
-        const { keyboard } = this.page
         if (dataEntry !== 'type' || !isOneLine) return keyboard.insertText(value)
         let typed = ''
         for (const letter of value) {
@@ -351,7 +352,14 @@ export class AppDriver extends AppScreen {
           await sleep(TRAVEL[speed()].key, this.signal)
         }
       }, KEYS)
+      if (filtersOnEnter && info.kind === 'filter') {
+        await assertCursor(value)
+        field = await this.exactly(field)
+        await this.press(field, () => keyboard.press('Enter'), KEYS)
+        return field
+      }
     }
+    this.actedAt = Date.now()
     await this.live.control.acting(() => this.page.keyboard.press('Tab'), KEYS)
     return field
   }

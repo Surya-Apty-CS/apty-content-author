@@ -23,11 +23,14 @@ export const generic: AppProfile = {
   volatileValues: [],
   steadyValues: [],
   stateClasses: [],
+  statesMeant: [],
+  placeValues: [],
   selectorRules: [],
   kindRules: [],
   codes: [],
   finalCodes: [],
   doubtfulLabels: [],
+  disabledWhen: [],
   requiredMarkers: ['[aria-required="true"]', '.required', '.is-required'],
   busy: [
     '[aria-busy="true"]',
@@ -38,12 +41,14 @@ export const generic: AppProfile = {
     '.MuiCircularProgress-indeterminate',
   ],
   overlays: ['[role="dialog"]', '[role="alertdialog"]', 'dialog[open]', '[aria-modal="true"]'],
+  returnsChoice: null,
   headings: ['h1', '[role="heading"][aria-level="1"]', 'h2'],
   screenToken: null,
   menu: null,
   keepsHiddenCopies: false,
   recordRows: [],
   dataEntry: 'fill',
+  filtersOnEnter: false,
 }
 
 export const profile = (changes: Partial<AppProfile> & Pick<AppProfile, 'id' | 'name'>): AppProfile => ({

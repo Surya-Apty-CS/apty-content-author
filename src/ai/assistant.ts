@@ -197,6 +197,7 @@ Rules:
 - A magnifying glass, zoom or lookup button beside a field is a click on a "button" whose "label" is the name of the field.
 - Choosing a record in a list that opened is a click on a "cell". Its "label" names the list or its column. Its "sampleData" is the record the procedure names, or else null.
 - Moving on with the Tab key is not a step. Neither is a line that names no control, such as "enter any other information" or "review the data": put it into the "text" of the step it belongs to.
+- When a record is chosen in a list, and the procedure gives both its code and its name, "sampleData" is the name alone, because codes differ from one system to the next. When a value is typed into a field, it is the code.
 - "section" is the panel, group or list the control is in, only if the procedure says so.
 - "final" is true for anything that saves, submits, posts, approves, sends, prints or deletes, and for anything else that carries out a business act, such as transferring, reconciling, converting, writing off, putting away or closing a period.
 - "optional" is true only if the procedure says the user may skip the step, or needs it only in some cases, as in "If there are more contacts, ...".

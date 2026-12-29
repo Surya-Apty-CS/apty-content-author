@@ -113,3 +113,51 @@ it.concurrent(
   },
   120_000,
 )
+
+it.concurrent(
+  'plays again when Apty missed a press, and does not blame the step after it',
+  async () => {
+    const bench = await openBench(apps, '/portal-words', undefined, { missesPress: 1 })
+    try {
+      const { problem, records } = await bench.run({
+        workflowName: 'Missed press',
+        questions: [],
+        steps: [
+          step({ id: 's1', label: 'Common' }),
+          step({ id: 's2', label: 'Master Data', menuPath: ['Common'] }),
+        ],
+      })
+      expect({ problem, questions: bench.questions }).toEqual({ problem: null, questions: [] })
+      expect(bench.told.join(' ')).toContain('Apty did not notice that')
+      const repairs = records.flatMap(record => record.repairs)
+      expect(repairs).not.toContain('Its selector was replaced after the preview.')
+      expect(records.map(({ outcome }) => outcome)).not.toContain('NEEDS YOU')
+    } finally {
+      await bench.close()
+    }
+  },
+  120_000,
+)
+
+it.concurrent(
+  'does not call a step ready that Apty never leaves',
+  async () => {
+    const answers = () => 'leave'
+    const bench = await openBench(apps, '/portal-words', answers, { missesPress: 1, missesAlways: true })
+    try {
+      const { records } = await bench.run({
+        workflowName: 'Never left',
+        questions: [],
+        steps: [
+          step({ id: 's1', label: 'Common' }),
+          step({ id: 's2', label: 'Master Data', menuPath: ['Common'] }),
+        ],
+      })
+      expect(bench.questions.map(({ title }) => title)).toEqual(['The preview did not get through'])
+      expect(records.map(({ outcome }) => outcome)).toEqual(['NEEDS YOU', 'NEEDS YOU'])
+    } finally {
+      await bench.close()
+    }
+  },
+  120_000,
+)

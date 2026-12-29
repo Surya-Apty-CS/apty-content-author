@@ -1,4 +1,4 @@
-import type { Dialog, Download, Frame, Page } from 'playwright'
+import type { Dialog, Download, Frame, Page, Request } from 'playwright'
 import { inTime } from '../browser/answers.js'
 import { RunControl } from '../core/control.js'
 import type { LiveEvent, Speed } from '../core/live.js'
@@ -57,6 +57,10 @@ export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_0
 const STILL = 5_000
 /** After this long, a person wants to know what the tool waits for. */
 const WORTH_TELLING = 4_000
+/** What the application asks its server for within this time of an action is because of it. */
+const BECAUSE_OF_IT = 1_000
+/** A question to the server that is open for longer may be one that waits for news all day. */
+const LONGEST_ANSWER = 5_000
 const NO_ANSWER = 'A part of the page does not answer.'
 /** How long a page and its lists may be scrolled through for one thing. */
 const SCROLLING = 40_000
@@ -81,6 +85,10 @@ export class AppScreen {
   /** Goes up whenever a frame says it changed. An answer made for an older number has to be checked again. */
   private changes = 0
   private wake: Array<() => void> = []
+  /** Asked for by the application right after an action, with the time it was asked. */
+  private readonly loading = new Map<Request, number>()
+  private loadedAt = -Infinity
+  protected actedAt = -Infinity
 
   constructor(
     readonly page: Page,
@@ -149,6 +157,16 @@ export class AppScreen {
     this.page.on('close', () =>
       this.surprises.push({ kind: 'closed', detail: 'The application tab was closed.' }),
     )
+    this.page.on('request', request => {
+      const now = Date.now()
+      if (['xhr', 'fetch'].includes(request.resourceType()) && now - this.actedAt < BECAUSE_OF_IT)
+        this.loading.set(request, now)
+    })
+    const onAnswer = (request: Request): void => {
+      if (this.loading.delete(request)) this.loadedAt = Date.now()
+    }
+    this.page.on('requestfinished', onAnswer)
+    this.page.on('requestfailed', onAnswer)
     await this.frames.install()
   }
 
@@ -184,6 +202,14 @@ export class AppScreen {
   async goto(url: string): Promise<void> {
     await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: this.timing.settle })
     await this.settle()
+  }
+
+  /** For how long the application has waited for no answer to what was last done. */
+  private answeredFor(): number {
+    const now = Date.now()
+    for (const [request, since] of this.loading)
+      if (now - since > LONGEST_ANSWER) this.loading.delete(request)
+    return this.loading.size > 0 ? 0 : now - this.loadedAt
   }
 
   /** Asks every shown frame at once. Those that are replaced meanwhile are left out. */
@@ -247,7 +273,9 @@ export class AppScreen {
       const isLoading = pulses.includes(null)
       const seen = pulses.filter(pulse => pulse !== null && pulse !== undefined)
       busy = seen.some(pulse => pulse.busy)
-      const missing = this.timing.quiet - Math.min(...seen.map(({ quietFor }) => quietFor))
+      // A form can be filled in from the server without a change that shows in the page's structure.
+      const missing =
+        this.timing.quiet - Math.min(this.answeredFor(), ...seen.map(({ quietFor }) => quietFor))
       if (!busy && !isLoading && (missing <= 0 || Date.now() > noisyAfter))
         return { ready: true, busy: false }
       waiting.why = busy ? 'It shows a loading sign.' : isLoading ? NO_ANSWER : 'The page keeps changing.'
@@ -362,6 +390,27 @@ export class AppScreen {
     if (target.frame.isDetached()) return null
     const info = await this.frames.call(target.frame, 'describe', target.info.id)
     return info ? { frame: target.frame, info } : null
+  }
+
+  /** Those that no window of the application lies in front of. */
+  async inFront(targets: readonly Target[]): Promise<Target[]> {
+    const behind = await Promise.all(
+      targets.map(({ frame, info }) => info.inViewport && this.frames.call(frame, 'isBehindWindow', info.id)),
+    )
+    return targets.filter((_, index) => !behind[index])
+  }
+
+  /** What gives a record that was chosen in a window back to the form behind it, when `target` waits there. */
+  async returnArrow({ frame }: Target): Promise<Target | null> {
+    const id = await this.frames.call(frame, 'returnArrow')
+    const info = id === null ? null : await this.frames.call(frame, 'describe', id)
+    return info && { frame, info }
+  }
+
+  /** What the application itself says in a message in front of the screen. It can name a record, so only the person gets it. */
+  async message(): Promise<string> {
+    const shown = await this.inShown(frame => this.frames.call(frame, 'message'))
+    return shown.map(({ answer }) => answer).find(Boolean) ?? ''
   }
 
   proposals(target: Target) {

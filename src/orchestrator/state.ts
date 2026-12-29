@@ -17,6 +17,7 @@ import { poll } from '../core/wait.js'
 import { isKnownByPicture, isPlainSave } from '../policy/consequence.js'
 import { hostAllowed, hostOf, judge, type Verdict } from '../policy/gate.js'
 import { getProfile } from '../profiles/index.js'
+import { saying } from './finder.js'
 import { askAboutHost, askAboutHosts, type HostDeps } from './hosts.js'
 import { RunRecords, type RunContext, type Work } from './records.js'
 
@@ -318,10 +319,11 @@ export class RunState extends RunRecords {
           continue
         }
         const advice = error instanceof AuthoringError ? error.advice : undefined
+        const message = saying(await this.context.app.message())
         const answer = await this.ask({
           stepId,
           title: what,
-          detail: [firstLine(error), advice].filter(Boolean).join(' '),
+          detail: [firstLine(error), advice, message].filter(Boolean).join(' '),
           options: [
             { id: 'retry', label: 'Try again' },
             ...(byHand ? [{ id: 'done', label: 'I did it by hand' }] : []),

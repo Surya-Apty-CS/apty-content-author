@@ -103,8 +103,13 @@ it.concurrent(
               // The person fills in the very field the tool was about to fill in.
               control.pause()
               void (async () => {
-                await page().click('[name="office-name"]')
-                await page().keyboard.type('Example Office')
+                const field = page().locator('[name="office-name"]')
+                // Studio can still be picking and swallow it. Whoever sees an empty field types again.
+                while ((await field.inputValue()) !== 'Example Office') {
+                  await field.click()
+                  await page().keyboard.press('ControlOrMeta+A')
+                  await page().keyboard.type('Example Office')
+                }
                 setTimeout(() => control.resume(), 300)
               })()
             } else if (taken === 1 && said(event, 'Playing step 3')) {

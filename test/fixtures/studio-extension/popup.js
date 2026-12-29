@@ -638,7 +638,10 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     draw()
   }
   if (message.type === 'advance' && preview && message.order === preview.index + 1) {
-    preview.index++
+    // Apty can still be busy with the step before, and then shows the same step once more.
+    const isMissed = config.missesPress === message.order && (config.missesAlways || !lost.has('press'))
+    if (isMissed) lost.add('press')
+    else preview.index++
     toHost({ type: 'hide' })
     showStep()
   }

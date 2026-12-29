@@ -362,6 +362,15 @@ it.each([
     CUSTOMERS('<table><tr><td>Jane Example</td><td><input></td></tr></table>'),
   ],
   [
+    'words after a tick box in a list without a table',
+    '<ul><li><input type="checkbox"><span>Jane Example</span></li><li><input type="checkbox">John Example</li></ul>',
+  ],
+  [
+    'words before a field in a layout table inside a list with plain cells for headings',
+    `<table><tr><td>Customer</td><td>Limit</td></tr>
+      <tr><td>Jane Example</td><td><table><tr><td><input></td></tr></table></td></tr></table>`,
+  ],
+  [
     'a button in a list inside the record',
     CUSTOMERS(
       `Jane Example<table><tr><th>Order</th><th>Act</th></tr><tr><td>1</td><td>${EDIT}</td></tr></table>`,
