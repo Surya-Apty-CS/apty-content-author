@@ -69,3 +69,23 @@ it('builds a whole LN workflow, repairs poor selectors, previews it, and never s
   expect(saves.every(count => count === 0)).toBe(true)
   expect(JSON.stringify(result.ledger.entries())).not.toContain('Example Bikes')
 }, 180_000)
+
+it('hides the balloon that Studio draws over the next control, inside of a frame, too', async () => {
+  const covered = await openBench(apps, '/portal')
+  try {
+    const result = await covered.run({
+      workflowName: 'Under the balloon',
+      questions: [],
+      steps: [
+        step({ id: 's1', label: 'Common' }),
+        step({ id: 's2', label: 'Master Data', menuPath: ['Common'] }),
+      ],
+    })
+    expect({ problem: result.problem, questions: covered.questions }).toEqual({
+      problem: null,
+      questions: [],
+    })
+  } finally {
+    await covered.close()
+  }
+}, 120_000)

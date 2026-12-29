@@ -24,7 +24,7 @@ const FINAL_WORDS = [
  * application and draws a list again in another, so a person says which it is.
  */
 const DOUBTFUL_WORDS = [
-  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create refund reverse',
+  'ok okay yes apply accept agree update insert commit execute run process complete finish done generate import upload transfer create refund reverse convert reconcile activate deactivate rebuild',
   'ja anwenden ubernehmen annehmen aktualisieren ausfuhren abschliessen fertigstellen anlegen erstellen',
   'oui appliquer accepter actualiser executer terminer creer',
   'si aplicar aceptar actualizar ejecutar finalizar crear',
@@ -79,6 +79,10 @@ const FINAL_PHRASES = [
   'mark as paid',
   'post all',
   'run payroll',
+  'write off',
+  'put away',
+  'close period',
+  'close year',
 ]
 /** These phrases only open or tidy something. What is left of a label without them still counts. */
 const HARMLESS =
@@ -156,7 +160,7 @@ function consequenceOfReading(info: Pressable, profile: AppProfile): Consequence
   const isNameless =
     ['button', 'link'].includes(info.kind) && (!normalise(info.label) || BORROWED.has(info.labelSource))
   if (isNameless && !code) return 'unclear'
-  const said = saidBy(info)
+  const said = saidBy(info, profile)
   // A code that is not known, but says "save", "apply" or something in several words, such as "order.check_in", is no
   // better than none. It never makes anything harmless.
   const isTelling =
@@ -165,14 +169,17 @@ function consequenceOfReading(info: Pressable, profile: AppProfile): Consequence
 }
 
 /** What the label alone says. */
-function saidBy(info: Pressable): Consequence {
+function saidBy(info: Pressable, { doubtfulLabels }: AppProfile): Consequence {
   const label = normalise(info.label)
   const rest = label.replace(HARMLESS, ' ')
   const says =
     FINAL_PHRASES.some(phrase => rest.includes(phrase)) || rest.split(' ').some(word => FINAL.has(word))
   if (!says) {
     // As a whole label only: "Create new" and "Process orders" open a screen far more often than they do it.
-    const isDoubtful = DOUBTFUL.has(label) || DOUBTFUL_WORDS_CJK.includes(info.label.trim())
+    const isDoubtful =
+      DOUBTFUL.has(label) ||
+      DOUBTFUL_WORDS_CJK.includes(info.label.trim()) ||
+      doubtfulLabels.some(doubtful => normalise(doubtful) === label)
     return isDoubtful && !info.inNavigation ? 'unclear' : 'none'
   }
   if (!NAMES_A_PLACE.has(info.kind) || FINAL.has(label)) return 'final'

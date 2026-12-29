@@ -42,6 +42,18 @@ describe('choosing a control without AI', () => {
     expect(decided(planStep({ label: 'Master Data' }), items).kind).toBe('twins')
   })
 
+  it('asks when a "menu" can be a tab as well, unless the plan names the way to it', () => {
+    const entry = info({ id: 1, label: 'Contacts', kind: 'menu-item', menuPath: ['Master Data'] })
+    const tab = info({ id: 2, label: 'Contacts', kind: 'tab' })
+    const step = planStep({ label: 'Contacts', kind: 'menu-item' })
+    expect(decided(step, [entry, tab]).kind).toBe('twins')
+    expect(decided({ ...step, menuPath: ['Master Data'] }, [entry, tab])).toEqual({
+      kind: 'certain',
+      item: entry,
+    })
+    expect(decided({ ...step, kind: 'tab' }, [entry, tab])).toEqual({ kind: 'certain', item: tab })
+  })
+
   it('tells equal labels apart by section', () => {
     const items = [
       info({ id: 1, label: 'Edit', section: 'Billing' }),
@@ -87,6 +99,14 @@ describe('choosing a control without AI', () => {
         item: lookup,
       })
     }
+  })
+
+  it('takes a text field for one to select in, but only if there is no dropdown of that name', () => {
+    const step = planStep({ action: 'select', label: 'Country' })
+    const field = info({ id: 1, label: 'Country', kind: 'text' })
+    const dropdown = info({ id: 2, label: 'Country', kind: 'select' })
+    expect(decided(step, [field])).toEqual({ kind: 'certain', item: field })
+    expect(decided(step, [field, dropdown])).toEqual({ kind: 'certain', item: dropdown })
   })
 
   it('never types into a button or clicks a record nobody asked for', () => {

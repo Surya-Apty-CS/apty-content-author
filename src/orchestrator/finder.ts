@@ -2,7 +2,7 @@ import type { Assistant, Choice } from '../ai/assistant.js'
 import type { AppDriver, Marked } from '../app/driver.js'
 import type { FoundRecord, Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
-import { similarity } from '../core/text.js'
+import { normalise, similarity } from '../core/text.js'
 import { AuthoringError, StoppedError, WITHHELD, type ElementInfo } from '../core/types.js'
 import { agrees, decide, fits, MAX_CANDIDATES, rank, resembles, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
@@ -17,6 +17,8 @@ export interface Found {
 export interface WayThere {
   open: Target
   reason: string
+  /** What the step says where the control has no name of its own. */
+  words?: { label: string; name: string; text: string }
 }
 
 export interface FinderDeps {
@@ -29,6 +31,9 @@ export interface FinderDeps {
   /** Which of these the gate lets through without a question. Missing when nothing more may be opened. */
   harmless?: (targets: Target[]) => Promise<Target[]>
 }
+
+/** The words of the application itself often are the best answer to why something does not go on. */
+export const saying = (message: string): string => message && `The application says: "${message}"`
 
 export const place = ({ info }: Target): string =>
   [
@@ -149,6 +154,23 @@ async function wayTo(step: PlanStep, items: readonly Target[], deps: FinderDeps)
   return open ? { open, reason: `"${step.label}" is not on the screen and is most likely inside.` } : null
 }
 
+/** A record was chosen in a window, and what comes next is on the form behind it: the record has to be handed over. */
+async function wayBack(target: Target, { app, harmless }: FinderDeps): Promise<WayThere | null> {
+  if (!harmless || (await app.inFront([target])).length > 0) return null
+  const arrow = await app.returnArrow(target)
+  const [open] = arrow ? await harmless([arrow]) : []
+  if (!open) return null
+  return {
+    open,
+    reason: 'The next step is on the form behind the list.',
+    words: {
+      label: 'the arrow of the chosen row',
+      name: 'Take over the chosen record',
+      text: 'Click the arrow in the row you chose. This takes the record over into the form.',
+    },
+  }
+}
+
 const optionsFor = (
   listed: readonly Target[],
   suggestion: Target | null,
@@ -178,7 +200,15 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
     const ranked = rank(step, wanted, ({ info }) => info)
     let decision = decide(ranked)
     if (decision.kind === 'certain' && isPart) decision = { kind: 'unsure', items: [decision.item] }
-    if (decision.kind === 'certain') return { target: decision.item, how: 'exact label' }
+    if (decision.kind === 'twins') {
+      // LN leaves a form in the page behind the window that opened over it, with fields of the same name.
+      const free = await app.inFront(decision.items)
+      if (free.length === 1)
+        decision = isPart ? { kind: 'unsure', items: free } : { kind: 'certain', item: free[0]! }
+      else if (free.length > 1) decision = { kind: 'twins', items: free }
+    }
+    if (decision.kind === 'certain')
+      return (await wayBack(decision.item, deps)) ?? { target: decision.item, how: 'exact label' }
     if (decision.kind !== 'twins') {
       const found = await recordsNamed(step, items, app)
       const records = found.map(target => asNamed(step, target))
@@ -225,7 +255,9 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
           : listed.length > 0
             ? isPart
               ? 'No record was found that says exactly this. One says this and more.'
-              : 'Nothing carries exactly this label.'
+              : step.section && listed.some(({ info }) => normalise(info.label) === normalise(step.label))
+                ? `Nothing with this label is in a part of the screen named "${step.section}".`
+                : 'Nothing carries exactly this label.'
             : 'Nothing on this screen fits. Bring the application to the right screen, then choose "Look again".'
     const question: HumanQuestion = {
       stepId: step.id,
@@ -234,6 +266,7 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
         why,
         isCut && 'There is more to scroll through than was looked at.',
         trouble && `The AI could not help: ${trouble}`,
+        saying(await app.message()),
       ]
         .filter(Boolean)
         .join(' '),

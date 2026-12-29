@@ -123,6 +123,8 @@ const ConfigSchema = z.strictObject({
       studioSeconds: z.number().positive().default(60),
       saveSeconds: z.number().positive().default(90),
       previewSeconds: z.number().positive().default(25),
+      /** How long the preview leaves a balloon up before it goes on, as a user who reads it does. */
+      readSeconds: z.number().nonnegative().default(1),
       /** How long Studio can take no other pick in a frame within a frame, because it misses its own answer. */
       pickHoldSeconds: z.number().positive().default(10.4),
     })

@@ -97,7 +97,14 @@ const choices = (names, action) =>
   )
 
 const screens = {
-  signin: () => [button('sign-in', 'Sign in', goHome)],
+  signin: () => [
+    button('sign-in', 'Log in', async () => {
+      // The page to sign in on is a tab like any other, and it stays open.
+      await chrome.tabs.create({ url: config.url.replace('127.0.0.1', 'other.localhost') })
+      setTimeout(goHome, 1_500)
+    }),
+    el('div', { 'data-qa': 'studio-popup-common-login-logo' }, 'Apty'),
+  ],
   home: () => [
     el(
       'button',
@@ -465,6 +472,16 @@ function capture() {
   draw()
   toHost({ type: 'mode', mode: capturing, multiple: true })
 }
+/** It stays until somebody closes it, and says no more than that. */
+function showFailure() {
+  const card = el(
+    'div',
+    {},
+    el('span', { 'data-qa': 'studio-snackbar-alert-title' }, 'Failed to save Workflow'),
+    button('studio-snackbar-alert-close-button', 'x', () => card.remove()),
+  )
+  document.body.append(card)
+}
 async function saveFlow() {
   flow.steps.forEach((step, index) => {
     step.order = index + 1
@@ -474,7 +491,12 @@ async function saveFlow() {
     flow.steps.forEach(step => {
       step.advanceOn = ['CLICK_NEXT']
     })
-  const answer = await api(flow.id ? 'PUT' : 'POST', flow.id ? `/workflow/${flow.id}` : '/workflow', flow)
+  const answer = await api(
+    flow.id ? 'PUT' : 'POST',
+    flow.id ? `/workflow/${flow.id}` : '/workflow',
+    flow,
+  ).catch(() => null)
+  if (!answer) return showFailure()
   // Only now does the answer take the place of what is on the screen, whatever has changed there meanwhile.
   await new Promise(resolve => setTimeout(resolve, 150))
   flow = answer
@@ -616,7 +638,10 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     draw()
   }
   if (message.type === 'advance' && preview && message.order === preview.index + 1) {
-    preview.index++
+    // Apty can still be busy with the step before, and then shows the same step once more.
+    const isMissed = config.missesPress === message.order && (config.missesAlways || !lost.has('press'))
+    if (isMissed) lost.add('press')
+    else preview.index++
     toHost({ type: 'hide' })
     showStep()
   }

@@ -88,6 +88,17 @@
       isDeaf = true
     }, pickHold)
   }
+  /** While capturing, a step's balloon stands below its element, over whatever is there, until its eye is pressed. */
+  const drawCaptured = element => {
+    document.querySelector('apty-captured')?.remove()
+    const { left, bottom } = element.getBoundingClientRect()
+    const card = document.createElement('apty-captured')
+    card.style.cssText = `position:fixed;left:${left}px;top:${bottom}px;width:200px;height:70px;background:#fff;border:1px solid;z-index:2147483000`
+    card.attachShadow({ mode: 'open' }).innerHTML =
+      '<button aria-label="hide-workflow-step">o</button><p>Click here</p>'
+    card.shadowRoot.querySelector('button').addEventListener('click', () => card.remove())
+    document.documentElement.append(card)
+  }
   const pick = async event => {
     const start = event.composedPath()[0]
     const element =
@@ -108,6 +119,7 @@
         screenToken: token(element),
       },
     })
+    drawCaptured(element)
   }
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     addEventListener(

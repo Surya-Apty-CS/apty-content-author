@@ -80,6 +80,7 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       })
       return
     }
+    if (url.pathname === '/never-answers') return
     const { port } = server.address() as AddressInfo
     const session = `k7x${Math.random().toString(36).slice(2)}`
     const word = Array.from({ length: 9 }, () => 'bdfgklmnprst'[Math.floor(Math.random() * 12)]).join('')
@@ -107,6 +108,10 @@ export async function startFixtureApps(): Promise<FixtureApps> {
         () => `<!doctype html><title>LN shell</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:98%}</style>
         <iframe name="servlet" src="/ln?${url.searchParams}"></iframe>`,
       '/ln': () => file('ln.html'),
+      '/workbench': () => file('workbench.html'),
+      '/workbench-portal':
+        () => `<!doctype html><title>Infor OS Portal</title><style>body{margin:0}iframe{border:0;width:100%;height:620px}</style>
+        <portal-root></portal-root><iframe name="ln_${session}" title="LN" src="http://localhost:${port}/workbench"></iframe>`,
       '/athena': () =>
         `<!doctype html><title>athenaOne</title><frameset rows="60,*"><frame name="GlobalNav" src="/athena-nav"><frame name="GlobalWrapper" src="/athena-wrapper"></frameset>`,
       '/athena-nav': () =>
@@ -169,6 +174,12 @@ export async function startFixtureApps(): Promise<FixtureApps> {
           style="display: inline-block; width: 20px; height: 20px; cursor: pointer; background: silver"></a></div>`
         return `<!doctype html><title>Items</title><h1>Items</h1>${field('Item')}${field('Site')}<button name="close">Close</button>`
       },
+      // What belongs to a chosen group comes from the server, and nothing shows that it is under way.
+      '/follows':
+        () => `<!doctype html><title>Partner</title><h1>Partner</h1><label>Group <input id="group"></label>
+        <label>City <input id="city"></label><script>
+          group.onchange = async () => { await fetch('/office?wait=1200'); city.value = 'Springfield' }
+        </script>`,
       '/covered': () => file('covered.html'),
       // The button's ID is another one after the second visit, as after a release.
       '/changing': () =>

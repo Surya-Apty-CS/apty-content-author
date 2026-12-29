@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import type { Assistant } from '../../src/ai/assistant.js'
 import type { Plan } from '../../src/core/plan.js'
 import { readStoredWorkflow } from '../../src/studio/stored.js'
@@ -433,6 +433,32 @@ it.concurrent(
       expect(statusOf(result.records[1]!, 'next-screen')).toBe('pass')
       expect(draftOf('Long way back').steps[1]!.selection!.selector).toContain('close-form')
     }),
+  TIMEOUT,
+)
+
+it.concurrent(
+  'does not take the tab in which a person signs in to Studio for the application',
+  () =>
+    withBench(
+      openBench(apps, '/office', () => 'stop', { signedOut: true, accounts: [['Test application']] }),
+      async bench => {
+        const run = bench.run({
+          workflowName: 'After signing in',
+          questions: [],
+          steps: [step({ id: 's1', label: 'New' })],
+        })
+        const asked = () => bench.told.filter(said => said.startsWith('Sign in'))
+        await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 20_000 })
+        const studio = bench.session.context.pages().find(page => page.url().startsWith('chrome-extension:'))
+        await studio!.getByRole('button', { name: 'Log in' }).click()
+        const result = await run
+        expect({ problem: result.problem, questions: bench.questions }).toEqual({
+          problem: null,
+          questions: [],
+        })
+        expect(asked()).toHaveLength(1)
+      },
+    ),
   TIMEOUT,
 )
 

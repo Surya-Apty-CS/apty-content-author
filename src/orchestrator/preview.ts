@@ -6,7 +6,7 @@ import { isDrawn, type PlanStep } from '../core/plan.js'
 import { MAIN_SIDES, type Settings } from '../core/settings.js'
 import { squash } from '../core/text.js'
 import { AuthoringError, StoppedError, type CheckResult } from '../core/types.js'
-import { poll } from '../core/wait.js'
+import { poll, sleep } from '../core/wait.js'
 import type { PreviewSign } from '../studio/playback.js'
 import { applyCorrections, retarget } from './apply.js'
 import { commit, keepEntryRules } from './commit.js'
@@ -53,7 +53,11 @@ interface Before {
 
 /** Nothing is wrong with the draft: a window came forward, or a person had the application. */
 class Interrupted extends Error {
-  constructor(readonly why: string) {
+  constructor(
+    readonly why: string,
+    /** Whether a person would have to press a final button again for another play. */
+    readonly needsPerson = false,
+  ) {
     super(why)
     this.name = 'Interrupted'
   }
@@ -223,6 +227,13 @@ class Preview {
         this.passOver(at + 1, steps.length, passed)
         return null
       }
+      if (!arrival && at >= 0 && (await this.isStillAt(steps[at]!))) {
+        const { id, name } = steps[at]!
+        const why = `Apty did not notice that "${name}" was done.`
+        this.run.check(id, [result('fail', why)])
+        this.skipFrom(at + 1)
+        throw new Interrupted(why, this.isCaptureOnly(id))
+      }
       const index = arrival ? arrival.index : expected
       if (index === undefined) break
       const step = steps[index]!
@@ -247,6 +258,7 @@ class Preview {
       }
       const isSeen = await this.judgeBalloon(index, sign, target)
       this.run.move(step.id, 'previewed')
+      this.repairs.cameUp(step.id)
       // Nobody can press a "Next" that is covered, so what can be done about it comes first.
       if (!isSeen && NEXT.has(this.run.record(step.id).trigger ?? '') && this.repairs.canShow(step.id)) {
         this.isCut = true
@@ -269,6 +281,8 @@ class Preview {
       ways = waysAfter(steps, index)
       before.clear()
       await this.remember(ways, before)
+      // Apty notes for a moment longer that the step is shown, and loses a press that comes before that.
+      await sleep(this.run.context.config.timing.readSeconds * 1000, signal)
       // Afterwards it could not be told apart any more: the last step ends the preview as well.
       await this.run.control.hold()
       await this.assertPlaying(index)
@@ -304,6 +318,12 @@ class Preview {
       const id = typeof to === 'number' ? this.run.captured[to] : undefined
       if (id) before.set(id, { hit: await this.hitOf(id), screen })
     }
+  }
+
+  /** Whether the balloon of a step that was carried out is still up. Then nothing is wrong with the step after it. */
+  private async isStillAt(step: PlanStep): Promise<boolean> {
+    const sign = await this.run.context.studio.previewSign()
+    return sign?.kind === 'balloon' && squash(sign.stepName) === squash(step.name)
   }
 
   /** Whether a step that Studio calls missing is there all the same, in a frame, and is worth another start. */
@@ -545,6 +565,10 @@ class Repairs {
     return count < LATE_STARTS
   }
 
+  cameUp(stepId: string): void {
+    this.starts.delete(stepId)
+  }
+
   /** Returns whether playing again can have another result. */
   async attempt(trouble: Trouble): Promise<boolean> {
     const { run } = this
@@ -683,7 +707,8 @@ export async function previewAll(run: RunState): Promise<'done' | 'corrected'> {
         problem =
           error instanceof Interrupted ? error.why : 'You had the application while the preview was playing.'
         if (await isCorrected()) return 'corrected'
-        if (interruptions++ < REPLAYS) {
+        const needsPerson = error instanceof Interrupted && error.needsPerson
+        if (!needsPerson && interruptions++ < REPLAYS) {
           human.tell(`${problem} It is played again from the start.`)
           continue
         }

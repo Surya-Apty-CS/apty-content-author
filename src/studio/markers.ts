@@ -117,8 +117,10 @@ export const MARKERS = {
     settingsPanel: form('settings-panel'),
   },
   common: {
+    login: popup('common-login-logo'),
     discard: popup('common-discard-dialog'),
     discardNo: popup('common-discard-dialog-cancel-btn'),
+    snackbarTitle: 'studio-snackbar-alert-title',
     snackbarClose: 'studio-snackbar-alert-close-button',
     signInAgain: 'studio-session-ended-sign-in-button',
     deleteYes: 'studio-delete-confirmation-modal-confirm-button',
@@ -161,6 +163,7 @@ export const BRANCH_LISTS = { outcome: 'branch-outcome-', workflow: 'branch-work
 export const dropdown = (name: string, part: string): string =>
   `[data-qa^="${popup(`common-${name}`)}"][data-qa*="-single-select-menu-${part}"]`
 export const HIDE_BALLOON = 'hide-workflow-step'
+export const SAVE_FAILED = /^Failed to save/
 export const STEP_TEXT = '[id^="wrapper-workflow-step-studio-popup-rte-"]'
 export const MESSAGE_TEXT = '[id^="wrapper-floating-step-rte-"]'
 export const PREVIEW_KEYS = ['apty_studio_workflow_preview_run', 'apty_studio_workflow_preview_bundle']

@@ -98,7 +98,9 @@ export async function connect<Driver extends StudioDriver>(
     control,
   )
   if (!(await poll(() => studio.isSignedIn(), { timeout: 5_000, signal }))) {
-    human.tell('Sign in to Studio in its window. The run goes on by itself.')
+    human.tell(
+      'Sign in to Studio: press "Log in" in its window, and sign in in the tab that opens. The run goes on by itself.',
+    )
   }
   await studio.waitForSignIn()
   const application = await studio.chooseApplication(config.studio.application, (listed, until) =>

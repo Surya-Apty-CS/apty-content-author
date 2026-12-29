@@ -1,6 +1,6 @@
 import { chromium, type Browser } from 'playwright'
 import { AppDriver } from '../../src/app/driver.js'
-import { DEFAULT_TIMING, type Target } from '../../src/app/screen.js'
+import { DEFAULT_TIMING, type LiveOptions, type Target } from '../../src/app/screen.js'
 
 export const launch = (): Promise<Browser> => chromium.launch()
 
@@ -9,6 +9,7 @@ export async function open(
   url: string,
   samples: string[] = [],
   profileId: string | null = null,
+  live: Partial<LiveOptions> = {},
 ) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 700 } })
   const page = await context.newPage()
@@ -17,6 +18,7 @@ export async function open(
     { profileId, overrides: {}, samples },
     { ...DEFAULT_TIMING, settle: 10_000 },
     new AbortController().signal,
+    live,
   )
   await app.start()
   await app.goto(url)

@@ -28,6 +28,7 @@ function runWith(now: Partial<ElementInfo>, url = 'https://app.test/', answer = 
     pointedAt: async (target: Target) => ({ ...target, info: info(now) }),
     mark: async () => [],
     clearPointer: async () => undefined,
+    message: async () => '',
     perform,
     frames: {
       call: async (_: unknown, name: string) => (name === 'describe' ? info(now) : { profileId: 'generic' }),
@@ -172,7 +173,11 @@ describe('what fails', () => {
     const questions: HumanQuestion[] = []
     const written: LedgerEvent[] = []
     const run = new RunState({
-      app: { settle: async () => ({ ready: true, busy: false }), page: { isClosed: () => false } },
+      app: {
+        message: async () => '',
+        settle: async () => ({ ready: true, busy: false }),
+        page: { isClosed: () => false },
+      },
       ledger: { plan: { steps: [planStep()] }, write: (event: LedgerEvent) => written.push(event) },
       listener: { step: () => undefined, phase: () => undefined },
       human: {

@@ -8,7 +8,8 @@ const FITS: Record<ActionKind, ReadonlySet<ElementKind> | null> = {
   type: new Set(FIELDS),
   date: new Set(['date', 'text', 'filter']),
   lookup: new Set(['lookup', 'text', 'combobox']),
-  select: new Set(['select', 'combobox', 'lookup']),
+  // Procedures also say "select" about a field with a lookup button beside it.
+  select: new Set(['select', 'combobox', 'lookup', 'text']),
   check: new Set(['checkbox', 'radio']),
   uncheck: new Set(['checkbox']),
   'press-enter': new Set([...FIELDS, 'button', 'link']),
@@ -97,7 +98,10 @@ export function rank<T>(
       if (place < 0.6) exact = isHeld = false
     }
     // One record is as good as another: whether it is a row or a cell says nothing.
-    if (step.kind && step.kind !== info.kind && !info.isRecordData) score -= 0.1
+    // Many call tabs a menu as well, so that word alone does not choose between the two.
+    const isOfKind = step.kind === info.kind || (step.kind === 'menu-item' && info.kind === 'tab')
+    if (step.kind && !isOfKind && !info.isRecordData) score -= 0.1
+    if (step.action === 'select' && info.kind === 'text') score -= 0.1
     if (!info.enabled) score -= 0.02
     ranked.push({ item, info, score, exact, isHeld })
   }

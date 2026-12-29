@@ -102,7 +102,8 @@ resumed keeps them.
 
 Labels decide first. One control with exactly the asked label, in the asked place, is used. A lookup button is known by
 the label of the field it stands beside, because its own name is missing or the same everywhere. Two equal ones are a
-question for you. When no label fits, the AI picks from the list of controls on the screen, and its pick is used without
+question for you. A field
+whose name is only text in the next cell of a table is known by that text, a filter by its column's heading. When no label fits, the AI picks from the list of controls on the screen, and its pick is used without
 asking only if the labels support it too. What the application shows is passed to the AI as data, without the contents
 of fields or records.
 
@@ -157,6 +158,10 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 | Menus that only exist while open or hovered                     | Captured while they are held open                                                                                                                                                                       |
 | Long lists that draw only visible rows                          | Scrolled until the row is there, for 40 seconds at most. A control is looked for as long as new ones appear, and 8 seconds after the last new one. A question says when there is more to scroll through |
 | Buttons without a name that look different under the pointer    | A person is asked about the button as it looks then, with a frame around it. One that changes while it is pressed is left to the person                                                                 |
+| A record chosen in a lookup window of LN                        | Its arrow gives the record back to the form. The procedure rarely says so, so a step for it is added when the next step is on the form                                                                  |
+| Windows on top of each other, with fields of one name           | The field that can be used now is taken, not the one behind the window                                                                                                                                  |
+| A form that is filled in by the server after a field is left    | Waited for, 5 seconds at most for each request                                                                                                                                                          |
+| A message of the application that is in the way                 | Its text is in the question to you. It can name a record, so the AI and the run's log don't get it                                                                                                      |
 | A record that says more than its name in the text               | Used only after a question, and only when no record in the list says exactly that                                                                                                                       |
 | An application that is slow                                     | Waited for up to `timing.findSeconds`, and not given up while it shows that it is loading                                                                                                               |
 | Hidden copies of a screen                                       | Told apart from the visible one                                                                                                                                                                         |
@@ -169,6 +174,7 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 | Screens that are only drawn, with no elements                   | **NEEDS YOU**: there is nothing a selector could name                                                                                                                                                   |
 | A frame that a portal names anew on each visit                  | Named by what lasts, on Studio's own screen, for every step in it                                                                                                                                       |
 | A step in a frame that Studio's preview calls missing too soon  | The preview is started again, and nothing in the step is changed                                                                                                                                        |
+| Apty missing a press in the preview                             | Each balloon is left up for a second first, as a reader would (`timing.readSeconds`). If a press is missed all the same, the preview is played again and no step is changed                             |
 | Studio dropping the first pick, or a session that ends          | Tried again, or you are asked to sign in                                                                                                                                                                |
 | Studio taking no other pick for a while in some nested frames   | The tool waits, and saves and checks in that time (`timing.pickHoldSeconds`)                                                                                                                            |
 
@@ -176,7 +182,7 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 
 - Final actions are recognised by label in many languages and by command code, and not pressed. The label is read again
   right before every action, also when resuming and in the preview.
-- Where a label leaves it open, you are asked: buttons without a name, doubtful menu entries, buttons that only say OK, Yes,
+- Where a label leaves it open, you are asked: buttons without a name, doubtful menu entries, in LN also buttons such as Continue, Select or Print, buttons that only say OK, Yes,
   Apply or the like, and switches and lists whose new value names a final action.
 - The page itself judges each press inside the event, before the application hears of it. If the control changed or
   something else is in its place, the press is held back. A frame created in that very instant can still take it, which

@@ -108,6 +108,49 @@ export function isCandidate(element: Element, profile: AppProfile): boolean {
 
 const headingsOf = remembering(table => safeQuery(table, 'thead tr:last-child > *, [role="columnheader"]'))
 
+/** How far above a filter its heading can stand, in pixels. */
+const HEADING_GAP = 80
+/** What names a part of the page, and no column. It can be the record that is open there. */
+const PART_TITLES = 'h1, h2, h3, h4, h5, h6, [role="heading"], header, caption, legend'
+
+/**
+ * The heading of a list's filter where the list is built of plain boxes: the words nearest above it, in the same
+ * column. Records stand below a filter, and never count, nor does what stands around the list. By its place alone, a
+ * heading can't be told from a record for certain, so the AI does not get it.
+ */
+function headingAbove(filter: Element, profile: AppProfile): string {
+  const box = filter.getBoundingClientRect()
+  const middle = box.x + box.width / 2
+  const leftOut = [MAYBE_VALUES, PART_TITLES, ...profile.headings].join(', ')
+  const isLeftOut = (node: Node): boolean =>
+    node instanceof Element && (node.matches(leftOut) || isRowLike(node, profile) || !isSeen(node))
+  // Another field to fill in belongs to the form around the list, which an empty list does not tell from its own.
+  const isOfForm = (field: Element): boolean =>
+    kindOf(field, profile) !== 'filter' && !profile.recordRows.some(row => closest(field, row))
+  for (
+    let outer = filter.parentElement, level = 0;
+    outer && level < 8;
+    outer = outer.parentElement, level++
+  ) {
+    if (safeQuery(outer, TO_FILL_IN).some(isOfForm)) return ''
+    const words = document.createTreeWalker(outer, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
+      isLeftOut(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    )
+    let nearest = { gap: HEADING_GAP, text: '' }
+    for (let node = words.nextNode(); node; node = words.nextNode()) {
+      const holder = node instanceof Text && squash(node.data) ? node.parentElement : null
+      if (!holder) continue
+      const { left, right, bottom, height } = holder.getBoundingClientRect()
+      const gap = box.top - bottom
+      if (height > 0 && left <= middle && right >= middle && gap >= -2 && gap < nearest.gap)
+        nearest = { gap, text: visibleText(holder, { limit: 80 }) }
+    }
+    if (nearest.text) return nearest.text
+    if (safeQuery(outer, profile.recordRows.join(', ')).length > 0) return ''
+  }
+  return ''
+}
+
 /** The heading above a cell. `withValues` reads the button of a filter in it, too, which can show what was chosen. */
 function columnOf(element: Element, withValues = false): string {
   const cell = closest(element, 'td, [role="gridcell"], [role="cell"]')
@@ -126,6 +169,11 @@ function columnOf(element: Element, withValues = false): string {
 const LIST_OPENER = '[aria-haspopup="listbox"]'
 /** A button that opens a list shows a value or says what it is for. Nothing else is named by it, to be safe. */
 const MAYBE_VALUES = `${VALUES}, ${LIST_OPENER}`
+
+// The title of an LN window can hold the record that is open in it.
+const TITLE = 'h1, [role="heading"][aria-level="1"], .WindowTitle'
+/** What cannot be the label of a field that stands beside it. */
+const noLabel = (profile: AppProfile): string => [MAYBE_VALUES, TITLE, ...profile.headings].join(', ')
 
 const namedBy = (element: Element, attribute: string): Element[] => {
   const root = element.getRootNode() as Root
@@ -146,17 +194,52 @@ const byIds = (element: Element, attribute: string): string =>
     .filter(Boolean)
     .join(' ')
 
-function nearbyText(element: Element): string {
-  const cell = closest(element, 'td')
-  const before = cell?.previousElementSibling
-  if (before && !before.querySelector(MAYBE_VALUES)) {
-    const text = visibleText(before, { limit: 80 })
+/** The words right after a tick box or a radio button, as long as they belong to no other one. */
+function textAfter(element: Element): string {
+  let current: Element | null = element
+  for (let level = 0; current && level < 3 && fieldsIn(current) < 2; level++) {
+    for (let node = current.nextSibling; node; node = node.nextSibling) {
+      if (node instanceof Element && (node.matches(MAYBE_VALUES) || node.querySelector(MAYBE_VALUES)))
+        return ''
+      const text =
+        node instanceof Text
+          ? squash(node.data)
+          : node instanceof Element && isRendered(node)
+            ? visibleText(node, { limit: 80 })
+            : ''
+      if (text) return text
+    }
+    current = parentOf(current)
+  }
+  return ''
+}
+
+/** The cell with words before the one a field is alone in, through the tables that are there for the layout. */
+function cellBefore(element: Element, profile: AppProfile): Element | null {
+  const excluded = noLabel(profile)
+  let cell = closest(element, 'td')
+  for (let level = 0; cell && level < 4 && fieldsIn(cell) < 2; level++) {
+    const before = cell.previousElementSibling
+    if (before?.matches(excluded) || before?.querySelector(excluded)) return null
+    if (before && visibleText(before, { limit: 80 })) return before
+    const outer = parentOf(cell)
+    cell = outer && closest(outer, 'td')
+  }
+  return null
+}
+
+function nearbyText(element: Element, profile: AppProfile): string {
+  if (element.matches(TICKS)) {
+    const text = textAfter(element)
     if (text) return text
   }
+  const inCell = cellBefore(element, profile)
+  if (inCell) return visibleText(inCell, { limit: 80 })
+  const excluded = noLabel(profile)
   let current: Element | null = element
   for (let level = 0; current && level < 4; level++) {
     for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-      if (sibling.querySelector(MAYBE_VALUES) || sibling.matches(MAYBE_VALUES)) return ''
+      if (sibling.querySelector(excluded) || sibling.matches(excluded)) return ''
       const text = isRendered(sibling) ? visibleText(sibling, { limit: 80 }) : ''
       if (text) return text
     }
@@ -165,6 +248,7 @@ function nearbyText(element: Element): string {
   return ''
 }
 
+const TICKS = 'input[type="checkbox"], input[type="radio"]'
 const TO_FILL_IN = 'input:not([type="hidden"], [type="checkbox"], [type="radio"]), select, textarea'
 
 /**
@@ -199,6 +283,7 @@ const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title'
 
 export function labelOf(element: Element, profile: AppProfile): Named {
   let holdsValue = element.matches(LIST_OPENER)
+  const isFilter = kindOf(element, profile) === 'filter'
   const answers: Array<[string, () => string]> = [
     ['aria-labelledby', () => byIds(element, 'aria-labelledby')],
     ['aria-label', () => element.getAttribute('aria-label') ?? ''],
@@ -254,11 +339,24 @@ export function labelOf(element: Element, profile: AppProfile): Named {
     [
       'nearby text',
       () => {
-        const text = showsValue(element) && !rowOf(element, profile) ? nearbyText(element) : ''
-        return text.endsWith(':') || !canBeInList(element) ? text : ''
+        const text = showsValue(element) && !rowOf(element, profile) ? nearbyText(element, profile) : ''
+        if (text.endsWith(':')) return text
+        // A list of names to tick looks just like a form of options.
+        if (element.matches(TICKS) && textAfter(element)) return ''
+        // Whatever stands around a list without headings says nothing certain about its filter.
+        if (isFilter) return ''
+        // Words from around the table a field stands in can be a record with a small form of its own.
+        const cell = cellBefore(element, profile)
+        const isAround = cell !== null && cell.nextElementSibling !== closest(element, 'td')
+        return isAround || canBeInList(element) ? '' : text
       },
     ],
-    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element) : '')],
+    [
+      MAYBE_RECORD,
+      () =>
+        (isFilter && headingAbove(element, profile)) ||
+        (showsValue(element) ? nearbyText(element, profile) : ''),
+    ],
   ]
   let isAfterHidden = false
   for (const [source, read] of answers) {
@@ -354,13 +452,13 @@ const inWords = (names: readonly SectionName[]): string => names.map(({ text }) 
 const mayBeTold = ({ outer, text, isTitle }: SectionName, profile: AppProfile): boolean =>
   !isTitle && !isInList(outer, profile) && !saysRecord(outer, text, profile)
 
-const TITLE = 'h1, [role="heading"][aria-level="1"]'
-
 const nameOfSection = remembering((outer): SectionName => {
   const legend = outer.querySelector(':scope > legend, :scope > caption')
   const heading =
     outer.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > header') ??
-    outer.querySelector(':scope > * > h1, :scope > * > h2, :scope > * > h3, :scope > * > h4, :scope > .title')
+    outer.querySelector(
+      ':scope > * > h1, :scope > * > h2, :scope > * > h3, :scope > * > h4, :scope > .title, :scope > .WindowTitle',
+    )
   const isTitle = (named: Element) => named.matches(TITLE) || named.querySelector(TITLE) !== null
   const byOthers = squash(byIds(outer, 'aria-labelledby'))
   if (byOthers) return { outer, text: byOthers, isTitle: namedBy(outer, 'aria-labelledby').some(isTitle) }
@@ -453,9 +551,10 @@ export function hasValue(element: Element): boolean {
   )
 }
 
-const isEnabled = (element: Element): boolean =>
+const isEnabled = (element: Element, { disabledWhen }: AppProfile): boolean =>
   !element.matches(':disabled') &&
-  closest(element, '[aria-disabled="true"], [inert], fieldset:disabled') === null
+  closest(element, ['[aria-disabled="true"], [inert], fieldset:disabled', ...disabledWhen].join(', ')) ===
+    null
 
 /** Stops at the second one: a large form is asked this for each of its fields, and a long table for each of its buttons. */
 const fieldsIn = remembering(holder => {
@@ -666,7 +765,7 @@ export function describe(element: Element, id: number, profile: AppProfile): Ele
     code: codeOf(element, profile),
     rendered: isRendered(element),
     inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth,
-    enabled: isEnabled(element),
+    enabled: isEnabled(element, profile),
     readOnly: element.matches(':read-only') && isField(element) && !(element instanceof HTMLSelectElement),
     required: isRequired(element, profile),
     expanded: expandedState(element, profile),

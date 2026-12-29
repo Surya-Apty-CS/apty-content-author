@@ -15,6 +15,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
 **Applications**
 
 - Infor LN: portal, frames, menu tree, session tabs, form and grid, through to preview
+- Infor LN again, with the page structure that was seen on a real LN and made-up data: fields named only by the text
+  beside them, lookup buttons without a name, tabs, filters, greyed-out menu entries, a lookup window, a message, and one
+  workflow through all of it without a question
 - athena: framesets, a frame of another site, a form in a shadow root
 - Lightning: nested shadow roots, changing IDs, a hidden copy of the form
 - Equal labels, a closed shadow root, no fitting label
@@ -40,6 +43,10 @@ pick, and takes no other pick for a while in frames within frames of another sit
   if asked to
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
+- Signing in to Studio in the tab that it opens for that, and Studio's balloon over the next control inside of a frame
+- A portal with a part that never answers, from the capture or the click on; a loading sign that is only made transparent
+- Studio that cannot save: it is said at once, and the draft is saved when Apty can be reached again
+- "Select" about a field with a lookup button; a "menu" that can be a tab as well, which is asked about
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
 - Stopping and resuming, a name that is taken, a blocked publish request
 - Stopping in the middle of a correction: it is carried out when the run is resumed, and what was seen before it no
@@ -58,6 +65,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
   the press
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
   too late for Studio; a preview that Studio ends itself in the moment the tool wants to end it
+- A press in the preview that Apty misses: it is played again, and the step after it is not blamed
 - Studio in a wide and in a narrow window
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
@@ -124,16 +132,20 @@ By hand, not by `npm run check`: Studio 5.2.6, built from its source, in a real 
 copies of the applications. Each run went from an empty Studio to the end of the preview, without a question unless the
 table says so, and nothing was published.
 
-| What                                                                                                                                                                                                | Result                                                                                                                                                                                                                                                                             |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `doctor --live` on the LN copy                                                                                                                                                                      | 100 of 100 found                                                                                                                                                                                                                                                                   |
-| The built program from a Word file, a PDF and an Excel file: upload, rules, plan, 6 or 7 steps in the LN copy, report                                                                               | All played, about 140 seconds each                                                                                                                                                                                                                                                 |
-| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named                                                                                                     | All played, 113 seconds; the two questions came as meant                                                                                                                                                                                                                           |
-| The built program from a Word file of 19 lines, with a rule for highlights: 25 steps with lookups, lists, a closed menu and two times **Save and Exit** in the middle, pressed by a stand-in person | All ready twice, 430 and 486 seconds, no retry. The first click came while the text was still being read. The highlight was on every step. In the second run, the portal's frame got a lasting name in 21 steps, and the repeated preview ended after step 5 without another press |
-| 13 steps in the LN copy, with a record of a list named in three ways, three runs at the same time                                                                                                   | All played, 224 to 244 seconds                                                                                                                                                                                                                                                     |
-| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                                                                                                                               | All played, 140 seconds                                                                                                                                                                                                                                                            |
-| 4 steps on a page without frames                                                                                                                                                                    | All played, 45 seconds                                                                                                                                                                                                                                                             |
-| A message, an extra button, colour, side, distance, a branch and an entry point                                                                                                                     | Played both ways, 58 seconds                                                                                                                                                                                                                                                       |
+| What                                                                                                                                                                                                                                        | Result                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doctor --live` on the LN copy                                                                                                                                                                                                              | 100 of 100 found                                                                                                                                                                                                                                                                   |
+| The built program from a Word file, a PDF and an Excel file: upload, rules, plan, 6 or 7 steps in the LN copy, report                                                                                                                       | All played, about 140 seconds each                                                                                                                                                                                                                                                 |
+| 5 steps in the LN copy with rules, ending in a field; one address allowed, no application named                                                                                                                                             | All played, 113 seconds; the two questions came as meant                                                                                                                                                                                                                           |
+| The built program from a Word file of 19 lines, with a rule for highlights: 25 steps with lookups, lists, a closed menu and two times **Save and Exit** in the middle, pressed by a stand-in person                                         | All ready twice, 430 and 486 seconds, no retry. The first click came while the text was still being read. The highlight was on every step. In the second run, the portal's frame got a lasting name in 21 steps, and the repeated preview ended after step 5 without another press |
+| The built program from a PDF of 11 pages: 63 steps in the LN copy with four roles, dropdown menus, lookups and ten presses of **Save** or **Save and Exit** by a stand-in person, who also gave two mandatory values the text does not name | 60 ready and played from start to end, 15 minutes. The other 3 were asked about and left out, because the text does not match the screens there                                                                                                                                    |
+| Signing in to Studio by hand, then `doctor --live`, and a run of 3 steps                                                                                                                                                                    | 100 of 100 found; all played, 80 seconds                                                                                                                                                                                                                                           |
+| Apty going away in the middle of a run and coming back                                                                                                                                                                                      | Said within 10 seconds, saved after "Try again", all played                                                                                                                                                                                                                        |
+| 13 steps in the LN copy, with a record of a list named in three ways, three runs at the same time                                                                                                                                           | All played, 224 to 244 seconds                                                                                                                                                                                                                                                     |
+| 9 steps in the second LN copy, with the page structure of a real LN: a lookup window with a filter, taking the record over, a tab, a line of a list, an entry of the **Actions** menu that is grey until then, a field                      | All 10 played in seven runs, 158 to 263 seconds. The tool added the step that takes the record over                                                                                                                                                                                |
+| 7 steps in the LN copy: portal, frame within a frame, menu tree, form                                                                                                                                                                       | All played, 140 seconds                                                                                                                                                                                                                                                            |
+| 4 steps on a page without frames                                                                                                                                                                                                            | All played, 45 seconds                                                                                                                                                                                                                                                             |
+| A message, an extra button, colour, side, distance, a branch and an entry point                                                                                                                                                             | Played both ways, 58 seconds                                                                                                                                                                                                                                                       |
 
 In nested frames of another site, Studio takes about 10 seconds before it takes the next pick. That is most of the time in LN:
 in the two long runs, building took 12 and 15 seconds per step, and the preview 2 to 3.
@@ -173,8 +185,12 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 - The question about the application's own preset for balloons
 - **Settings, messages and branches with the real server.** `doctor --live` opens each of these forms, so run it before
   anything else.
+- **Infor M3 and the other Infor products.** What was learned from LN about labels in tables, windows and waiting works in
+  every application, but no page of M3 was at hand to check its profile. Run `inspect` there first.
 - Infor FSM, HR Talent and CSD, athena, Salesforce, Workday, Dynamics, ServiceNow and Oracle: their profiles come from
   general knowledge, not from a live system. Run `inspect` on them first.
+- Choosing a record in LN by its place: the balloon stands on the row that was used, which can hold another record for the
+  next user. The report says "depends on the position" there. Check that the text of the step names the right record.
 - Windows
 
 ## Seen on the real system
@@ -183,8 +199,13 @@ With Studio 5.2.6 on a Mac and a real Infor LN, `doctor --live` recognised the a
 of 99** things, with every form opened and nothing saved. Studio opens in the tool's browser, the tool notices that the
 person has signed in, and it reads the list of applications.
 
-A first whole run ended before its first click, because LN shows its screens from a second address that the settings did not
-name. Since then the tool asks about such an address. That has not been run there again yet.
+With 1.0.0-rc.6 and the staging server, a person signed in, allowed the second address of LN, and `doctor --live` found
+**100 of 100** things.
+
+No whole run has got through there yet. The first ended before its first click, because of that second address. The next one,
+with a PDF, read it, made 49 steps and captured the first control. It then stood still at the click until it was stopped.
+A part of the portal that never answers does just that to rc.6, also with the build of the real Studio. Whether it was the
+cause there is not known. Since rc.7 such a part is left out, and the panel says what is waited for.
 
 ## The first real run
 

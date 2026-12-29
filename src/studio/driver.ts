@@ -1,4 +1,5 @@
 import type { Locator, Page, Response } from 'playwright'
+import { answering, ask } from '../browser/answers.js'
 import { ONE_PRESS, type RunControl } from '../core/control.js'
 import { squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
@@ -9,6 +10,7 @@ import {
   frameFieldName,
   FRAMES_OPENER,
   HIDE_BALLOON,
+  SAVE_FAILED,
   MARKERS,
   PAUSED,
   SHOWS_FRAMES,
@@ -73,7 +75,13 @@ export class StudioDriver extends Playback {
 
   /** Waits while a person signs in. This tool never sees the password. */
   async waitForSignIn(): Promise<void> {
-    await this.until('signed in, with the home screen open', () => this.isSignedIn(), this.timing.signIn)
+    const isSignedIn = async () => {
+      if (await this.isSignedIn()) return true
+      // Studio's page to sign in on is a tab, too. The application's own only opens once this screen is gone.
+      if (await this.isShown(MARKERS.common.login)) this.earlier = new Set(this.popup.context().pages())
+      return false
+    }
+    await this.until('signed in, with the home screen open', isSignedIn, this.timing.signIn)
   }
 
   /**
@@ -299,11 +307,16 @@ export class StudioDriver extends Playback {
 
   /** Studio's own balloon can lie over the next element. */
   async hideBalloon(): Promise<void> {
-    const hide = this.hostPage.getByRole('button', { name: HIDE_BALLOON, exact: true })
-    if ((await hide.count()) > 0)
-      await this.control
-        .acting(() => hide.first().click({ timeout: 3_000, force: true }), ONE_PRESS)
-        .catch(() => undefined)
+    // It is drawn in the frame of its element.
+    const buttons = answering(this.hostPage).map(async frame => {
+      const hide = frame.getByRole('button', { name: HIDE_BALLOON, exact: true })
+      return (await ask(frame, () => hide.count()).catch(() => 0)) > 0 ? hide.first() : null
+    })
+    for (const hide of await Promise.all(buttons))
+      if (hide)
+        await this.control
+          .acting(() => hide.click({ timeout: 3_000, force: true }), ONE_PRESS)
+          .catch(() => undefined)
   }
 
   /**
@@ -495,12 +508,22 @@ export class StudioDriver extends Playback {
       return reopened
     }
     const response = await this.savingOnly(ownId, async () => {
-      const answer = this.popup
-        .waitForResponse(response => isSave(response.request()), { timeout: this.timing.save })
-        .catch(() => null)
+      const { save: timeout } = this.timing
+      const failure = this.at(MARKERS.common.snackbarTitle).filter({ hasText: SAVE_FAILED }).first()
+      const answer = Promise.race([
+        this.popup.waitForResponse(response => isSave(response.request()), { timeout }),
+        // When something before it goes wrong, such as storing the pictures, Studio never sends the save.
+        failure.waitFor({ timeout }).then(() => 'failed' as const),
+      ]).catch(() => null)
       await save.click({ timeout: this.timing.action })
       return answer
     })
+    if (response === 'failed') {
+      throw new AuthoringError(
+        'Studio could not save the draft.',
+        'What was captured is still in the Studio window, so leave it open. Check whether Apty can be reached, then try again.',
+      )
+    }
     if (!response) {
       throw new AuthoringError(
         'Studio did not answer the save.',

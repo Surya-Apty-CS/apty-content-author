@@ -362,6 +362,19 @@ it.each([
     CUSTOMERS('<table><tr><td>Jane Example</td><td><input></td></tr></table>'),
   ],
   [
+    'words after a tick box in a list without a table',
+    '<ul><li><input type="checkbox"><span>Jane Example</span></li><li><input type="checkbox">John Example</li></ul>',
+  ],
+  [
+    'words before a field in a layout table inside a list with plain cells for headings',
+    `<table><tr><td>Customer</td><td>Limit</td></tr>
+      <tr><td>Jane Example</td><td><table><tr><td><input></td></tr></table></td></tr></table>`,
+  ],
+  [
+    'words before a field in a layout table inside the first row of a list without headings',
+    '<table><tr><td>Jane Example</td><td><table><tr><td><input></td></tr></table></td></tr></table>',
+  ],
+  [
     'a button in a list inside the record',
     CUSTOMERS(
       `Jane Example<table><tr><th>Order</th><th>Act</th></tr><tr><td>1</td><td>${EDIT}</td></tr></table>`,
@@ -482,6 +495,47 @@ it.each([
       .flatMap(({ label, sectionForAi }) => [label, sectionForAi])
       .join(),
   ).not.toMatch(/Jane|Example/)
+})
+
+it.each(['search', 'text'])('does not take the title of the page for the name of a %s field', async type => {
+  const body = `<h1>Jane Example</h1><div><input type="${type}"></div>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  expect((await app.inventory()).map(({ info }) => info.label)).toEqual([''])
+})
+
+it.each([
+  ['infor-m3', '<div id="panel-header">Jane Example</div><div><input></div>'],
+  ['infor-ln', '<div class="WindowTitle">Jane Example</div><div><input></div>'],
+  ['infor-ln', '<table><tr><td><h1>Jane Example</h1></td><td><input></td></tr></table>'],
+  ['infor-ln', '<table><tr><td class="WindowTitle">Jane Example</td><td><input></td></tr></table>'],
+])('knows the titles of "%s" and takes none for the name of a field', async (id, body) => {
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], id)
+  expect((await app.inventory()).map(({ info }) => info.label)).toEqual([''])
+})
+
+it.each([
+  ['a form', 'City <input>'],
+  ['a tick box', '<input type="checkbox"> Active'],
+  ['words only', 'Open'],
+])('does not tell the AI what stands above the filter of an empty list, below %s', async (_, form) => {
+  const body = `<div class="WindowBase"></div><div>${form}</div><div>Jane Example</div><div><div><input id="a-filter-value"></div></div>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], 'infor-ln')
+  const [filter] = (await app.inventory()).filter(({ info }) => info.kind === 'filter')
+  expect(hasOwnName(filter!.info)).toBe(false)
+})
+
+it.each([
+  ['two filters', '<input id="a-filter-value"><input id="b-filter-value">'],
+  ['a filter and rows', '<input id="a-filter-value"><div class="Row"><div>1</div></div>'],
+])('does not tell the AI what stands above %s', async (_, list) => {
+  const body = `<div class="WindowBase"></div><div><div><b>Jane Example</b></div>${list}</div>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], 'infor-ln')
+  const filters = (await app.inventory()).filter(({ info }) => info.kind === 'filter')
+  // The document and a person still find it by these words.
+  expect(filters.map(({ info }) => info.label)).toContain('Jane Example')
+  expect(filters.filter(({ info }) => hasOwnName(info)).map(({ info }) => info.label)).not.toContain(
+    'Jane Example',
+  )
 })
 
 it('does not read what stands in a closed part of the page', async () => {
@@ -1133,4 +1187,12 @@ it('tells the AI of controls, and not of what they show', async () => {
   const words = told.map(({ label, sectionForAi, beside }) => [label, sectionForAi, beside]).join()
   expect(words).not.toMatch(/Example|Ltd/)
   for (const kept of ['Orders', 'Bills', 'Goods']) expect(words).toContain(kept)
+})
+
+it('says that only the part of the screen differs when the label is right', async () => {
+  const form = '<fieldset><legend>Address</legend><button>Close</button></fieldset>'
+  const { questions } = await search('Close', { section: 'Tax numbers' }, form)
+  expect(questions.map(({ detail }) => detail)).toEqual([
+    'Nothing with this label is in a part of the screen named "Tax numbers".',
+  ])
 })

@@ -1,0 +1,400 @@
+<!doctype html>
+<!-- Built like the pages of a real LN: DIVs without roles or titles, labels in table cells of their own, windows that
+     stay in the page. Every name and record is made up. -->
+<title>Infor LN</title>
+<style>
+  body {
+    margin: 0;
+    font: 13px sans-serif;
+  }
+  #menu {
+    position: absolute;
+    width: 200px;
+    height: 100vh;
+  }
+  .TreeItem {
+    padding: 4px;
+    cursor: pointer;
+  }
+  #desk {
+    position: absolute;
+    inset: 0 0 0 210px;
+  }
+  .WindowBase {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+  }
+  .WindowBase.Dialog {
+    inset: 60px 90px;
+    border: 1px solid #888;
+    background: none;
+    z-index: 60;
+  }
+  /* The pane behind a window keeps every press from the page. */
+  .WindowBase.Dialog::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: #0001;
+  }
+  .Hidden {
+    display: none !important;
+  }
+  .Button,
+  .Tab {
+    display: inline-block;
+    padding: 4px 8px;
+    cursor: pointer;
+    border: 1px solid #ccc;
+  }
+  .Button-disabled,
+  .MenuItem-disabled {
+    color: #aaa;
+    cursor: default;
+  }
+  .Icon {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    background: #456;
+  }
+  .TriggerInputField {
+    display: flex;
+  }
+  .Trigger {
+    width: 18px;
+    height: 18px;
+    background: #ccc;
+    cursor: pointer;
+  }
+  .Line,
+  .Row {
+    display: flex;
+  }
+  .Line > div,
+  .Cell {
+    width: 130px;
+    height: 20px;
+  }
+  .Row {
+    cursor: pointer;
+  }
+  .Row.selected {
+    background: #cde;
+  }
+  .Menu {
+    position: absolute;
+    z-index: 70;
+    background: #fff;
+    border: 1px solid #888;
+  }
+  .MenuItem {
+    cursor: pointer;
+  }
+  .Choice {
+    display: flex;
+  }
+  .Choice input {
+    opacity: 0;
+    width: 16px;
+    height: 16px;
+  }
+  .BusyIndicator {
+    position: fixed;
+    inset: 0;
+    background: #fff8;
+    z-index: 99;
+  }
+  iframe {
+    display: none;
+  }
+</style>
+<div id="menu"></div>
+<div id="desk"></div>
+<script>
+  let counter = 1 + Math.floor(Math.random() * 90)
+  const next = () => `n${counter++}`
+  const desk = document.getElementById('desk')
+  window.done = []
+
+  const make = html => {
+    const holder = document.createElement('div')
+    holder.innerHTML = html
+    return holder.firstElementChild
+  }
+  const busy = then => {
+    const cover = make('<div class="BusyIndicator"></div>')
+    document.body.append(cover)
+    setTimeout(() => (cover.remove(), then()), 400)
+  }
+
+  /** A label in one cell and the field in a table of its own in the next one. Nothing ties the two together. */
+  const line = (label, inner) =>
+    `<tr><td><div class="Label">${label}:</div></td><td><table><tbody><tr><td>${inner}</td></tr></tbody></table></td></tr>`
+  const form = lines => `<table><tbody>${lines.join('')}</tbody></table>`
+  const text = (session, code, label) =>
+    line(
+      label,
+      `<div class="TextField FieldWidget"><input type="text" class="TextInputField" id="${session}-${code}-${next()}-widget"></div>`,
+    )
+  const lookup = (session, code, label) => {
+    const id = `${session}-${code}-${next()}-lookup`
+    return line(
+      label,
+      `<div id="${id}" class="TriggerInputField TriggerInputField-colored LookupField FieldWidget"><input type="text" id="${id}-widget"
+        class="TextInputField TriggerInputFieldWidget TextInputField-empty"><div id="${id}-trigger-button" class="Trigger"></div></div>`,
+    )
+  }
+  const tick = (session, code, label) =>
+    line(
+      label,
+      `<div class="Choice"><input type="checkbox" id="${session}-${code}-${next()}-button-input"></div>`,
+    )
+  const button = (session, code, label) =>
+    `<div id="${session}-button-${code}" class="Button ToolbarButton">${label}</div>`
+
+  /** Columns with a heading, a box to filter by, and the records below. */
+  const grid = (session, columns, records) => {
+    const name = `${session}-grid-n1`
+    return `<div id="${name}" class="Grid">
+      <div class="Line">${columns.map(([, label]) => `<div><div class="Heading">${label}</div></div>`).join('')}</div>
+      <div class="Line">${columns
+        .map(([code]) => `${name}-${code}-${next()}-filter`)
+        .map(
+          id => `<div><div id="${id}" class="FilterControl"><input type="text" id="${id}-value"></div></div>`,
+        )
+        .join('')}</div>
+      ${records
+        .map(
+          (record, index) =>
+            `<div id="${name}-scrollable-n${index}" class="Row ${index % 2 ? 'OddRow' : 'EvenRow'}">${record
+              .map(
+                (value, at) =>
+                  `<div class="Cell readonly" id="${name}-${columns[at][0]}-r${index}">${value}</div>`,
+              )
+              .join(
+                '',
+              )}<div class="Cell"><div class="Icon" id="${name}-drilldown-${index}"></div></div></div>`,
+        )
+        .join('')}</div>`
+  }
+  const wireGrid = (win, onOpen) => {
+    for (const row of win.querySelectorAll('.Row')) {
+      row.onclick = () => {
+        for (const other of row.parentElement.querySelectorAll('.Row'))
+          other.classList.toggle('selected', other === row)
+      }
+      row.querySelector('[id*="-drilldown-"]').onclick = () =>
+        onOpen?.(row.firstElementChild.textContent, row)
+    }
+    for (const box of win.querySelectorAll('[id$="-filter-value"]')) {
+      box.onkeydown = event => {
+        if (event.key !== 'Enter') return
+        const column = [...box.closest('.Line').children].findIndex(cell => cell.contains(box))
+        for (const row of box.closest('.Grid').querySelectorAll('.Row'))
+          row.classList.toggle('Hidden', !row.children[column].textContent.startsWith(box.value))
+      }
+    }
+  }
+
+  const open = (session, title, body, isDialog = false) => {
+    if (!isDialog) for (const old of desk.children) old.classList.add('Hidden')
+    const win = make(
+      `<div class="WindowBase FramedWindow${isDialog ? ' Dialog' : ''}"><div class="WindowTitle">${title}</div>${body}
+        <iframe></iframe><div id="${session}-status-td-${next()}">${session}</div></div>`,
+    )
+    desk.append(win)
+    return win
+  }
+  const by = (win, part) => win.querySelector(`[id*="${part}"]`)
+
+  const choose = (session, title, columns, records, onChosen) =>
+    busy(() => {
+      const win = open(session, title, grid(session, columns, records), true)
+      wireGrid(win, (code, row) => {
+        win.remove()
+        onChosen(code, row)
+      })
+    })
+
+  const openMenu = (session, opener, entries) => {
+    document.querySelector('.Menu')?.remove()
+    const menu = make(
+      `<div class="Menu"><table><tbody>${entries
+        .map(
+          ([code, label, isOn]) =>
+            `<tr id="${session}-menu-std:action-${code}" class="MenuItem${isOn ? '' : ' MenuItem-disabled'}"><td></td><td>${label}</td><td></td><td></td><td></td></tr>`,
+        )
+        .join('')}</tbody></table></div>`,
+    )
+    opener.after(menu)
+    entries.forEach(([, , isOn, act], index) => {
+      const entry = menu.querySelectorAll('.MenuItem')[index]
+      entry.onclick = () => isOn && (menu.remove(), act())
+      entry.onmouseenter = () => isOn && entry.classList.add('MenuItem-selected')
+      entry.onmouseleave = () => entry.classList.remove('MenuItem-selected')
+    })
+  }
+
+  const OFFICES = [
+    ['PO1', 'Office North'],
+    ['PO2', 'Office South'],
+  ]
+  function openWorkbench() {
+    const [main, orders, lines] = ['tdpur4601m200', 'tdpur4100m100', 'tdpur4101m500']
+    const win = open(
+      main,
+      'Purchase Order Intake Workbench',
+      `${form([lookup(main, 'f.purchase.office', 'Purchase Office')])}
+      <div id="${main}-satellites-bar">
+        <div class="Tab" id="${main}-satellites-bar-page-n2" aria-selected="true">Orders</div>
+        <div class="Tab" id="${main}-satellites-bar-page-n3" aria-selected="false">Order Lines</div></div>
+      <div class="Satellite">${grid(
+        orders,
+        [
+          ['tdpur400.orno', 'Order'],
+          ['tdpur400.otbp', 'Supplier'],
+        ],
+        [
+          ['ORD001', 'Example Bikes'],
+          ['ORD002', 'Sample Steel'],
+        ],
+      )}</div>
+      <div class="Satellite Hidden">${button(lines, 'std:action', 'Actions')}
+        ${grid(
+          lines,
+          [
+            ['tdpur401.orno', 'Order'],
+            ['tdpur401.item', 'Item'],
+          ],
+          [
+            ['ORD001', 'ITEM-A'],
+            ['ORD002', 'ITEM-B'],
+          ],
+        )}</div>`,
+    )
+    wireGrid(win)
+    const tabs = [...win.querySelectorAll('.Tab')]
+    const parts = [...win.querySelectorAll('.Satellite')]
+    tabs.forEach((tab, index) => {
+      tab.onclick = () =>
+        tabs.forEach((other, at) => {
+          other.setAttribute('aria-selected', at === index)
+          parts[at].classList.toggle('Hidden', at !== index)
+        })
+    })
+    by(win, 'purchase.office').querySelector('.Trigger').onclick = () =>
+      choose(
+        'tcmcs0565m000',
+        'Departments',
+        [
+          ['tcmcs065.cwoc', 'Department'],
+          ['tcmcs065.dsca', 'Description'],
+        ],
+        OFFICES,
+        code => {
+          win.querySelector('[id$="-lookup-widget"]').value = code
+        },
+      )
+    const actions = by(win, 'button-std:action')
+    actions.onclick = () => {
+      const hasLine = parts[1].querySelector('.Row.selected') !== null
+      openMenu(lines, actions, [
+        ['form-split.orderline', 'Split', hasLine, () => busy(openSplit)],
+        ['form-history', 'History', true, () => 0],
+      ])
+    }
+  }
+  function openSplit() {
+    const session = 'tdpur4101s400'
+    open(
+      session,
+      'Split Line',
+      `${button(session, 'std-file.ok', 'OK')}${form([text(session, 'tdpur401.qoor', 'Ordered Quantity')])}`,
+      true,
+    )
+  }
+
+  const GROUPS = [
+    ['100100', 'Prospects'],
+    ['100200', 'Customer'],
+  ]
+  function openEasy() {
+    const session = 'tccom4201m000'
+    const win = open(
+      session,
+      'Easy Entry Business Partner',
+      `${button(session, 'form-create', 'Create')}${form([
+        lookup(session, 'tccom100.dfgr', 'Default Group'),
+        text(session, 'tccom100.nama', 'Name'),
+        tick(session, 'sold.to', 'Sold-to'),
+        lookup(session, 'tccom130.cadr', 'Address'),
+      ])}`,
+    )
+    by(win, 'dfgr').querySelector('.Trigger').onclick = () =>
+      choose(
+        'tccom4101m100',
+        'Business Partner Default Groups',
+        [
+          ['tccom101.dfgr', 'Default Group'],
+          ['tccom101.dsca', 'Description'],
+        ],
+        GROUPS,
+        code => {
+          win.querySelector('[id*="dfgr"][id$="-widget"]').value = code
+          // The rest of the form follows a moment later, without any sign that something is still under way.
+          setTimeout(() => {
+            win.querySelector('[type="checkbox"]').checked = code === '100200'
+          }, 900)
+        },
+      )
+    by(win, 'form-create').onclick = () => window.done.push('create')
+  }
+
+  function openReport() {
+    const session = 'tfgld3402m000'
+    const id = `${session}-period.type-${next()}`
+    const win = open(
+      session,
+      'Print Trial Balance',
+      `${button(session, 'std-file.print', 'Print')}${form([
+        lookup(session, 'year', 'Year/Period'),
+        line(
+          'Period Type',
+          ['Fiscal', 'Reporting']
+            .map(
+              (name, at) =>
+                `<div class="Choice"><input type="radio" name="${id}" id="${id}-${at}-button-input"><span>${name}</span></div>`,
+            )
+            .join(''),
+        ),
+        tick(session, 'print.orders.to.match', 'Print Orders to Match'),
+      ])}`,
+    )
+    by(win, 'std-file.print').onclick = () => window.done.push('print')
+  }
+
+  function openBlocked() {
+    const win = open(
+      'ttstpmess',
+      'Message',
+      `<div class="MessageText">The current user is not found in Payment Authorizations.</div>${button('ttstpmess', 'std-file.ok', 'OK')}`,
+      true,
+    )
+    by(win, 'std-file.ok').onclick = () => win.remove()
+  }
+
+  const SESSIONS = [
+    ['mttdpur0001', 'Order Intake Workbench', openWorkbench],
+    ['mttccom0001', 'Easy Entry', openEasy],
+    ['mttfgld0001', 'Print Trial Balance', openReport],
+    ['mttfcmg0001', 'Select Invoices for Payment', openBlocked],
+  ]
+  for (const [code, label, act] of SESSIONS) {
+    const entry = make(`<div id="node-${code}" class="TreeItem"><span class="Label">${label}</span></div>`)
+    entry.onclick = () => busy(act)
+    document.getElementById('menu').append(entry)
+  }
+</script>

@@ -108,6 +108,7 @@ export async function openBench(
         findSeconds: 3,
         saveSeconds: 15,
         previewSeconds: 8,
+        readSeconds: 0,
         quietMilliseconds: 200,
         pickHoldSeconds: (pickHold + 400) / 1000,
       },

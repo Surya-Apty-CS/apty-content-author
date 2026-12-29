@@ -14,6 +14,7 @@ import { poll, sleep } from '../core/wait.js'
 import type { Judged, PressResult } from '../page/guard.js'
 import { consequenceOf, isKnownByPicture, isWorse } from '../policy/consequence.js'
 import { getProfile, type AppProfile } from '../profiles/index.js'
+import { isEmpty } from '../browser/answers.js'
 import { isAway, isGone } from './frames.js'
 import { AppScreen, type Target } from './screen.js'
 
@@ -68,7 +69,14 @@ export class AppDriver extends AppScreen {
    */
   async shielded(press: () => Promise<void>): Promise<void> {
     const shield = (up: boolean) =>
-      Promise.allSettled(this.frames.all().map(frame => this.frames.call(frame, 'shield', up)))
+      Promise.allSettled(
+        this.frames.all().map(frame =>
+          this.frames.call(frame, 'shield', up).catch((error: unknown) => {
+            // Nothing can be pressed where there is no document.
+            if (!isEmpty(frame)) throw error
+          }),
+        ),
+      )
     try {
       for (const put of await shield(true))
         if (put.status === 'rejected' && !isGone(put.reason)) throw put.reason
@@ -160,6 +168,7 @@ export class AppDriver extends AppScreen {
     await inAll(each => (each === frame ? Promise.resolve() : this.frames.call(each, 'arm', null, null)))
     await this.frames.call(frame, 'arm', info.id, expected)
     const results = new Map<Frame, PressResult>()
+    this.actedAt = Date.now()
     try {
       await this.live.control.acting(action, sends)
     } finally {
@@ -281,6 +290,8 @@ export class AppDriver extends AppScreen {
       case 'lookup':
         return this.enter(now, data ?? '', x, y)
       case 'select':
+        // It has no list to choose from.
+        if (now.info.kind === 'text' && !now.info.readOnly) return this.enter(now, data ?? '', x, y)
         await this.choose(now, data ?? '', x, y)
         break
     }
@@ -294,6 +305,7 @@ export class AppDriver extends AppScreen {
     }
     const handle = (await this.frames.handle(frame, info.id))!
     let field = target
+    const { dataEntry, filtersOnEnter } = await this.profileOf(frame)
     const native = info.type === 'date' || info.type === 'time' || info.type === 'month'
     if (native) {
       await this.live.control.acting(() => handle.fill(value, { timeout: this.timing.action }))
@@ -323,11 +335,10 @@ export class AppDriver extends AppScreen {
         await this.page.keyboard.press('ControlOrMeta+A')
         await this.page.keyboard.press('Delete')
       }, KEYS)
-      const { dataEntry } = await this.profileOf(frame)
       // Typed key by key, a line break is the Enter key, which submits some forms.
       const isOneLine = !/[\r\n]/.test(value)
+      const { keyboard } = this.page
       await control.acting(async () => {
-        const { keyboard } = this.page
         if (dataEntry !== 'type' || !isOneLine) return keyboard.insertText(value)
         let typed = ''
         for (const letter of value) {
@@ -341,7 +352,14 @@ export class AppDriver extends AppScreen {
           await sleep(TRAVEL[speed()].key, this.signal)
         }
       }, KEYS)
+      if (filtersOnEnter && info.kind === 'filter') {
+        await assertCursor(value)
+        field = await this.exactly(field)
+        await this.press(field, () => keyboard.press('Enter'), KEYS)
+        return field
+      }
     }
+    this.actedAt = Date.now()
     await this.live.control.acting(() => this.page.keyboard.press('Tab'), KEYS)
     return field
   }

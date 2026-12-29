@@ -14,6 +14,9 @@ const SOHO_STATE = [
   '^ng-(pristine|dirty|touched|untouched|valid|invalid)$',
 ]
 
+/** `tdpur4601m200-f.purchase.office-n1-`: the session, the name of the field, and a counter. */
+const FIELD_ID = '^[a-z]{4,6}\\d{4}[a-z]\\d{3}-([a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)*)-n\\d+-'
+
 /**
  * LN writes its field code into every ID and adds counters (`-n4`) that are handed out per window. The
  * rules keep the code and drop the counters.
@@ -23,16 +26,34 @@ export const inforLn = profile({
   name: 'Infor LN',
   markers: ['.WindowBase', '[id^="node-mt"]', '.TextInputField'],
   attributePriority: ['id', 'aria-label', 'title'],
-  volatileValues: ['-n\\d+(?=-|$)', '^nocode', '^[a-z]{4,6}\\d{4}.\\d{3}'],
-  steadyValues: ['^node-[A-Za-z][\\w.-]*$'],
+  volatileValues: ['(?:^|-)n\\d+(?=-|$)', '^nocode', '^[a-z]{4,6}\\d{4}.\\d{3}'],
+  // The number of a tab is its place in the bar, and not a counter.
+  steadyValues: [
+    '^node-[A-Za-z][\\w.-]*$',
+    '-bar-page-n\\d+$',
+    '^[a-z]{4,6}\\d{4}[a-z]\\d{3}-grid-$',
+    '^-[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+)+(?:-n)?$',
+  ],
   stateClasses: [
     '^hover$',
     '^Button-animating$',
     '^WindowBase-',
     '^(EvenRow|OddRow)$',
     '^(Collapsed|Expanded)$',
+    '^[A-Z]\\w*-(empty|colored)$',
   ],
+  placeValues: ['^-scrollable-n\\d+$'],
+  statesMeant: ['^(?:.* )?div\\.Row\\.selected div(?:\\[id\\^="[\\w-]+"\\])?\\[id\\*="-drilldown-"\\]$'],
   selectorRules: [
+    {
+      kinds: ['row'],
+      match: 'div.Row[id*="-scrollable-n"]',
+      attribute: 'id',
+      pattern: '^([a-z]{4,6}\\d{4}[a-z]\\d{3}-grid-).*(-scrollable-n\\d+)$',
+      template: '[id^="$1"][id$="$2"]',
+      reason: 'the place in the list of this session',
+      isPlace: true,
+    },
     {
       match: '[id^="node-"]',
       attribute: 'id',
@@ -64,11 +85,48 @@ export const inforLn = profile({
       reason: 'the open arrow of the selected row',
     },
     {
+      kinds: ['row', 'cell', 'button', 'link', 'other'],
+      match: '[id*="-drilldown-"]',
+      attribute: 'id',
+      pattern: '^([a-z]{4,6}\\d{4}[a-z]\\d{3}-grid-)',
+      template: 'div.Row.selected div[id^="$1"][id*="-drilldown-"]',
+      reason: 'the open arrow of the selected row, in the list of this session',
+    },
+    {
+      match: '[id$="-lookup-trigger-button"]',
+      attribute: 'id',
+      pattern: FIELD_ID + 'lookup-trigger-button$',
+      template: '[id*="-$1-n"][id$="-lookup-trigger-button"]',
+      reason: 'the lookup button by the name of its field',
+    },
+    {
+      match: '[id*="-bar-page-n"]',
+      attribute: 'id',
+      pattern: '^(.+-bar-page-n\\d+)$',
+      template: '[id="$1"]',
+      reason: 'the tab by its session and its place in the bar',
+    },
+    {
+      kinds: ['row'],
+      match: 'div.Row[id*="-grid-"]',
+      attribute: 'id',
+      pattern: '(-grid-)',
+      template: 'div.Row.selected[id*="$1"]',
+      reason: 'whichever row is selected, never one record',
+    },
+    {
       match: 'input[id], textarea[id], select[id]',
       attribute: 'id',
       pattern: '-([a-z]{4,6}\\d{3}\\.[a-z0-9]+)(?:-|$)',
       template: '$tag[id*="-$1"]:not([id*="-grid-"])',
       reason: 'the form field by field code, kept apart from the list column with the same code',
+    },
+    {
+      match: 'input[id], textarea[id], select[id]',
+      attribute: 'id',
+      pattern: FIELD_ID + '((?:\\d+-)?[a-z]+(?:-[a-z]+)*)$',
+      template: '$tag[id*="-$1-n"][id$="-$2"]',
+      reason: 'the form field by its name in the session',
     },
     {
       match: '[id]',
@@ -83,10 +141,18 @@ export const inforLn = profile({
     { match: 'input[id$="-filter-value"], input[id$="-filter"]', kind: 'filter' },
     { match: '.Row [id*="-grid"]:not(input)', kind: 'cell' },
     { match: 'div.Row', kind: 'row' },
+    { match: '[id$="-lookup-trigger-button"]', kind: 'button' },
+    { match: '.MenuItem', kind: 'menu-item' },
+    { match: '[id*="-bar-page-n"]', kind: 'tab' },
     { match: '.TextInputField input', kind: 'text' },
     { match: '.Button, .ToolbarButton', kind: 'button' },
   ],
   codes: [
+    {
+      match: '[id$="-lookup-trigger-button"]',
+      attribute: 'id',
+      pattern: FIELD_ID + 'lookup-trigger-button$',
+    },
     {
       match: '[id]',
       attribute: 'id',
@@ -103,9 +169,27 @@ export const inforLn = profile({
     'std-file.print',
     'std-file.purge',
   ],
+  // "Continue" posts a batch once the printer is chosen, "Select" makes a payment advice, and "Print" can send, too.
+  doubtfulLabels: [
+    'Continue',
+    'Select',
+    'Print',
+    'Map',
+    'Compose',
+    'Calculate',
+    'Receive',
+    'Doubtful',
+    'Generate Lot',
+    'Generate Outbound Advice',
+    'Create Reversal Document',
+    'Copy Mapping Scheme',
+  ],
+  // LN writes the state of a control behind the name of its style.
+  disabledWhen: ['[class$="-disabled"]', '[class*="-disabled "]'],
   requiredMarkers: ['.MandatoryIcon'],
   busy: ['.WaitIndicator', '.BusyIndicator', ...SOHO_BUSY],
   overlays: ['.DialogWindow', '.WindowBase.Dialog'],
+  returnsChoice: 'div.Row.selected [id*="-drilldown-"]',
   headings: ['.WindowTitle', '.TitleBar .Title', 'h1'],
   screenToken: 'infor-ln',
   menu: {
@@ -116,6 +200,7 @@ export const inforLn = profile({
   keepsHiddenCopies: true,
   recordRows: ['div.Row'],
   dataEntry: 'type',
+  filtersOnEnter: true,
 })
 
 export const inforM3 = profile({
