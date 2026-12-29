@@ -41,6 +41,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
 - An application that belongs to another account: the tool waits while a person switches, and does not take the tab that
   Studio opened for another application
 - Signing in to Studio in the tab that it opens for that, and Studio's balloon over the next control inside of a frame
+- A portal with a part that never answers, from the capture or the click on; a loading sign that is only made transparent
 - Studio that cannot save: it is said at once, and the draft is saved when Apty can be reached again
 - "Select" about a field with a lookup button; a "menu" that can be a tab as well, which is asked about
 - A portal that gives every application the same address: a person opens the right one, and the preview gets back to it
@@ -189,8 +190,13 @@ With Studio 5.2.6 on a Mac and a real Infor LN, `doctor --live` recognised the a
 of 99** things, with every form opened and nothing saved. Studio opens in the tool's browser, the tool notices that the
 person has signed in, and it reads the list of applications.
 
-A first whole run ended before its first click, because LN shows its screens from a second address that the settings did not
-name. Since then the tool asks about such an address. That has not been run there again yet.
+With 1.0.0-rc.6 and the staging server, a person signed in, allowed the second address of LN, and `doctor --live` found
+**100 of 100** things.
+
+No whole run has got through there yet. The first ended before its first click, because of that second address. The next one,
+with a PDF, read it, made 49 steps and captured the first control. It then stood still at the click until it was stopped.
+A part of the portal that never answers does just that to rc.6, also with the build of the real Studio. Whether it was the
+cause there is not known. Since rc.7 such a part is left out, and the panel says what is waited for.
 
 ## The first real run
 
