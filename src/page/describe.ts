@@ -123,11 +123,15 @@ function headingAbove(filter: Element, profile: AppProfile): string {
   const leftOut = [MAYBE_VALUES, PART_TITLES, ...profile.headings].join(', ')
   const isLeftOut = (node: Node): boolean =>
     node instanceof Element && (node.matches(leftOut) || isRowLike(node, profile) || !isSeen(node))
+  // Another field to fill in belongs to the form around the list, which an empty list does not tell from its own.
+  const isOfForm = (field: Element): boolean =>
+    kindOf(field, profile) !== 'filter' && !profile.recordRows.some(row => closest(field, row))
   for (
     let outer = filter.parentElement, level = 0;
     outer && level < 8;
     outer = outer.parentElement, level++
   ) {
+    if (safeQuery(outer, TO_FILL_IN).some(isOfForm)) return ''
     const words = document.createTreeWalker(outer, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
       isLeftOut(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     )
@@ -167,7 +171,8 @@ const MAYBE_VALUES = `${VALUES}, ${LIST_OPENER}`
 
 // The title of an LN window can hold the record that is open in it.
 const TITLE = 'h1, [role="heading"][aria-level="1"], .WindowTitle'
-const NO_LABEL = `${MAYBE_VALUES}, ${TITLE}`
+/** What cannot be the label of a field that stands beside it. */
+const noLabel = (profile: AppProfile): string => [MAYBE_VALUES, TITLE, ...profile.headings].join(', ')
 
 const namedBy = (element: Element, attribute: string): Element[] => {
   const root = element.getRootNode() as Root
@@ -209,11 +214,11 @@ function textAfter(element: Element): string {
 }
 
 /** The cell with words before the one a field is alone in, through the tables that are there for the layout. */
-function cellBefore(element: Element): Element | null {
+function cellBefore(element: Element, profile: AppProfile): Element | null {
   let cell = closest(element, 'td')
   for (let level = 0; cell && level < 4 && fieldsIn(cell) < 2; level++) {
     const before = cell.previousElementSibling
-    if (before?.querySelector(MAYBE_VALUES)) return null
+    if (before?.querySelector(noLabel(profile))) return null
     if (before && visibleText(before, { limit: 80 })) return before
     const outer = parentOf(cell)
     cell = outer && closest(outer, 'td')
@@ -221,17 +226,18 @@ function cellBefore(element: Element): Element | null {
   return null
 }
 
-function nearbyText(element: Element): string {
+function nearbyText(element: Element, profile: AppProfile): string {
   if (element.matches(TICKS)) {
     const text = textAfter(element)
     if (text) return text
   }
-  const inCell = cellBefore(element)
+  const inCell = cellBefore(element, profile)
   if (inCell) return visibleText(inCell, { limit: 80 })
+  const excluded = noLabel(profile)
   let current: Element | null = element
   for (let level = 0; current && level < 4; level++) {
     for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-      if (sibling.querySelector(NO_LABEL) || sibling.matches(NO_LABEL)) return ''
+      if (sibling.querySelector(excluded) || sibling.matches(excluded)) return ''
       const text = isRendered(sibling) ? visibleText(sibling, { limit: 80 }) : ''
       if (text) return text
     }
@@ -334,17 +340,19 @@ export function labelOf(element: Element, profile: AppProfile): Named {
     [
       'nearby text',
       () => {
-        const text = showsValue(element) && !rowOf(element, profile) ? nearbyText(element) : ''
+        const text = showsValue(element) && !rowOf(element, profile) ? nearbyText(element, profile) : ''
         if (text.endsWith(':')) return text
         // A list of names to tick looks just like a form of options.
         if (element.matches(TICKS) && textAfter(element)) return ''
+        // Whatever stands around a list without headings says nothing certain about its filter.
+        if (kindOf(element, profile) === 'filter') return ''
         // Words from around the table a field stands in can be a record with a small form of its own.
-        const cell = cellBefore(element)
+        const cell = cellBefore(element, profile)
         const isAround = cell !== null && cell.nextElementSibling !== closest(element, 'td')
         return isAround || canBeInList(element) ? '' : text
       },
     ],
-    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element) : '')],
+    [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element, profile) : '')],
   ]
   let isAfterHidden = false
   for (const [source, read] of answers) {

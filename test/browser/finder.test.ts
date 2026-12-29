@@ -503,6 +503,22 @@ it.each(['search', 'text'])('does not take the title of the page for the name of
   expect((await app.inventory()).map(({ info }) => info.label)).toEqual([''])
 })
 
+it.each([
+  ['infor-m3', '<div id="panel-header">Jane Example</div><div><input></div>'],
+  ['infor-ln', '<div class="WindowTitle">Jane Example</div><div><input></div>'],
+  ['infor-ln', '<table><tr><td><h1>Jane Example</h1></td><td><input></td></tr></table>'],
+])('knows the titles of "%s" and takes none for the name of a field', async (id, body) => {
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], id)
+  expect((await app.inventory()).map(({ info }) => info.label)).toEqual([''])
+})
+
+it('does not look for the heading of a filter outside of an empty list', async () => {
+  const body = `<div class="WindowBase"></div><div>City <input></div><div>Jane Example</div><div><div><input id="a-filter-value"></div></div>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], 'infor-ln')
+  const [filter] = (await app.inventory()).filter(({ info }) => info.kind === 'filter')
+  expect(hasOwnName(filter!.info)).toBe(false)
+})
+
 it('does not read what stands in a closed part of the page', async () => {
   const hidden = '<div style="display: contents">Jane Example</div>'
   const body = `<fieldset><legend>Order <details><summary>More</summary>${hidden}</details></legend><button>Go</button></fieldset>`
