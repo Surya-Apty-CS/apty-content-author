@@ -103,7 +103,7 @@ const screens = {
       await chrome.tabs.create({ url: config.url.replace('127.0.0.1', 'other.localhost') })
       setTimeout(goHome, 1_500)
     }),
-    el('div', { 'data-qa': 'studio-popup-login-logo' }, 'Apty'),
+    el('div', { 'data-qa': 'studio-popup-common-login-logo' }, 'Apty'),
   ],
   home: () => [
     el(
