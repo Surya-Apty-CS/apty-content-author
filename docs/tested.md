@@ -15,6 +15,9 @@ pick, and takes no other pick for a while in frames within frames of another sit
 **Applications**
 
 - Infor LN: portal, frames, menu tree, session tabs, form and grid, through to preview
+- Infor LN again, with the page structure that was seen on a real LN and made-up data: fields named only by the text
+  beside them, lookup buttons without a name, tabs, filters, greyed-out menu entries, a lookup window, a message, and one
+  workflow through all of it without a question
 - athena: framesets, a frame of another site, a form in a shadow root
 - Lightning: nested shadow roots, changing IDs, a hidden copy of the form
 - Equal labels, a closed shadow root, no fitting label
@@ -62,6 +65,7 @@ pick, and takes no other pick for a while in frames within frames of another sit
   the press
 - Frames that have another name on the next visit, noticed at once or only in the preview, and frames whose balloon comes
   too late for Studio; a preview that Studio ends itself in the moment the tool wants to end it
+- A press in the preview that Apty misses: it is played again, and the step after it is not blamed
 - Studio in a wide and in a narrow window
 - A balloon that lies behind something, a second tab of the application, a preview ended by another tab
 - Every setting of a step: entered, read back from the server, and seen in the preview
@@ -138,6 +142,7 @@ table says so, and nothing was published.
 | Signing in to Studio by hand, then `doctor --live`, and a run of 3 steps                                                                                                                                                                    | 100 of 100 found; all played, 80 seconds                                                                                                                                                                                                                                           |
 | Apty going away in the middle of a run and coming back                                                                                                                                                                                      | Said within 10 seconds, saved after "Try again", all played                                                                                                                                                                                                                        |
 | 13 steps in the LN copy, with a record of a list named in three ways, three runs at the same time                                                                                                                                           | All played, 224 to 244 seconds                                                                                                                                                                                                                                                     |
+| 9 steps in the second LN copy, with the page structure of a real LN: a lookup window with a filter, taking the record over, a tab, a line of a list, an entry of the **Actions** menu that is grey until then, a field                      | All 10 played, 179 and 182 seconds, two runs at the same time. The tool added the step that takes the record over                                                                                                                                                                  |
 | 7 steps in the LN copy: portal, frame within a frame, menu tree, form                                                                                                                                                                       | All played, 140 seconds                                                                                                                                                                                                                                                            |
 | 4 steps on a page without frames                                                                                                                                                                                                            | All played, 45 seconds                                                                                                                                                                                                                                                             |
 | A message, an extra button, colour, side, distance, a branch and an entry point                                                                                                                                                             | Played both ways, 58 seconds                                                                                                                                                                                                                                                       |
@@ -180,8 +185,12 @@ The first step is the slow one, because Studio has to begin capturing. `report.h
 - The question about the application's own preset for balloons
 - **Settings, messages and branches with the real server.** `doctor --live` opens each of these forms, so run it before
   anything else.
+- **Infor M3 and the other Infor products.** What was learned from LN about labels in tables, windows and waiting works in
+  every application, but no page of M3 was at hand to check its profile. Run `inspect` there first.
 - Infor FSM, HR Talent and CSD, athena, Salesforce, Workday, Dynamics, ServiceNow and Oracle: their profiles come from
   general knowledge, not from a live system. Run `inspect` on them first.
+- Choosing a record in LN by its place: the balloon stands on the row that was used, which can hold another record for the
+  next user. The report says "depends on the position" there. Check that the text of the step names the right record.
 - Windows
 
 ## Seen on the real system

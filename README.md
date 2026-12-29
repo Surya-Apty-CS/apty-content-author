@@ -213,4 +213,5 @@ npm run author -- inspect
 ## More
 
 - [How it works, and what it covers](docs/how-it-works.md)
+- [Pilot guide: what to try first, and what to report](docs/pilot.md)
 - [What has been tested, and what has not](docs/tested.md)
