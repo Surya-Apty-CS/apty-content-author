@@ -42,6 +42,18 @@ describe('choosing a control without AI', () => {
     expect(decided(planStep({ label: 'Master Data' }), items).kind).toBe('twins')
   })
 
+  it('asks when a "menu" can be a tab as well, unless the plan names the way to it', () => {
+    const entry = info({ id: 1, label: 'Contacts', kind: 'menu-item', menuPath: ['Master Data'] })
+    const tab = info({ id: 2, label: 'Contacts', kind: 'tab' })
+    const step = planStep({ label: 'Contacts', kind: 'menu-item' })
+    expect(decided(step, [entry, tab]).kind).toBe('twins')
+    expect(decided({ ...step, menuPath: ['Master Data'] }, [entry, tab])).toEqual({
+      kind: 'certain',
+      item: entry,
+    })
+    expect(decided({ ...step, kind: 'tab' }, [entry, tab])).toEqual({ kind: 'certain', item: tab })
+  })
+
   it('tells equal labels apart by section', () => {
     const items = [
       info({ id: 1, label: 'Edit', section: 'Billing' }),
