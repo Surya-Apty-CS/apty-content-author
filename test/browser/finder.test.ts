@@ -371,6 +371,10 @@ it.each([
       <tr><td>Jane Example</td><td><table><tr><td><input></td></tr></table></td></tr></table>`,
   ],
   [
+    'words before a field in a layout table inside the first row of a list without headings',
+    '<table><tr><td>Jane Example</td><td><table><tr><td><input></td></tr></table></td></tr></table>',
+  ],
+  [
     'a button in a list inside the record',
     CUSTOMERS(
       `Jane Example<table><tr><th>Order</th><th>Act</th></tr><tr><td>1</td><td>${EDIT}</td></tr></table>`,
@@ -491,6 +495,12 @@ it.each([
       .flatMap(({ label, sectionForAi }) => [label, sectionForAi])
       .join(),
   ).not.toMatch(/Jane|Example/)
+})
+
+it.each(['search', 'text'])('does not take the title of the page for the name of a %s field', async type => {
+  const body = `<h1>Jane Example</h1><div><input type="${type}"></div>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`)
+  expect((await app.inventory()).map(({ info }) => info.label)).toEqual([''])
 })
 
 it('does not read what stands in a closed part of the page', async () => {

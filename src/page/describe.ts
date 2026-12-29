@@ -110,16 +110,19 @@ const headingsOf = remembering(table => safeQuery(table, 'thead tr:last-child > 
 
 /** How far above a filter its heading can stand, in pixels. */
 const HEADING_GAP = 80
+/** What names a part of the page, and no column. It can be the record that is open there. */
+const PART_TITLES = 'h1, h2, h3, h4, h5, h6, [role="heading"], header, caption, legend'
 
 /**
  * The heading of a list's filter where the list is built of plain boxes: the words nearest above it, in the same
- * column. Records stand below a filter, and never count.
+ * column. Records stand below a filter, and never count, nor does what stands around the list.
  */
 function headingAbove(filter: Element, profile: AppProfile): string {
   const box = filter.getBoundingClientRect()
   const middle = box.x + box.width / 2
+  const leftOut = [MAYBE_VALUES, PART_TITLES, ...profile.headings].join(', ')
   const isLeftOut = (node: Node): boolean =>
-    node instanceof Element && (node.matches(MAYBE_VALUES) || isRowLike(node, profile) || !isSeen(node))
+    node instanceof Element && (node.matches(leftOut) || isRowLike(node, profile) || !isSeen(node))
   for (
     let outer = filter.parentElement, level = 0;
     outer && level < 8;
@@ -138,6 +141,7 @@ function headingAbove(filter: Element, profile: AppProfile): string {
         nearest = { gap, text: visibleText(holder, { limit: 80 }) }
     }
     if (nearest.text) return nearest.text
+    if (safeQuery(outer, profile.recordRows.join(', ')).length > 0) return ''
   }
   return ''
 }
@@ -160,6 +164,10 @@ function columnOf(element: Element, withValues = false): string {
 const LIST_OPENER = '[aria-haspopup="listbox"]'
 /** A button that opens a list shows a value or says what it is for. Nothing else is named by it, to be safe. */
 const MAYBE_VALUES = `${VALUES}, ${LIST_OPENER}`
+
+// The title of an LN window can hold the record that is open in it.
+const TITLE = 'h1, [role="heading"][aria-level="1"], .WindowTitle'
+const NO_LABEL = `${MAYBE_VALUES}, ${TITLE}`
 
 const namedBy = (element: Element, attribute: string): Element[] => {
   const root = element.getRootNode() as Root
@@ -223,7 +231,7 @@ function nearbyText(element: Element): string {
   let current: Element | null = element
   for (let level = 0; current && level < 4; level++) {
     for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-      if (sibling.querySelector(MAYBE_VALUES) || sibling.matches(MAYBE_VALUES)) return ''
+      if (sibling.querySelector(NO_LABEL) || sibling.matches(NO_LABEL)) return ''
       const text = isRendered(sibling) ? visibleText(sibling, { limit: 80 }) : ''
       if (text) return text
     }
@@ -330,8 +338,10 @@ export function labelOf(element: Element, profile: AppProfile): Named {
         if (text.endsWith(':')) return text
         // A list of names to tick looks just like a form of options.
         if (element.matches(TICKS) && textAfter(element)) return ''
+        // Words from around the table a field stands in can be a record with a small form of its own.
         const cell = cellBefore(element)
-        return canBeInList(element) || (cell && canBeInList(cell)) ? '' : text
+        const isAround = cell !== null && cell.nextElementSibling !== closest(element, 'td')
+        return isAround || canBeInList(element) ? '' : text
       },
     ],
     [MAYBE_RECORD, () => (showsValue(element) ? nearbyText(element) : '')],
@@ -429,9 +439,6 @@ const inWords = (names: readonly SectionName[]): string => names.map(({ text }) 
 /** A record can be the title of a page, and name the group of buttons in its row. */
 const mayBeTold = ({ outer, text, isTitle }: SectionName, profile: AppProfile): boolean =>
   !isTitle && !isInList(outer, profile) && !saysRecord(outer, text, profile)
-
-// The title of an LN window can hold the record that is open in it.
-const TITLE = 'h1, [role="heading"][aria-level="1"], .WindowTitle'
 
 const nameOfSection = remembering((outer): SectionName => {
   const legend = outer.querySelector(':scope > legend, :scope > caption')
