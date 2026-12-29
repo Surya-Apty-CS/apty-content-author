@@ -1134,3 +1134,11 @@ it('tells the AI of controls, and not of what they show', async () => {
   expect(words).not.toMatch(/Example|Ltd/)
   for (const kept of ['Orders', 'Bills', 'Goods']) expect(words).toContain(kept)
 })
+
+it('says that only the part of the screen differs when the label is right', async () => {
+  const form = '<fieldset><legend>Address</legend><button>Close</button></fieldset>'
+  const { questions } = await search('Close', { section: 'Tax numbers' }, form)
+  expect(questions.map(({ detail }) => detail)).toEqual([
+    'Nothing with this label is in a part of the screen named "Tax numbers".',
+  ])
+})

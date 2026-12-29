@@ -394,6 +394,8 @@ describe('an LN screen two frames deep on another site', () => {
 
     await app.perform(name, 'type', 'Example Bikes')
     expect((await app.state(name)).hasValue).toBe(true)
+    await app.perform(name, 'select', 'Example Cars')
+    expect(await app.frames.call(name.frame, 'valueMatches', name.info.id, 'Example Cars')).toBe(true)
     expect(await app.problems(name, '#tccom4100s000-tccom100\\.nama-n4')).not.toEqual([])
     expect(await app.problems(name, '.TreeItem.hover')).toEqual([
       { part: '.hover', problem: 'describes a passing state' },

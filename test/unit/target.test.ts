@@ -89,6 +89,14 @@ describe('choosing a control without AI', () => {
     }
   })
 
+  it('takes a text field for one to select in, but only if there is no dropdown of that name', () => {
+    const step = planStep({ action: 'select', label: 'Country' })
+    const field = info({ id: 1, label: 'Country', kind: 'text' })
+    const dropdown = info({ id: 2, label: 'Country', kind: 'select' })
+    expect(decided(step, [field])).toEqual({ kind: 'certain', item: field })
+    expect(decided(step, [field, dropdown])).toEqual({ kind: 'certain', item: dropdown })
+  })
+
   it('never types into a button or clicks a record nobody asked for', () => {
     expect(decided(planStep({ action: 'type' }), [info()]).kind).toBe('nothing')
     expect(decided(planStep(), [info({ isRecordData: true })]).kind).toBe('nothing')

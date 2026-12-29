@@ -2,7 +2,7 @@ import type { Assistant, Choice } from '../ai/assistant.js'
 import type { AppDriver, Marked } from '../app/driver.js'
 import type { FoundRecord, Target } from '../app/screen.js'
 import type { PlanStep } from '../core/plan.js'
-import { similarity } from '../core/text.js'
+import { normalise, similarity } from '../core/text.js'
 import { AuthoringError, StoppedError, WITHHELD, type ElementInfo } from '../core/types.js'
 import { agrees, decide, fits, MAX_CANDIDATES, rank, resembles, type Ranked } from './target.js'
 import type { HumanQuestion, Option } from './human.js'
@@ -225,7 +225,9 @@ export async function find(step: PlanStep, given: FinderDeps): Promise<Found | W
           : listed.length > 0
             ? isPart
               ? 'No record was found that says exactly this. One says this and more.'
-              : 'Nothing carries exactly this label.'
+              : step.section && listed.some(({ info }) => normalise(info.label) === normalise(step.label))
+                ? `Nothing with this label is in a part of the screen named "${step.section}".`
+                : 'Nothing carries exactly this label.'
             : 'Nothing on this screen fits. Bring the application to the right screen, then choose "Look again".'
     const question: HumanQuestion = {
       stepId: step.id,

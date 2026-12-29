@@ -281,6 +281,8 @@ export class AppDriver extends AppScreen {
       case 'lookup':
         return this.enter(now, data ?? '', x, y)
       case 'select':
+        // It has no list to choose from.
+        if (now.info.kind === 'text' && !now.info.readOnly) return this.enter(now, data ?? '', x, y)
         await this.choose(now, data ?? '', x, y)
         break
     }
