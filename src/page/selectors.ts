@@ -49,8 +49,20 @@ const isUsableClass = (name: string, profile: AppProfile): boolean =>
 
 const quote = (value: string): string => value.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')
 
-const holdsSampleData = (value: string, samples: string[]): boolean =>
-  samples.some(sample => sample.length > 2 && value.toLowerCase().includes(sample.toLowerCase()))
+/** A value as short as "100" is also a part of names such as "tccom100", so it only counts where it stands alone. */
+const CHANCE_LENGTH = 4
+const holdsSampleData = (value: string, samples: string[]): boolean => {
+  const text = value.toLowerCase()
+  return samples.some(sample => {
+    if (sample.length <= 2) return false
+    const wanted = sample.toLowerCase()
+    if (sample.length > CHANCE_LENGTH) return text.includes(wanted)
+    return ` ${text} `.split(wanted).some((before, index, parts) => {
+      const after = parts[index + 1]
+      return after !== undefined && !/[\p{L}\p{N}]$/u.test(before) && !/^[\p{L}\p{N}]/u.test(after)
+    })
+  })
+}
 
 interface Context {
   profile: AppProfile

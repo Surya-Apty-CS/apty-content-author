@@ -401,6 +401,21 @@ describe('an LN screen two frames deep on another site', () => {
   })
 })
 
+describe('a sample value in a selector', () => {
+  it('counts when it is short only where it stands alone, as a table can have the same number in its name', async () => {
+    const app = await open(browser, `${apps.inner}/ln`, ['100', 'Example Bikes'], 'infor-ln')
+    const [any] = await app.inventory()
+    const holdsSample = async (selector: string) =>
+      (await app.problems(any!, selector)).some(({ problem }) => problem === 'contains the sample data')
+    expect(await holdsSample('input[id*="-tccom100.nama"]')).toBe(false)
+    expect(await holdsSample('[id="rate-1000"]')).toBe(false)
+    expect(await holdsSample('[id="rate-100"]')).toBe(true)
+    expect(await holdsSample('[data-code="tccom100 100"]')).toBe(true)
+    expect(await holdsSample('[title="100"]')).toBe(true)
+    expect(await holdsSample('[title="Open theExample Bikes2"]')).toBe(true)
+  })
+})
+
 describe('an athena screen: framesets, another site, and a form in a shadow root', () => {
   it('finds, fills and looks up fields through all of it', async () => {
     const app = await open(browser, `${apps.outer}/athena`)
