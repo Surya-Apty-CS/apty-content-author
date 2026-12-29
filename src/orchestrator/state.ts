@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from 'node:util'
-import { frameUrl, isGone, SilentFrame } from '../app/frames.js'
+import { frameUrl, isGone } from '../app/frames.js'
+import { SilentFrame } from '../browser/answers.js'
 import type { Target } from '../app/screen.js'
 import { HandedBack } from '../core/control.js'
 import type { StepRecord } from '../core/ledger.js'

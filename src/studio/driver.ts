@@ -1,4 +1,5 @@
 import type { Locator, Page, Response } from 'playwright'
+import { answering, ask } from '../browser/answers.js'
 import { ONE_PRESS, type RunControl } from '../core/control.js'
 import { squash } from '../core/text.js'
 import { AuthoringError } from '../core/types.js'
@@ -307,13 +308,15 @@ export class StudioDriver extends Playback {
   /** Studio's own balloon can lie over the next element. */
   async hideBalloon(): Promise<void> {
     // It is drawn in the frame of its element.
-    for (const frame of this.hostPage.frames()) {
+    const buttons = answering(this.hostPage).map(async frame => {
       const hide = frame.getByRole('button', { name: HIDE_BALLOON, exact: true })
-      if ((await hide.count().catch(() => 0)) > 0)
+      return (await ask(frame, () => hide.count()).catch(() => 0)) > 0 ? hide.first() : null
+    })
+    for (const hide of await Promise.all(buttons))
+      if (hide)
         await this.control
-          .acting(() => hide.first().click({ timeout: 3_000, force: true }), ONE_PRESS)
+          .acting(() => hide.click({ timeout: 3_000, force: true }), ONE_PRESS)
           .catch(() => undefined)
-    }
   }
 
   /**

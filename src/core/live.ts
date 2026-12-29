@@ -14,6 +14,7 @@ export interface Box {
 
 export type LiveEvent =
   | { type: 'doing'; stepId: string | null; text: string; why?: string }
+  | { type: 'waiting'; why: string }
   /** Where the pointer is, as a fraction of the application's window. */
   | { type: 'pointer'; x: number; y: number }
   | { type: 'target'; stepId: string; label: string; place: string; box?: Box }

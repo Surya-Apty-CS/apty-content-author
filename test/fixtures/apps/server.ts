@@ -80,6 +80,7 @@ export async function startFixtureApps(): Promise<FixtureApps> {
       })
       return
     }
+    if (url.pathname === '/never-answers') return
     const { port } = server.address() as AddressInfo
     const session = `k7x${Math.random().toString(36).slice(2)}`
     const word = Array.from({ length: 9 }, () => 'bdfgklmnprst'[Math.floor(Math.random() * 12)]).join('')

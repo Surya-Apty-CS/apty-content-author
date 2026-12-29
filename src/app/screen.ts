@@ -1,4 +1,5 @@
 import type { Dialog, Download, Frame, Page } from 'playwright'
+import { inTime } from '../browser/answers.js'
 import { RunControl } from '../core/control.js'
 import type { LiveEvent, Speed } from '../core/live.js'
 import { normalise, similarity } from '../core/text.js'
@@ -54,6 +55,9 @@ export const DEFAULT_TIMING: Timing = { settle: 30_000, quiet: 400, action: 15_0
 
 /** A screen on which nothing has moved for this long is not about to show something new. */
 const STILL = 5_000
+/** After this long, a person wants to know what the tool waits for. */
+const WORTH_TELLING = 4_000
+const NO_ANSWER = 'A part of the page does not answer.'
 /** How long a page and its lists may be scrolled through for one thing. */
 const SCROLLING = 40_000
 /** How long the search for a control goes on without one that was not there before, as in a long list of records. */
@@ -211,6 +215,19 @@ export class AppScreen {
    * silent (clocks, live feeds) are accepted at the end of the wait, unless a loading sign is still up.
    */
   async settle(timeout = this.timing.settle): Promise<{ ready: boolean; busy: boolean }> {
+    const waiting = { why: NO_ANSWER }
+    const telling = setTimeout(() => this.live.tell({ type: 'waiting', why: waiting.why }), WORTH_TELLING)
+    try {
+      return await this.untilStill(timeout, waiting)
+    } finally {
+      clearTimeout(telling)
+    }
+  }
+
+  private async untilStill(
+    timeout: number,
+    waiting: { why: string },
+  ): Promise<{ ready: boolean; busy: boolean }> {
     const deadline = Date.now() + timeout
     const noisyAfter = Date.now() + Math.min(timeout, Math.max(6_000, this.timing.quiet * 8))
     let busy = false
@@ -233,6 +250,7 @@ export class AppScreen {
       const missing = this.timing.quiet - Math.min(...seen.map(({ quietFor }) => quietFor))
       if (!busy && !isLoading && (missing <= 0 || Date.now() > noisyAfter))
         return { ready: true, busy: false }
+      waiting.why = busy ? 'It shows a loading sign.' : isLoading ? NO_ANSWER : 'The page keeps changing.'
       // A loading sign goes with a change, which wakes this at once. The rest is for messages that got lost.
       if (busy) await this.nextChange(250)
       else await sleep(isLoading ? 60 : Math.max(10, Math.min(missing, this.timing.quiet)), this.signal)
@@ -441,15 +459,15 @@ export class AppScreen {
     const { frame, info } = target
     await this.frames.call(frame, 'scrollIntoView', info.id)
     for (let outer: Frame | null = frame; outer?.parentFrame(); outer = outer.parentFrame()) {
-      const element = await outer.frameElement()
+      const element = await inTime(outer.frameElement())
       await element.scrollIntoViewIfNeeded({ timeout: this.timing.action }).catch(() => undefined)
     }
     const handle = await this.frames.handle(frame, info.id)
-    let previous = await handle?.boundingBox()
+    let previous = handle && (await inTime(handle.boundingBox()))
     const steady = await poll(
       async () => {
         await sleep(60, this.signal)
-        const box = (await handle?.boundingBox()) ?? null
+        const box = handle && (await inTime(handle.boundingBox()))
         const same = box && previous && Math.abs(box.x - previous.x) < 1 && Math.abs(box.y - previous.y) < 1
         previous = box
         return same ? box : null
@@ -473,23 +491,25 @@ export class AppScreen {
   /** Something in an outer frame can cover the whole inner frame, which the inner frame cannot see. */
   private async assertFramesReach(frame: Frame, x: number, y: number, label: string): Promise<void> {
     for (let current: Frame | null = frame; current?.parentFrame(); current = current.parentFrame()) {
-      const element = await current.frameElement()
-      const box = await element.boundingBox()
+      const element = await inTime(current.frameElement())
+      const box = await inTime(element.boundingBox())
       const parentBox = current.parentFrame()!.parentFrame()
-        ? await (await current.parentFrame()!.frameElement()).boundingBox()
+        ? await inTime((await inTime(current.parentFrame()!.frameElement())).boundingBox())
         : { x: 0, y: 0 }
       if (!box || !parentBox) continue
-      const covered = await element.evaluate(
-        (node, point) => {
-          let found = document.elementFromPoint(point.x, point.y)
-          while (found?.shadowRoot) {
-            const inner: Element | null = found.shadowRoot.elementFromPoint(point.x, point.y)
-            if (!inner || inner === found) break
-            found = inner
-          }
-          return found === null || found === node ? null : found.localName
-        },
-        { x: x - parentBox.x, y: y - parentBox.y },
+      const covered = await inTime(
+        element.evaluate(
+          (node, point) => {
+            let found = document.elementFromPoint(point.x, point.y)
+            while (found?.shadowRoot) {
+              const inner: Element | null = found.shadowRoot.elementFromPoint(point.x, point.y)
+              if (!inner || inner === found) break
+              found = inner
+            }
+            return found === null || found === node ? null : found.localName
+          },
+          { x: x - parentBox.x, y: y - parentBox.y },
+        ),
       )
       if (covered) throw new AuthoringError(`"${label}" is behind a ${covered} on the page around it.`)
     }

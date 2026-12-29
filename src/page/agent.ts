@@ -27,6 +27,7 @@ import {
   deepestAt,
   isClosedHost,
   isOurs,
+  isOpaque,
   isRendered,
   onShadowRoot,
   queryDeep,
@@ -217,7 +218,7 @@ function createAgent(): PageAgent {
     if (detected && (isRecognised || isFresh)) return detected
     detectedAt = performance.now()
     const roots = [...rootsOf(document)]
-    const marked = PROFILES.find(candidate => queryDeep(candidate.markers, false, roots) !== null)
+    const marked = PROFILES.find(candidate => queryDeep(candidate.markers, undefined, roots) !== null)
     const wanted = settings.profileId ? getProfile(settings.profileId) : null
     // The chosen application describes the frame that holds it; the shell around it keeps its own rules.
     const isShell = wanted?.id.startsWith('infor-') && window === window.top
@@ -248,7 +249,7 @@ function createAgent(): PageAgent {
   listen()
 
   const heading = (current: AppProfile): string => {
-    const found = queryDeep(current.headings, true)
+    const found = queryDeep(current.headings, isRendered)
     return found && !rowOf(found, current) ? visibleText(found, { limit: 100 }) : ''
   }
 
@@ -313,9 +314,9 @@ function createAgent(): PageAgent {
         screenToken: screenTokenOf(current),
         heading: heading(current),
         title: squash(document.title),
-        busy: queryDeep(current.busy, true) !== null,
-        overlayOpen: queryDeep(current.overlays, true) !== null,
-        passwordField: queryDeep(['input[type="password"]'], true) !== null,
+        busy: queryDeep(current.busy, isOpaque) !== null,
+        overlayOpen: queryDeep(current.overlays, isRendered) !== null,
+        passwordField: queryDeep(['input[type="password"]'], isRendered) !== null,
         shadowRoots: lastWalk.shadowRoots,
         closedShadowRoots: lastWalk.closedRoots,
         elementsSeen: lastWalk.visited,
@@ -559,7 +560,7 @@ function createAgent(): PageAgent {
       presses = []
       return {
         quietFor: performance.now() - lastChange,
-        busy: queryDeep(profile().busy, true) !== null,
+        busy: queryDeep(profile().busy, isOpaque) !== null,
         presses: taken,
       }
     },

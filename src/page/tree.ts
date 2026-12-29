@@ -104,14 +104,14 @@ export function* rootsOf(root: Root): Generator<Root> {
 /** Searches every root. Pass `roots` to search for several things without looking for the roots each time. */
 export function queryDeep(
   selectors: readonly string[],
-  onlyRendered = false,
+  counts: (element: Element) => boolean = () => true,
   roots: Iterable<Root> = rootsOf(document),
 ): Element | null {
   if (selectors.length === 0) return null
   for (const root of roots) {
     for (const selector of selectors) {
       for (const found of safeQuery(root, selector)) {
-        if (!isOurs(found) && (!onlyRendered || isRendered(found))) return found
+        if (!isOurs(found) && counts(found)) return found
       }
     }
   }
@@ -134,6 +134,12 @@ export const isRendered = (element: Element): boolean =>
         checkVisibilityCSS: true,
       } as CheckVisibilityOptions)
     : element.getClientRects().length > 0
+
+/** Some applications only make their loading sign transparent when they are done. */
+export const isOpaque = (element: Element): boolean =>
+  isRendered(element) &&
+  (typeof element.checkVisibility !== 'function' ||
+    element.checkVisibility({ opacityProperty: true } as CheckVisibilityOptions))
 
 /** Whether the words in an element are seen. A box with `display: contents` is not drawn itself, but they are. */
 export function isSeen(element: Element): boolean {

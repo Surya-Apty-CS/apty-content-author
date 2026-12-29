@@ -1,4 +1,5 @@
 import type { Frame, Locator } from 'playwright'
+import { answering, ask } from '../browser/answers.js'
 import { ONE_PRESS } from '../core/control.js'
 import type { Highlight } from '../core/settings.js'
 import { squash } from '../core/text.js'
@@ -65,36 +66,37 @@ export class Playback extends Drawing {
 
   /** What the preview shows on the application right now, in whichever frame it shows it. */
   async previewSign(): Promise<PreviewSign | null> {
-    for (const frame of this.hostPage.frames()) {
-      if (frame.isDetached()) continue
-      try {
-        const balloon = this.balloonIn(frame)
-        if (await balloon.isVisible()) {
-          // Read in one go and with a short limit: a balloon can go at any moment.
-          const stepName = await balloon.evaluate(
-            (element, name) => {
-              const holder = element.hasAttribute(name) ? element : element.querySelector(`[${name}]`)
-              return holder?.getAttribute(name) ?? (element as HTMLElement).innerText
-            },
-            MARKERS.playback.stepName,
-            { timeout: 500 },
-          )
-          return {
-            kind: 'balloon',
-            stepName: squash(stepName),
-            frame,
-            hasNext: await this.isShown(MARKERS.playback.next, frame),
-            hasDone: await this.isShown(MARKERS.playback.done, frame),
-          }
-        }
-        for (const card of await frame.locator('[data-qa^="workflow-recovery["]').all()) {
-          const order = BROKEN_STEP.exec((await card.getAttribute('data-qa')) ?? '')?.[1]
-          // Without a stored picture, Studio leaves the card empty.
-          if (order) return { kind: 'broken', order: Number(order) }
-        }
-      } catch {
-        continue
+    for (const frame of answering(this.hostPage)) {
+      const sign = await ask(frame, () => this.signIn(frame)).catch(() => null)
+      if (sign) return sign
+    }
+    return null
+  }
+
+  private async signIn(frame: Frame): Promise<PreviewSign | null> {
+    const balloon = this.balloonIn(frame)
+    if (await balloon.isVisible()) {
+      // Read in one go and with a short limit: a balloon can go at any moment.
+      const stepName = await balloon.evaluate(
+        (element, name) => {
+          const holder = element.hasAttribute(name) ? element : element.querySelector(`[${name}]`)
+          return holder?.getAttribute(name) ?? (element as HTMLElement).innerText
+        },
+        MARKERS.playback.stepName,
+        { timeout: 500 },
+      )
+      return {
+        kind: 'balloon',
+        stepName: squash(stepName),
+        frame,
+        hasNext: await this.isShown(MARKERS.playback.next, frame),
+        hasDone: await this.isShown(MARKERS.playback.done, frame),
       }
+    }
+    for (const card of await frame.locator('[data-qa^="workflow-recovery["]').all()) {
+      const order = BROKEN_STEP.exec((await card.getAttribute('data-qa')) ?? '')?.[1]
+      // Without a stored picture, Studio leaves the card empty.
+      if (order) return { kind: 'broken', order: Number(order) }
     }
     return null
   }
@@ -139,14 +141,8 @@ export class Playback extends Drawing {
   /** The highlight is drawn in the frame of its element, which need not be the balloon's. */
   async showsHighlight(highlight: Highlight): Promise<boolean> {
     const marker = highlight === 'focus' ? MARKERS.playback.focus : MARKERS.playback.highlight
-    for (const frame of this.hostPage.frames())
-      if (
-        !frame.isDetached() &&
-        (await this.at(marker, frame)
-          .count()
-          .catch(() => 0)) > 0
-      )
-        return true
+    for (const frame of answering(this.hostPage))
+      if ((await ask(frame, () => this.at(marker, frame).count()).catch(() => 0)) > 0) return true
     return false
   }
 

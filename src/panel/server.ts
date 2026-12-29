@@ -57,6 +57,8 @@ function lineFor(event: LiveEvent): Omit<Line, 'number'> | null {
   switch (event.type) {
     case 'doing':
       return { from: 'tool', text: event.text, ...(event.why ? { why: event.why } : {}) }
+    case 'waiting':
+      return { from: 'tool', text: 'Waiting for the application', why: event.why }
     case 'repair':
       return { from: 'tool', text: event.text, tone: 'good' }
     case 'plan-changed':

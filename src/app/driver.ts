@@ -14,6 +14,7 @@ import { poll, sleep } from '../core/wait.js'
 import type { Judged, PressResult } from '../page/guard.js'
 import { consequenceOf, isKnownByPicture, isWorse } from '../policy/consequence.js'
 import { getProfile, type AppProfile } from '../profiles/index.js'
+import { isEmpty } from '../browser/answers.js'
 import { isAway, isGone } from './frames.js'
 import { AppScreen, type Target } from './screen.js'
 
@@ -68,7 +69,14 @@ export class AppDriver extends AppScreen {
    */
   async shielded(press: () => Promise<void>): Promise<void> {
     const shield = (up: boolean) =>
-      Promise.allSettled(this.frames.all().map(frame => this.frames.call(frame, 'shield', up)))
+      Promise.allSettled(
+        this.frames.all().map(frame =>
+          this.frames.call(frame, 'shield', up).catch((error: unknown) => {
+            // Nothing can be pressed where there is no document.
+            if (!isEmpty(frame)) throw error
+          }),
+        ),
+      )
     try {
       for (const put of await shield(true))
         if (put.status === 'rejected' && !isGone(put.reason)) throw put.reason

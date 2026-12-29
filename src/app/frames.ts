@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { ElementHandle, Frame, JSHandle, Page } from 'playwright'
 import { randomBytes } from 'node:crypto'
+import { answering, ask, inTime, SilentFrame } from '../browser/answers.js'
 import { AuthoringError } from '../core/types.js'
 import type { PageAgent, PageMessage, Settings } from '../page/agent.js'
 
@@ -20,31 +21,8 @@ const GONE =
 export const isGone = (error: unknown): boolean =>
   error instanceof Error && !(error instanceof AuthoringError) && GONE.test(error.message)
 
-/** The frame is there and says nothing: it is busy, or about to be replaced. Nothing may be concluded from it. */
-export class SilentFrame extends AuthoringError {
-  constructor() {
-    super('A part of the page did not answer.', 'The application may be busy. Try again in a moment.')
-  }
-}
-
 /** For whoever only wants to know what can be read right now. A check must not take silence for "nothing there". */
 export const isAway = (error: unknown): boolean => isGone(error) || error instanceof SilentFrame
-
-const PATIENCE = 8_000
-
-/** A frame that is being replaced never answers, so no call into one may wait without end. */
-async function inTime<T>(work: Promise<T>, patience = PATIENCE): Promise<T> {
-  let timer: NodeJS.Timeout | undefined
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new SilentFrame()), patience)
-  })
-  try {
-    return await Promise.race([work, late])
-  } finally {
-    clearTimeout(timer)
-    work.catch(() => undefined)
-  }
-}
 
 /** A frame as a person would name it, for reports. Addresses are left out because they hold session IDs. */
 export const frameLabel = (frame: Frame): string =>
@@ -114,17 +92,19 @@ export class FrameSet {
     // With the settings from the start, a press in a new document is heard before anybody asks it anything.
     const start = `Reflect.get(globalThis, Symbol.for('apty-content-author')).configure(${JSON.stringify(this.settings)})`
     await this.page.addInitScript({ content: `${agentSource()};${start}` })
-    await Promise.all(this.all().map(frame => inTime(this.ensure(frame)).catch(() => undefined)))
+    await Promise.all(this.all().map(frame => ask(frame, () => this.ensure(frame)).catch(() => undefined)))
   }
 
   async configure(settings: Settings): Promise<void> {
     this.settings = { ...settings, channel: this.channel }
-    await Promise.all(this.all().map(frame => inTime(this.ensure(frame, true)).catch(() => undefined)))
+    await Promise.all(
+      this.all().map(frame => ask(frame, () => this.ensure(frame, true)).catch(() => undefined)),
+    )
   }
 
-  /** Frames still attached, outermost first. */
+  /** Frames still attached that have something to say, outermost first. */
   all(): Frame[] {
-    return this.page.frames().filter(frame => !frame.isDetached())
+    return answering(this.page)
   }
 
   private async ensure(frame: Frame, force = false): Promise<void> {
@@ -161,10 +141,10 @@ export class FrameSet {
         },
         [name, args] as [K, unknown[]],
       )
-    let answer = await inTime(run())
+    let answer = await ask(frame, run)
     if (answer.missing) {
-      await inTime(this.ensure(frame, true))
-      answer = await inTime(run())
+      await ask(frame, () => this.ensure(frame, true))
+      answer = await ask(frame, run)
     }
     if (answer.missing) throw new AuthoringError(`The page reader could not start in ${frameLabel(frame)}.`)
     return (answer.value === undefined ? undefined : JSON.parse(answer.value)) as ReturnType<PageAgent[K]>

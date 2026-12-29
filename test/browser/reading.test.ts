@@ -2,7 +2,8 @@ import type { Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AppDriver } from '../../src/app/driver.js'
 import type { Target } from '../../src/app/screen.js'
-import { SilentFrame } from '../../src/app/frames.js'
+import type { LiveEvent } from '../../src/core/live.js'
+import { SilentFrame } from '../../src/browser/answers.js'
 import { lastingProblems } from '../../src/checker/selection.js'
 import { startFixtureApps, type FixtureApps } from '../fixtures/apps/server.js'
 import { launch, named, open } from './open.js'
@@ -418,6 +419,50 @@ describe('a sample value in a selector', () => {
     expect(await holdsSample('[data-code="tccom100 100"]')).toBe(true)
     expect(await holdsSample('[title="100"]')).toBe(true)
     expect(await holdsSample('[title="Open theExample Bikes2"]')).toBe(true)
+  })
+})
+
+describe('a loading sign of LN', () => {
+  it('counts only as long as it can be seen, also when it is just made transparent', async () => {
+    const app = await open(browser, `${apps.inner}/ln`, [], 'infor-ln')
+    const show = (opacity: string) =>
+      app.page.evaluate(value => {
+        document.querySelector('.BusyIndicator')?.remove()
+        const sign = Object.assign(document.createElement('div'), {
+          className: 'BusyIndicator',
+          textContent: 'Loading',
+        })
+        sign.style.opacity = value
+        document.body.append(sign)
+      }, opacity)
+    await show('1')
+    expect(await app.settle(1_000)).toEqual({ ready: false, busy: true })
+    await show('0')
+    expect(await app.settle(5_000)).toEqual({ ready: true, busy: false })
+  })
+})
+
+describe('a part of a portal that never answers', () => {
+  it('is waited for once, with a word about it, and seen again when its content comes after all', async () => {
+    const why: string[] = []
+    const tell = (event: LiveEvent) => {
+      if (event.type === 'waiting') why.push(event.why)
+    }
+    const app = await open(browser, `${apps.outer}/awkward`, [], null, { tell })
+    await app.page.evaluate(() => {
+      const frame = document.createElement('iframe')
+      frame.src = '/never-answers'
+      document.body.prepend(frame)
+    })
+    expect(await app.settle()).toEqual({ ready: true, busy: false })
+    expect(why).toEqual(['A part of the page does not answer.'])
+    const before = Date.now()
+    await app.settle()
+    expect(Date.now() - before).toBeLessThan(3_000)
+    await app.page.evaluate(() => {
+      document.querySelector('iframe')!.src = '/office'
+    })
+    await vi.waitFor(async () => expect(await named(app, 'New')).toBeTruthy(), 8_000)
   })
 })
 
