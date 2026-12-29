@@ -524,6 +524,17 @@ it.each([
   expect(hasOwnName(filter!.info)).toBe(false)
 })
 
+it.each([
+  ['two filters', '<input id="a-filter-value"><input id="b-filter-value">'],
+  ['a filter and rows', '<input id="a-filter-value"><div class="Row"><div>1</div></div>'],
+])('does not tell the AI what stands above %s across all columns', async (_, list) => {
+  const body = `<div class="WindowBase"></div><div><div>Jane Example</div>${list}</div>`
+  const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], 'infor-ln')
+  const filters = (await app.inventory()).filter(({ info }) => info.kind === 'filter')
+  expect(filters.length).toBeGreaterThan(0)
+  expect(filters.some(({ info }) => hasOwnName(info))).toBe(false)
+})
+
 it('does not read what stands in a closed part of the page', async () => {
   const hidden = '<div style="display: contents">Jane Example</div>'
   const body = `<fieldset><legend>Order <details><summary>More</summary>${hidden}</details></legend><button>Go</button></fieldset>`

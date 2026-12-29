@@ -110,13 +110,16 @@ const headingsOf = remembering(table => safeQuery(table, 'thead tr:last-child > 
 
 /** How far above a filter its heading can stand, in pixels. */
 const HEADING_GAP = 80
+/** How much wider than its filter the heading of a column can be. */
+const WIDER_THAN_FILTER = 2
 /** What names a part of the page, and no column. It can be the record that is open there. */
 const PART_TITLES = 'h1, h2, h3, h4, h5, h6, [role="heading"], header, caption, legend'
 
 /**
  * The heading of a list's filter where the list is built of plain boxes: the words nearest above it, in the same
  * column. Records stand below a filter, and never count, nor does what stands around the list. It `isCertain` where a
- * row or another filter shows that this is the list. Anything else could be a record above an empty one.
+ * row or another filter shows that this is the list, and the words are no wider than a column. Anything else could be a
+ * record.
  */
 function headingAbove(filter: Element, profile: AppProfile): { text: string; isCertain: boolean } {
   const none = { text: '', isCertain: false }
@@ -139,17 +142,21 @@ function headingAbove(filter: Element, profile: AppProfile): { text: string; isC
     const words = document.createTreeWalker(outer, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
       isLeftOut(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     )
-    let nearest = { gap: HEADING_GAP, text: '' }
+    let nearest = { gap: HEADING_GAP, text: '', isColumn: false }
     for (let node = words.nextNode(); node; node = words.nextNode()) {
       const holder = node instanceof Text && squash(node.data) ? node.parentElement : null
       if (!holder) continue
       const { left, right, bottom, height } = holder.getBoundingClientRect()
       const gap = box.top - bottom
       if (height > 0 && left <= middle && right >= middle && gap >= -2 && gap < nearest.gap)
-        nearest = { gap, text: visibleText(holder, { limit: 80 }) }
+        nearest = {
+          gap,
+          text: visibleText(holder, { limit: 80 }),
+          isColumn: right - left <= box.width * WIDER_THAN_FILTER,
+        }
     }
     const hasFilters = fields.some(field => field !== filter && kindOf(field, profile) === 'filter')
-    if (nearest.text) return { text: nearest.text, isCertain: hasRows || hasFilters }
+    if (nearest.text) return { text: nearest.text, isCertain: nearest.isColumn && (hasRows || hasFilters) }
     if (hasRows) return none
   }
   return none
