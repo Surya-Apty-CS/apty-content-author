@@ -9,6 +9,7 @@ import {
   frameFieldName,
   FRAMES_OPENER,
   HIDE_BALLOON,
+  SAVE_FAILED,
   MARKERS,
   PAUSED,
   SHOWS_FRAMES,
@@ -504,12 +505,22 @@ export class StudioDriver extends Playback {
       return reopened
     }
     const response = await this.savingOnly(ownId, async () => {
-      const answer = this.popup
-        .waitForResponse(response => isSave(response.request()), { timeout: this.timing.save })
-        .catch(() => null)
+      const { save: timeout } = this.timing
+      const failure = this.at(MARKERS.common.snackbarTitle).filter({ hasText: SAVE_FAILED }).first()
+      const answer = Promise.race([
+        this.popup.waitForResponse(response => isSave(response.request()), { timeout }),
+        // When something before it goes wrong, such as storing the pictures, Studio never sends the save.
+        failure.waitFor({ timeout }).then(() => 'failed' as const),
+      ]).catch(() => null)
       await save.click({ timeout: this.timing.action })
       return answer
     })
+    if (response === 'failed') {
+      throw new AuthoringError(
+        'Studio could not save the draft.',
+        'What was captured is still in the Studio window, so leave it open. Check whether Apty can be reached, then try again.',
+      )
+    }
     if (!response) {
       throw new AuthoringError(
         'Studio did not answer the save.',

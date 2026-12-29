@@ -472,6 +472,16 @@ function capture() {
   draw()
   toHost({ type: 'mode', mode: capturing, multiple: true })
 }
+/** It stays until somebody closes it, and says no more than that. */
+function showFailure() {
+  const card = el(
+    'div',
+    {},
+    el('span', { 'data-qa': 'studio-snackbar-alert-title' }, 'Failed to save Workflow'),
+    button('studio-snackbar-alert-close-button', 'x', () => card.remove()),
+  )
+  document.body.append(card)
+}
 async function saveFlow() {
   flow.steps.forEach((step, index) => {
     step.order = index + 1
@@ -481,7 +491,12 @@ async function saveFlow() {
     flow.steps.forEach(step => {
       step.advanceOn = ['CLICK_NEXT']
     })
-  const answer = await api(flow.id ? 'PUT' : 'POST', flow.id ? `/workflow/${flow.id}` : '/workflow', flow)
+  const answer = await api(
+    flow.id ? 'PUT' : 'POST',
+    flow.id ? `/workflow/${flow.id}` : '/workflow',
+    flow,
+  ).catch(() => null)
+  if (!answer) return showFailure()
   // Only now does the answer take the place of what is on the screen, whatever has changed there meanwhile.
   await new Promise(resolve => setTimeout(resolve, 150))
   flow = answer

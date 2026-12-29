@@ -83,3 +83,33 @@ it.concurrent(
   },
   120_000,
 )
+
+it.concurrent(
+  'says at once that Studio could not save, and saves the draft when it can again',
+  async () => {
+    let isDown = true
+    const bench = await openBench(apps, '/office', ({ title }) => {
+      isDown = false
+      return title === 'The draft could not be saved' ? 'retry' : 'stop'
+    })
+    try {
+      await bench.session.context.route(/\/workflow/, route =>
+        isDown && route.request().method() === 'POST' ? route.abort('connectionrefused') : route.fallback(),
+      )
+      const result = await bench.run({
+        workflowName: 'Server away',
+        questions: [],
+        steps: [step({ id: 's1', label: 'New' })],
+      })
+      expect(result.problem).toBeNull()
+      expect(bench.questions.map(({ detail }) => detail)).toEqual([
+        expect.stringMatching(/^Studio could not save the draft\./),
+      ])
+      const drafts = [...apps.drafts.values()].filter(({ locales }) => locales[0]?.name === 'Server away')
+      expect(drafts).toHaveLength(1)
+    } finally {
+      await bench.close()
+    }
+  },
+  120_000,
+)
