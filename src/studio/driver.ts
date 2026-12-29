@@ -305,11 +305,14 @@ export class StudioDriver extends Playback {
 
   /** Studio's own balloon can lie over the next element. */
   async hideBalloon(): Promise<void> {
-    const hide = this.hostPage.getByRole('button', { name: HIDE_BALLOON, exact: true })
-    if ((await hide.count()) > 0)
-      await this.control
-        .acting(() => hide.first().click({ timeout: 3_000, force: true }), ONE_PRESS)
-        .catch(() => undefined)
+    // It is drawn in the frame of its element.
+    for (const frame of this.hostPage.frames()) {
+      const hide = frame.getByRole('button', { name: HIDE_BALLOON, exact: true })
+      if ((await hide.count().catch(() => 0)) > 0)
+        await this.control
+          .acting(() => hide.first().click({ timeout: 3_000, force: true }), ONE_PRESS)
+          .catch(() => undefined)
+    }
   }
 
   /**
