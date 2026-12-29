@@ -27,6 +27,7 @@ export const generic: AppProfile = {
   kindRules: [],
   codes: [],
   finalCodes: [],
+  doubtfulLabels: [],
   requiredMarkers: ['[aria-required="true"]', '.required', '.is-required'],
   busy: [
     '[aria-busy="true"]',

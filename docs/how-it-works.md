@@ -176,7 +176,7 @@ asked for it. It asks for that in its own browser while the editor is open, and 
 
 - Final actions are recognised by label in many languages and by command code, and not pressed. The label is read again
   right before every action, also when resuming and in the preview.
-- Where a label leaves it open, you are asked: buttons without a name, doubtful menu entries, buttons that only say OK, Yes,
+- Where a label leaves it open, you are asked: buttons without a name, doubtful menu entries, in LN also buttons such as Continue, Select or Print, buttons that only say OK, Yes,
   Apply or the like, and switches and lists whose new value names a final action.
 - The page itself judges each press inside the event, before the application hears of it. If the control changed or
   something else is in its place, the press is held back. A frame created in that very instant can still take it, which

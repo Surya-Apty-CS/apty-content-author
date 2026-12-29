@@ -198,7 +198,7 @@ Rules:
 - Choosing a record in a list that opened is a click on a "cell". Its "label" names the list or its column. Its "sampleData" is the record the procedure names, or else null.
 - Moving on with the Tab key is not a step. Neither is a line that names no control, such as "enter any other information" or "review the data": put it into the "text" of the step it belongs to.
 - "section" is the panel, group or list the control is in, only if the procedure says so.
-- "final" is true for anything that saves, submits, posts, approves, sends, prints or deletes.
+- "final" is true for anything that saves, submits, posts, approves, sends, prints or deletes, and for anything else that carries out a business act, such as transferring, reconciling, converting, writing off, putting away or closing a period.
 - "optional" is true only if the procedure says the user may skip the step, or needs it only in some cases, as in "If there are more contacts, ...".
 - "name" starts with a verb, is unique, and has at most 80 characters.
 - "text" is what the user reads beside the control: one or two short, plain sentences, at most 300 characters, starting with a verb. Do not repeat the sample value in it.
@@ -220,7 +220,7 @@ Rules:
 - A magnifying glass, zoom or lookup button beside a field is a click on a "button" whose "label" is the name of the field.
 - "sampleData" is null unless the wish itself gives the value. Put a made-up, clearly fictional value in "proposedData" instead.
 - "kind" and "section" are null unless you are sure.
-- "final" is true for anything that saves, submits, posts, approves, sends, prints or deletes.
+- "final" is true for anything that saves, submits, posts, approves, sends, prints or deletes, and for anything else that carries out a business act, such as transferring, reconciling, converting, writing off, putting away or closing a period.
 - "optional" is false.
 - "name" starts with a verb, is unique, and has at most 80 characters.
 - "text" is what the user reads beside the control: one or two short, plain sentences, at most 300 characters, starting with a verb. Do not repeat the sample value in it.

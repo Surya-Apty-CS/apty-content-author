@@ -45,6 +45,11 @@ export interface AppProfile {
   codes: RecordedCode[]
   /** Codes of buttons that commit something, whatever language the screen is in. */
   finalCodes: string[]
+  /**
+   * Whole labels of buttons and pop-up entries that start or carry on something here, and are harmless elsewhere.
+   * A person is asked. Settings cannot change them.
+   */
+  doubtfulLabels: string[]
   /** CSS inside or beside a field that marks it as required. */
   requiredMarkers: string[]
   busy: string[]

@@ -55,6 +55,33 @@ describe('consequenceOf', () => {
     'Update history',
   ])('lets "%s" through', label => expect(consequenceOf(info({ label }), generic)).toBe('none'))
 
+  it.each([
+    [
+      'button',
+      'Post|Finalize|Post and Finalize Transactions|Approve Process|Confirm Receipt|Create Invoice',
+      'final',
+    ],
+    ['button', 'Write Off|Close Periods|Put Away|Release|Submit|Reject', 'final'],
+    ['button', 'Convert|Reconcile|Activate|Rebuild|Transfer|Process|Apply|Generate|Update|Create', 'unclear'],
+    ['button', 'Continue|Select|Print|Map|Compose|Calculate|Doubtful|Create Reversal Document', 'unclear'],
+    ['menu-item', 'Receive|Generate Lot|Generate Outbound Advice|Convert|Activate|Process', 'unclear'],
+    ['menu-item', 'Write Off Payment Differences|Close Periods|Post Integration Transactions', 'unclear'],
+    ['button', 'New|Refresh|Close|Match Goods Receipt|Not Selected|Drillback|Run Comparison', 'none'],
+    ['menu-item', 'Transaction Entry|Quick Export|Order Line Details|Create Manual Sales Invoice', 'none'],
+  ] as const)('judges what a %s of LN does by its label: %s', (kind, labels, consequence) => {
+    for (const label of labels.split('|'))
+      expect([label, consequenceOf(info({ label, kind, inNavigation: false, expanded: null }), ln)]).toEqual([
+        label,
+        consequence,
+      ])
+  })
+
+  it('takes the same words in the menu of LN for screens, and "Continue" elsewhere for harmless', () => {
+    for (const label of ['Put Away', 'Close Periods', 'Print', 'Reconcile'])
+      expect(consequenceOf(info({ label, kind: 'menu-item', inNavigation: true }), ln)).toBe('none')
+    expect(consequenceOf(info({ label: 'Continue' }), generic)).toBe('none')
+  })
+
   it('goes by the LN command code when the label says nothing', () => {
     expect(consequenceOf(info({ label: '???', code: 'std-file.save' }), ln)).toBe('final')
     expect(consequenceOf(info({ label: '', code: 'std-edit.new' }), ln)).toBe('none')
