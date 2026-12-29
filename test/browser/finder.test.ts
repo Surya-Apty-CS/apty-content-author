@@ -527,12 +527,15 @@ it.each([
 it.each([
   ['two filters', '<input id="a-filter-value"><input id="b-filter-value">'],
   ['a filter and rows', '<input id="a-filter-value"><div class="Row"><div>1</div></div>'],
-])('does not tell the AI what stands above %s across all columns', async (_, list) => {
-  const body = `<div class="WindowBase"></div><div><div>Jane Example</div>${list}</div>`
+])('does not tell the AI what stands above %s', async (_, list) => {
+  const body = `<div class="WindowBase"></div><div><div><b>Jane Example</b></div>${list}</div>`
   const app = await open(browser, `data:text/html,<!doctype html>${encodeURIComponent(body)}`, [], 'infor-ln')
   const filters = (await app.inventory()).filter(({ info }) => info.kind === 'filter')
-  expect(filters.length).toBeGreaterThan(0)
-  expect(filters.some(({ info }) => hasOwnName(info))).toBe(false)
+  // The document and a person still find it by these words.
+  expect(filters.map(({ info }) => info.label)).toContain('Jane Example')
+  expect(filters.filter(({ info }) => hasOwnName(info)).map(({ info }) => info.label)).not.toContain(
+    'Jane Example',
+  )
 })
 
 it('does not read what stands in a closed part of the page', async () => {

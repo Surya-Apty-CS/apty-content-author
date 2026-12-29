@@ -110,19 +110,15 @@ const headingsOf = remembering(table => safeQuery(table, 'thead tr:last-child > 
 
 /** How far above a filter its heading can stand, in pixels. */
 const HEADING_GAP = 80
-/** How much wider than its filter the heading of a column can be. */
-const WIDER_THAN_FILTER = 2
 /** What names a part of the page, and no column. It can be the record that is open there. */
 const PART_TITLES = 'h1, h2, h3, h4, h5, h6, [role="heading"], header, caption, legend'
 
 /**
  * The heading of a list's filter where the list is built of plain boxes: the words nearest above it, in the same
- * column. Records stand below a filter, and never count, nor does what stands around the list. It `isCertain` where a
- * row or another filter shows that this is the list, and the words are no wider than a column. Anything else could be a
- * record.
+ * column. Records stand below a filter, and never count, nor does what stands around the list. By its place alone, a
+ * heading can't be told from a record for certain, so the AI does not get it.
  */
-function headingAbove(filter: Element, profile: AppProfile): { text: string; isCertain: boolean } {
-  const none = { text: '', isCertain: false }
+function headingAbove(filter: Element, profile: AppProfile): string {
   const box = filter.getBoundingClientRect()
   const middle = box.x + box.width / 2
   const leftOut = [MAYBE_VALUES, PART_TITLES, ...profile.headings].join(', ')
@@ -136,30 +132,23 @@ function headingAbove(filter: Element, profile: AppProfile): { text: string; isC
     outer && level < 8;
     outer = outer.parentElement, level++
   ) {
-    const fields = safeQuery(outer, TO_FILL_IN)
-    if (fields.some(isOfForm)) return none
-    const hasRows = safeQuery(outer, profile.recordRows.join(', ')).length > 0
+    if (safeQuery(outer, TO_FILL_IN).some(isOfForm)) return ''
     const words = document.createTreeWalker(outer, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
       isLeftOut(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     )
-    let nearest = { gap: HEADING_GAP, text: '', isColumn: false }
+    let nearest = { gap: HEADING_GAP, text: '' }
     for (let node = words.nextNode(); node; node = words.nextNode()) {
       const holder = node instanceof Text && squash(node.data) ? node.parentElement : null
       if (!holder) continue
       const { left, right, bottom, height } = holder.getBoundingClientRect()
       const gap = box.top - bottom
       if (height > 0 && left <= middle && right >= middle && gap >= -2 && gap < nearest.gap)
-        nearest = {
-          gap,
-          text: visibleText(holder, { limit: 80 }),
-          isColumn: right - left <= box.width * WIDER_THAN_FILTER,
-        }
+        nearest = { gap, text: visibleText(holder, { limit: 80 }) }
     }
-    const hasFilters = fields.some(field => field !== filter && kindOf(field, profile) === 'filter')
-    if (nearest.text) return { text: nearest.text, isCertain: nearest.isColumn && (hasRows || hasFilters) }
-    if (hasRows) return none
+    if (nearest.text) return nearest.text
+    if (safeQuery(outer, profile.recordRows.join(', ')).length > 0) return ''
   }
-  return none
+  return ''
 }
 
 /** The heading above a cell. `withValues` reads the button of a filter in it, too, which can show what was chosen. */
@@ -295,7 +284,6 @@ const HOST_LABELS = ['aria-label', 'label', 'data-label', 'field-label', 'title'
 export function labelOf(element: Element, profile: AppProfile): Named {
   let holdsValue = element.matches(LIST_OPENER)
   const isFilter = kindOf(element, profile) === 'filter'
-  const above = () => headingAbove(element, profile)
   const answers: Array<[string, () => string]> = [
     ['aria-labelledby', () => byIds(element, 'aria-labelledby')],
     ['aria-label', () => element.getAttribute('aria-label') ?? ''],
@@ -346,7 +334,7 @@ export function labelOf(element: Element, profile: AppProfile): Named {
       () => element.getAttribute('alt') ?? element.querySelector('img[alt]')?.getAttribute('alt') ?? '',
     ],
     ['placeholder', () => element.getAttribute('placeholder') ?? ''],
-    ['column', () => columnOf(element) || (isFilter && above().isCertain ? above().text : '')],
+    ['column', () => columnOf(element)],
     [CHOSEN_VALUE, () => (showsValue(element) ? columnOf(element, true) : '')],
     [
       'nearby text',
@@ -365,7 +353,9 @@ export function labelOf(element: Element, profile: AppProfile): Named {
     ],
     [
       MAYBE_RECORD,
-      () => (isFilter && above().text) || (showsValue(element) ? nearbyText(element, profile) : ''),
+      () =>
+        (isFilter && headingAbove(element, profile)) ||
+        (showsValue(element) ? nearbyText(element, profile) : ''),
     ],
   ]
   let isAfterHidden = false
