@@ -23,7 +23,7 @@ export const inforLn = profile({
   name: 'Infor LN',
   markers: ['.WindowBase', '[id^="node-mt"]', '.TextInputField'],
   attributePriority: ['id', 'aria-label', 'title'],
-  volatileValues: ['-n\\d+(?=-|$)', '^nocode', '^[a-z]{4,6}\\d{4}.\\d{3}'],
+  volatileValues: ['(?:^|-)n\\d+(?=-|$)', '^nocode', '^[a-z]{4,6}\\d{4}.\\d{3}'],
   steadyValues: ['^node-[A-Za-z][\\w.-]*$'],
   stateClasses: [
     '^hover$',
