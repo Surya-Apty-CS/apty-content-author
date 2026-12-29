@@ -73,7 +73,13 @@ export class StudioDriver extends Playback {
 
   /** Waits while a person signs in. This tool never sees the password. */
   async waitForSignIn(): Promise<void> {
-    await this.until('signed in, with the home screen open', () => this.isSignedIn(), this.timing.signIn)
+    const isSignedIn = async () => {
+      if (await this.isSignedIn()) return true
+      // Studio's page to sign in on is a tab, too. The application's own only opens once this screen is gone.
+      if (await this.isShown(MARKERS.common.login)) this.earlier = new Set(this.popup.context().pages())
+      return false
+    }
+    await this.until('signed in, with the home screen open', isSignedIn, this.timing.signIn)
   }
 
   /**

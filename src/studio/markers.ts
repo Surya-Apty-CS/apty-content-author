@@ -117,6 +117,7 @@ export const MARKERS = {
     settingsPanel: form('settings-panel'),
   },
   common: {
+    login: popup('login-logo'),
     discard: popup('common-discard-dialog'),
     discardNo: popup('common-discard-dialog-cancel-btn'),
     snackbarClose: 'studio-snackbar-alert-close-button',

@@ -97,7 +97,14 @@ const choices = (names, action) =>
   )
 
 const screens = {
-  signin: () => [button('sign-in', 'Sign in', goHome)],
+  signin: () => [
+    button('sign-in', 'Log in', async () => {
+      // The page to sign in on is a tab like any other, and it stays open.
+      await chrome.tabs.create({ url: config.url.replace('127.0.0.1', 'other.localhost') })
+      setTimeout(goHome, 1_500)
+    }),
+    el('div', { 'data-qa': 'studio-popup-login-logo' }, 'Apty'),
+  ],
   home: () => [
     el(
       'button',
